@@ -17,9 +17,9 @@ Dokumen ini adalah acuan operasional resmi untuk seluruh proses pergerakan baran
 flowchart TD
     subgraph FASE_1["1. INISIASI & APPROVAL PENGAJU"]
         A([Pemohon / Operator Asal]) -->|Cari Komponen / Scan QR| B[Isi Form Buat WRI (Minimalis & Ringkas)]
-        B --> C{Pangkat / Tipe Tiket?}
-        C -->|Operator Biasa| D[Status Pengaju: Menunggu]
-        C -->|Supervisor / Admin / Urgent Line Stop| E[Status Pengaju: Diterima]
+        B --> C{Pangkat Pemohon?}
+        C -->|Operator Biasa (Normal / Urgent)| D[Status Pengaju: Menunggu]
+        C -->|Supervisor / Admin| E[Status Pengaju: Diterima]
         D -->|Ka. Bagian Pengaju Review (Dropdown Aksi)| F{Keputusan Ka. Bagian}
         F -->|Tolak (Alasan Wajib)| G([Tiket Dibatalkan / Selesai])
         F -->|Terima| E
@@ -132,7 +132,7 @@ Berdasarkan Spatie Permission dan konfigurasi antarmuka dinamis:
 
 | Peran Pengguna | Akses Menu Beranda | Hak Otoritas Operasional | Presets Default Akun |
 |:---|:---|:---|:---|
-| **Admin Gudang** | Seluruh Modul (Peta Gudang, Master Komponen, Transaksi, ECR, Disposal, Cycle Count, WRI, MH, User Management) | Akses global penuh untuk memantau, mencetak massal, dan mengelola seluruh tiket antar departemen. | Hak Akses Lengkap |
+| **Admin Gudang** | Seluruh Modul (Gudang & Lokasi Rak, Master Komponen, Transaksi, ECR, Disposal, Cycle Count, WRI, MH, User Management) | Akses global penuh untuk memantau, mencetak massal, dan mengelola seluruh tiket antar departemen. | Hak Akses Lengkap |
 | **Operator Mesin Center** (Laser, M1, UNP, CNC, dll) | **Khusus Modul Work Request** (Modul lain disembunyikan otomatis) | Mengajukan WR, memproses status mesin (`Dalam antrian`, `Proses (In)`, `Proses (Out)`), cetak form WR stasiunnya. | `work-request.view`, `work-request.process`, `work-request.print` |
 | **Petugas Material Handling (MH)** | **Khusus Modul Material Handling** (Modul lain disembunyikan otomatis) | Membuka MH Command Center, scan QR kamera, update status penjemputan (`MH Pickup`), transit, dan serah terima (`Sudah Diambil`). | `material-handling.view`, `material-handling.manage`, `material-handling.process` |
 | **Kepala Departemen / Supervisor** | Work Request, Peringatan Keterlambatan, Laporan, ECR Approval, Disposal Approval | Otorisasi persetujuan pengajuan bawahan (*Approval Pengaju/Penerima*), pengawasan keterlambatan pengerjaan > 3 hari. | `work-request.approve`, `work-request.view`, dll |
@@ -285,7 +285,7 @@ Formulir pengajuan pesanan pembuatan part (`/work-requests/create`) menerapkan a
 
 Untuk menjamin kelancaran navigasi operator dan mencegah kebingungan pengguna di lantai produksi:
 1. **Tombol Kembali Prominen pada Seluruh Menu Utama (Index Views) Menuju Beranda:**
-   - Seluruh halaman menu utama (*Index Views*: Work Request, Material Handling Center, Master Komponen, Transaksi Gudang, Peta Gudang 2D, ECR, Disposal, Stok Opname, dan Cetak Label QR) dilengkapi tombol navigasi `[ < Kembali ]` di sisi kiri judul menu yang langsung mengarahkan pengguna kembali ke **Beranda Utama (`/dashboard`)** dalam 1-klik, mengeliminasi kebutuhan mencari tombol logo atau menu sidebar samping.
+   - Seluruh halaman menu utama (*Index Views*: Work Request, Material Handling Center, Master Komponen, Transaksi Gudang, Gudang & Lokasi Rak, ECR, Disposal, Stok Opname, dan Cetak Label QR) dilengkapi tombol navigasi `[ < Kembali ]` di sisi kiri judul menu yang langsung mengarahkan pengguna kembali ke **Beranda Utama (`/dashboard`)** dalam 1-klik, mengeliminasi kebutuhan mencari tombol logo atau menu sidebar samping.
 2. **Navigasi Hierarkis Dua Tingkat Panel Admin (Pusat Kendali Administrator):**
    - Seluruh submenu di dalam area Administrator (`admin/users`, `admin/roles`, `admin/component-categories`, `admin/uoms`, `admin/locations-master`, `admin/settings`, dan `admin/audit-logs`) mengarahkan tombol `[ < Kembali ]` secara hierarkis ke **Pusat Kendali Administrator (`/admin/dashboard`)**, bukan langsung melompat keluar ke beranda gudang.
    - Halaman **Pusat Kendali Administrator (`/admin/dashboard`)** menyematkan tombol khusus `[ < Kembali ke WMS ]` menuju `route('dashboard')` untuk kembali ke sistem logistik pergudangan utama.
@@ -697,6 +697,44 @@ Guna memastikan kejelasan informasi dan menghindari kesalahpahaman operasional d
    - Kepala Bagian Penerima (Ka. Mesin) memiliki tombol aksi cepat `[ 👤 Tugaskan ]` pada kolom STS Penerima atau dapat mengklik langsung lencana tunggu status untuk membuka pop-up penugasan operator.
 3. **Peralihan Resmi ke Status Mesin:**
    - Begitu operator pelaksana ditugaskan (`approval_penerima = 'Diterima'`), barulah lencana status secara resmi beralih ke tahapan pengerjaan mesin aktif (`Mulai: Dept ... (In)` atau `Proses: Dept ...`).
+
+---
+
+## 26. Filter Rentang Waktu & Pembagian Halaman (Pagination) Riwayat Material Handling
+
+Guna memastikan riwayat serah terima Material Handling tetap lengkap, mudah ditelusuri, dan ringan dimuat:
+1. **Daftar Tugas Aktif Tetap Utuh 100%:** Tugas `Menunggu Ambil` dan `Dalam Perjalanan` tidak dibatasi oleh filter tanggal maupun pembatasan baris agar tidak ada pekerjaan kurir yang terlewat.
+2. **Riwayat Berbasis Waktu Aktual Serah Terima:** Tab **Riwayat** (`Antar Mesin` maupun `Siap Diambil`) menyaring data berdasarkan waktu aktual kejadian serah terima/pickup pada log Material Handling (bukan waktu pembaruan umum tiket), dengan pilihan periode **Hari Ini**, **3 Hari Terakhir**, **7 Hari Terakhir** (*bawaan awal*), **30 Hari Terakhir**, dan **Semua Tgl**.
+3. **Pagination Server-Side & Pilihan Baris:** Pengguna dapat mengatur jumlah tampilan per halaman sebesar **30** (*bawaan*), **50**, atau **100** baris serta berpindah antar halaman tanpa batas pemotongan 30 data terbaru.
+4. **Panduan Pemeliharaan Data & Migrasi CSV:** Seluruh pembaruan data dari CSV diwajibkan mematuhi [docs/PANDUAN_MIGRASI_DAN_KLASIFIKASI_DATA.md](docs/PANDUAN_MIGRASI_DAN_KLASIFIKASI_DATA.md) agar data non-CSV (`transactions`, `qr_requests`, `activity_log`) tetap aman.
+
+---
+
+## 27. SOP Pengaturan Satu Pintu "Gudang & Lokasi Rak" & Penempatan Komponen
+
+Menggantikan Peta Gudang 2D (`/warehouse-map` yang telah dihapus permanen), pengelolaan rak fisik dan penempatan komponen kini menerapkan sistem satu pintu:
+1. **Master Rak Terpusat (`/locations-master` & `/admin/locations-master`):**
+   - Dapat diakses oleh Admin, Supervisor, dan Staf Gudang yang memiliki hak akses **`lokasi-rak.*`** (`view`, `create`, `edit`, `delete`).
+   - Menyediakan aksi **Tambah Rak / Pallet / Container**, **Edit Rak** (termasuk penyesuaian jumlah Lantai dan Slot per lantai tanpa batas), **Hapus Rak** (dilindungi agar `HOLDING` dan rak yang masih menyimpan stok/komponen tidak terhapus), serta tombol **`[Lihat Isi]`** (`locations-master.show`) untuk meninjau daftar barang dan jumlah stok di tiap lantai/slot rak.
+2. **Penempatan Komponen via Stepper Rak/Lantai/Slot (`_rack_slot_picker.blade.php`):**
+   - Pada form **Tambah / Edit Master Komponen**, petugas memilih Rak dengan kontrol naik/turun + pencarian cepat (**Biru**), kemudian menentukan **Lantai** (**Indigo**) dan **Slot** (**Hijau**) yang otomatis membaca kapasitas rak terpilih (serta tetap fleksibel diperluas bila perlu).
+   - Sistem membentuk kode alamat lengkap standar (`[Zona]-[Kode Rak]-L[Lantai]-[Slot]`, misal `1-R5-L4-07`) untuk Label QR, Detail Komponen, dan saldo `stock_balances`.
+   - Jika komponen sebelumnya tertahan di `HOLDING-TRANSIT` lalu ditetapkan ke rak baru, baris saldo tersebut otomatis dipindahkan ke rak/lantai/slot baru dan label `HOLDING-TRANSIT` dibersihkan.
+3. **Stok Opname (Cycle Count) Dinamis:**
+   - Form jadwal Cycle Count memuat zona secara dinamis berdasarkan data lokasi aktif (Area 1 / Gedung 1 & Area 2 / Gedung 2) tanpa hardcode zona A–F lama.
+
+---
+
+## 28. Opsi Prioritas Normal/Urgent Informatif, Kategori Komponen di Data WR & `@can` UI Gating
+
+1. **Prioritas `Normal` vs `Urgent` di `/work-requests/create`:**
+   - Hanya menyediakan 2 opsi (`Normal` dan `Urgent`) yang berfungsi **murni sebagai informasi tambahan** pada tiket dan modal detail tanpa mengubah alur approval ataupun routing mesin.
+2. **Kategori Komponen pada Data WR (`_table_content.blade.php` & `detail_modal.blade.php`):**
+   - Ditampilkan tepat di bawah kode komponen murni sebagai informasi (*read-only*, tanpa tautan/alur edit).
+   - Komponen master yang belum memiliki kategori dan komponen *non-master* (`wr_adhoc`) ditampilkan sebagai `-`.
+3. **Penyembunyian Tombol Tanpa Hak Akses (`@can`):**
+   - Seluruh tombol lintas modul dan aksi tulis/approval/cetak (termasuk tombol `Material Handling` pada Work Request serta `Import Excel`, `+ Komponen Baru`, dan `Edit` pada Master Komponen) wajib dibungkus direktif `@can(...)` sehingga hanya tampil bagi pengguna berwenang.
+
 
 
 

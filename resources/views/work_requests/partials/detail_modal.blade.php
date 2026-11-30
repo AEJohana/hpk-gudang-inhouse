@@ -158,6 +158,15 @@
                                 <div class="text-[9px] font-bold uppercase tracking-wider text-slate-400">Komponen</div>
                                 <div class="font-black text-slate-900 text-xs sm:text-sm leading-tight uppercase truncate" :title="detailData.componentName" x-text="detailData.componentName"></div>
                                 <div class="font-mono text-[11px] font-semibold text-slate-500 mt-0.5" x-text="detailData.partNumber"></div>
+                                <div class="mt-1 text-[10px] text-slate-500 flex items-center gap-1.5">
+                                    <span>Kategori:</span>
+                                    <template x-if="detailData.componentCategory && detailData.componentCategory !== '-'">
+                                        <span class="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold" x-text="detailData.componentCategory"></span>
+                                    </template>
+                                    <template x-if="!detailData.componentCategory || detailData.componentCategory === '-'">
+                                        <span class="font-semibold text-slate-400">-</span>
+                                    </template>
+                                </div>
                                 <div class="text-[10px] text-slate-400 mt-0.5" x-show="detailData.dimension && detailData.dimension !== '-'">
                                     Dimensi: <span class="font-medium text-slate-600" x-text="detailData.dimension"></span>
                                 </div>

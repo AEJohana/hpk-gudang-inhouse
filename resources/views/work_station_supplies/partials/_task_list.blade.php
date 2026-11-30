@@ -21,6 +21,9 @@
     };
 
     $formatDisplayDate = static function (array $row): string {
+        if (! empty($row['display_date'])) {
+            return $row['display_date'];
+        }
         if (! empty($row['item']?->created_at)) {
             return $row['item']->created_at->format('d M Y');
         }
@@ -32,7 +35,13 @@
         }
         return $row['tgl'] ?? '-';
     };
+
+    $isPaginated = $items instanceof \Illuminate\Pagination\AbstractPaginator;
 @endphp
+
+@if($isPaginated)
+    <x-pagination-bar :paginator="$items" position="top" :show-per-page="false" wrapper-class="mb-3 p-2.5 sm:px-4 sm:py-2.5 bg-slate-50/70 rounded-2xl border border-slate-200/80 shadow-2xs" />
+@endif
 
 <!-- Unified Responsive Floating Card Table (Horizontal Swipe pada HP, Tanpa Card Vertikal Terpisah) -->
 <div class="overflow-x-auto pb-1.5 -mx-1 px-1" data-lenis-prevent="true">
@@ -61,9 +70,10 @@
                     $subTab === 'transit' => 'Dalam Perjalanan',
                     default => $t['status'],
                 };
+                $modalPayload = collect($t)->except('item')->all();
             @endphp
             <div class="grid {{ $gridColsClass }} items-center bg-white rounded-2xl border border-slate-200/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)] hover:shadow-md transition divide-x divide-slate-100"
-                 x-show="{{ $xShowExpr }}">
+                 @if($subTab !== 'history') x-show="{{ $xShowExpr }}" @endif>
                 <!-- 1. No WR / Tanggal -->
                 <div class="py-3.5 px-4 min-w-0">
                     <div class="font-extrabold text-xs leading-snug break-words">
@@ -122,11 +132,17 @@
                 <!-- 5. Aksi -->
                 <div class="py-3.5 px-4 flex items-center justify-end">
                     @if($subTab === 'waiting')
-                        <button type="button"
-                                @click="openActionModal({{ json_encode($t) }})"
-                                class="inline-flex items-center justify-center px-4 py-2 {{ $isTransfer ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-600 hover:bg-emerald-700' }} text-white font-bold text-xs rounded-full shadow-xs transition cursor-pointer whitespace-nowrap">
-                            <i class="fa-solid {{ $isTransfer ? 'fa-qrcode' : 'fa-truck-fast' }} me-1.5 text-[11px]"></i> Ambil
-                        </button>
+                        @can('material-handling.manage')
+                            <button type="button"
+                                    @click="openActionModal({{ json_encode($modalPayload) }})"
+                                    class="inline-flex items-center justify-center px-4 py-2 {{ $isTransfer ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-600 hover:bg-emerald-700' }} text-white font-bold text-xs rounded-full shadow-xs transition cursor-pointer whitespace-nowrap">
+                                <i class="fa-solid {{ $isTransfer ? 'fa-qrcode' : 'fa-truck-fast' }} me-1.5 text-[11px]"></i> Ambil
+                            </button>
+                        @else
+                            <span class="inline-flex items-center px-2.5 py-1 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-500">
+                                Menunggu Kurir MH
+                            </span>
+                        @endcan
                     @elseif($subTab === 'transit')
                         <div class="text-right">
                             <div class="text-[11px] font-bold text-slate-600 leading-snug">
@@ -138,7 +154,7 @@
                         </div>
                     @else
                         <button type="button"
-                                @click="openDetailModal({{ json_encode($t) }})"
+                                @click="openDetailModal({{ json_encode($modalPayload) }})"
                                 class="inline-flex items-center justify-center px-3.5 py-1.5 bg-white hover:bg-slate-50 border border-slate-200/90 text-slate-700 font-bold text-xs rounded-full shadow-2xs transition cursor-pointer whitespace-nowrap">
                             <i class="fa-solid fa-circle-info me-1 text-teal-600"></i> Detail
                         </button>
@@ -155,3 +171,7 @@
         @endforelse
     </div>
 </div>
+
+@if($isPaginated)
+    <x-pagination-bar :paginator="$items" position="bottom" :show-per-page="false" wrapper-class="mt-3 p-2.5 sm:px-4 sm:py-2.5 bg-slate-50/70 rounded-2xl border border-slate-200/80 shadow-2xs" />
+@endif

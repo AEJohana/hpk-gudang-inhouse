@@ -258,19 +258,11 @@
                           class="w-full px-3.5 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none">{{ old('specification', $componentItem->specification) }}</textarea>
             </div>
 
-            <div>
-                <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
-                    Posisi Rak / Lokasi Default (Opsional)
-                </label>
-                <select name="default_location_id" class="w-full px-3.5 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none">
-                    <option value="">-- Belum Ditempatkan ke Rak (Segera Alokasikan) --</option>
-                    @foreach ($locations as $loc)
-                        <option value="{{ $loc->id }}" {{ old('default_location_id', $componentItem->default_location_id) == $loc->id ? 'selected' : '' }}>
-                            {{ $loc->full_location_code }} ({{ $loc->zone_name }})
-                        </option>
-                    @endforeach
-                </select>
-                <p class="text-[11px] text-slate-400 mt-1">Jika belum dialokasikan ke rak fisik, pilih opsi 'Belum Ditempatkan ke Rak'.</p>
+            <div class="pt-3 border-t border-slate-100">
+                @include('master_components.partials._rack_slot_picker', [
+                    'locations' => $locations,
+                    'component' => $componentItem,
+                ])
             </div>
 
             <div class="pt-4 border-t border-slate-100 flex items-center justify-end space-x-3">

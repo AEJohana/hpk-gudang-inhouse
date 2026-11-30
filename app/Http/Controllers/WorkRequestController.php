@@ -269,6 +269,9 @@ class WorkRequestController extends Controller
                     'wriNumber' => $targetWr->wri_number,
                     'componentName' => $targetWr->component?->name ?? 'Komponen',
                     'partNumber' => $targetWr->component?->part_number ?? '-',
+                    'componentCategory' => ($targetWr->component && $targetWr->component->is_master && !empty($targetWr->component->category))
+                        ? $targetWr->component->category_label
+                        : '-',
                     'dimension' => $targetWr->component?->dimension_formatted ?? '-',
                     'uom' => $targetWr->component?->uom ?? 'PCS',
                     'imageUrl' => $targetWr->component?->image_url ?? asset('images/logo_hpk.webp'),
@@ -558,16 +561,10 @@ class WorkRequestController extends Controller
             $deptPenerima = (!empty($validated['dept_penerima'])) ? $validated['dept_penerima'] : $stepNames[0];
 
             // Smart Approval:
-            // Privileged (Supervisor, Admin) atau Urgent Line Stop -> Auto-Approve Ka. Pengaju
-            // Operator biasa -> Menunggu Persetujuan Ka. Pengaju
+            // Privileged (Supervisor, Admin) -> Auto-Approve Ka. Pengaju
+            // Operator biasa -> Menunggu Persetujuan Ka. Pengaju (termasuk bila status prioritas Urgent sebagai info tambahan)
             $isPrivileged = $user->isSupervisor() || $user->isAdmin();
-            $isUrgent = ($validated['priority'] === 'urgent_line_stop');
-
-            if ($isPrivileged || $isUrgent) {
-                $approvalPengaju = 'Diterima';
-            } else {
-                $approvalPengaju = 'Menunggu';
-            }
+            $approvalPengaju = $isPrivileged ? 'Diterima' : 'Menunggu';
             // Penerima SELALU diset 'Menunggu' agar Kepala Mesin memeriksa kesanggupan & menugaskan operator pelaksana
             $approvalPenerima = 'Menunggu';
             $initialStatus = 'Dalam antrian';
@@ -612,9 +609,7 @@ class WorkRequestController extends Controller
 
             // Create Initial Log
             $logNotes = 'Tiket WRI Diterbitkan oleh ' . $user->name . ' (' . $deptPengaju . ')';
-            if ($isUrgent) {
-                $logNotes .= ' [Auto-Bypass Darurat: Urgent Line Stop]';
-            } elseif ($approvalPengaju === 'Menunggu') {
+            if ($approvalPengaju === 'Menunggu') {
                 $logNotes .= ' [Menunggu Otorisasi Ka. Bagian]';
             }
 
@@ -1086,8 +1081,7 @@ class WorkRequestController extends Controller
                 $wriNumber = self::generateWriNumber($deptPengaju, $partSegment, $datePrefix, $nextNum, $itemCountToday);
                 $nextNum++;
 
-                $isUrgent = ($priority === 'urgent_line_stop');
-                $approvalPengaju = ($isPrivileged || $isUrgent) ? 'Diterima' : 'Menunggu';
+                $approvalPengaju = $isPrivileged ? 'Diterima' : 'Menunggu';
                 $approvalPenerima = 'Menunggu';
 
                 $targetLocationId = $component->default_location_id;
@@ -1133,9 +1127,7 @@ class WorkRequestController extends Controller
                 }
 
                 $logNotes = 'Tiket WRI Diterbitkan Massal via Cart oleh ' . $user->name . ' (' . $deptPengaju . ')';
-                if ($isUrgent) {
-                    $logNotes .= ' [Auto-Bypass Darurat: Urgent Line Stop]';
-                } elseif ($approvalPengaju === 'Menunggu') {
+                if ($approvalPengaju === 'Menunggu') {
                     $logNotes .= ' [Menunggu Otorisasi Ka. Bagian]';
                 }
 
@@ -1804,9 +1796,9 @@ class WorkRequestController extends Controller
                         ['label' => 'Slot Rak Gudang', 'value' => $specificCode],
                     ],
                     'primaryAction' => [
-                        'text' => 'Lihat di Peta Rak',
-                        'icon' => 'fa-solid fa-map-location-dot',
-                        'url' => route('locations.index', ['highlight' => $specificCode]),
+                        'text' => 'Lihat Detail Isi Rak',
+                        'icon' => 'fa-solid fa-boxes-stacked',
+                        'url' => route('locations-master.show', $locationId),
                     ],
                     'secondaryAction' => [
                         'text' => 'Selesai & Tutup',

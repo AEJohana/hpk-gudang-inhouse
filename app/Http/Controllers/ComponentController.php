@@ -62,17 +62,11 @@ class ComponentController extends Controller
 
     public function create()
     {
-        $locations = Location::where('rack_code', '!=', 'HOLDING')
-            ->orderBy('zone_code')
-            ->orderBy('rack_number')
-            ->get();
+        $locations = $this->loadAssignableLocations();
 
         if ($locations->isEmpty()) {
             Location::ensureDefaultLocationExists();
-            $locations = Location::where('rack_code', '!=', 'HOLDING')
-                ->orderBy('zone_code')
-                ->orderBy('rack_number')
-                ->get();
+            $locations = $this->loadAssignableLocations();
         }
 
         return view('master_components.create', compact('locations'));
@@ -91,6 +85,8 @@ class ComponentController extends Controller
             'specification' => 'nullable|string',
             'minimum_stock' => 'nullable|integer|min:0',
             'default_location_id' => 'nullable|exists:locations,id',
+            'default_shelf_level' => 'nullable|string|max:15',
+            'default_slot_number' => 'nullable|string|max:15',
             'initial_stock' => 'nullable|numeric|min:0',
             'image' => 'nullable|file|mimes:jpg,jpeg,png,webp,svg,pdf|max:15360', // max 15MB gambar atau dokumen CAD PDF
             'camera_snapshot' => 'nullable|string', // base64 string from camera
@@ -113,10 +109,15 @@ class ComponentController extends Controller
             $imagePath = $storageService->storeBase64($request->camera_snapshot, $validated['part_number']);
         }
 
+        $locationId = !empty($validated['default_location_id']) ? (int) $validated['default_location_id'] : null;
+        [$shelfLevel, $slotNumber] = $locationId
+            ? $this->normalizeShelfAndSlot($validated['default_shelf_level'] ?? null, $validated['default_slot_number'] ?? null)
+            : [null, null];
+
         $component = Component::create([
             'part_number' => $validated['part_number'],
             'name' => $validated['name'],
-            'category' => $validated['category'],
+            'category' => $validated['category'] ?? null,
             'uom' => $validated['uom'],
             'length_mm' => $validated['length_mm'] ?? null,
             'width_or_diameter_mm' => $validated['width_or_diameter_mm'] ?? null,
@@ -124,7 +125,9 @@ class ComponentController extends Controller
             'specification' => $validated['specification'] ?? null,
             'minimum_stock' => $validated['minimum_stock'] ?? 0,
             'maximum_stock' => null,
-            'default_location_id' => !empty($validated['default_location_id']) ? $validated['default_location_id'] : null,
+            'default_location_id' => $locationId,
+            'default_shelf_level' => $shelfLevel,
+            'default_slot_number' => $slotNumber,
             'image_path' => $imagePath,
             'qr_code_payload' => 'HPK-PART|' . $validated['part_number'],
             'is_active' => true,
@@ -134,18 +137,31 @@ class ComponentController extends Controller
         // Create initial stock balance if provided
         $initialStock = (float) ($request->initial_stock ?? 0);
         if ($initialStock > 0) {
-            $targetLocationId = $component->default_location_id;
-            if (!$targetLocationId) {
+            if ($locationId) {
+                $targetLoc = Location::find($locationId);
+                StockBalance::create([
+                    'component_id' => $component->id,
+                    'location_id' => $locationId,
+                    'quantity' => $initialStock,
+                    'shelf_level' => $shelfLevel,
+                    'slot_number' => $slotNumber,
+                    'specific_location_code' => $targetLoc
+                        ? "{$targetLoc->zone_code}-{$targetLoc->clean_rack_code}-{$shelfLevel}-{$slotNumber}"
+                        : null,
+                    'batch_lot_number' => 'LOT-' . date('Ym') . '-INIT',
+                ]);
+            } else {
                 $holdingLoc = Location::ensureUnassignedLocationExists();
-                $targetLocationId = $holdingLoc->id;
+                StockBalance::create([
+                    'component_id' => $component->id,
+                    'location_id' => $holdingLoc->id,
+                    'quantity' => $initialStock,
+                    'shelf_level' => 'L1',
+                    'slot_number' => '01',
+                    'specific_location_code' => 'HOLDING-TRANSIT',
+                    'batch_lot_number' => 'LOT-' . date('Ym') . '-INIT',
+                ]);
             }
-
-            StockBalance::create([
-                'component_id' => $component->id,
-                'location_id' => $targetLocationId,
-                'quantity' => $initialStock,
-                'batch_lot_number' => 'LOT-' . date('Ym') . '-INIT',
-            ]);
         }
 
         ActivityLogger::component(
@@ -170,10 +186,7 @@ class ComponentController extends Controller
 
     public function edit(Component $component)
     {
-        $locations = Location::where('rack_code', '!=', 'HOLDING')
-            ->orderBy('zone_code')
-            ->orderBy('rack_number')
-            ->get();
+        $locations = $this->loadAssignableLocations();
 
         $categories = [
             'subframe' => 'Subframe',
@@ -205,6 +218,8 @@ class ComponentController extends Controller
             'specification' => 'nullable|string',
             'minimum_stock' => 'nullable|integer|min:0',
             'default_location_id' => 'nullable|exists:locations,id',
+            'default_shelf_level' => 'nullable|string|max:15',
+            'default_slot_number' => 'nullable|string|max:15',
             'image' => 'nullable|file|mimes:jpg,jpeg,png,webp,svg,pdf|max:15360',
             'camera_snapshot' => 'nullable|string',
         ], [
@@ -230,11 +245,14 @@ class ComponentController extends Controller
         }
 
         $oldLocationId = $component->default_location_id;
-        $newLocationId = !empty($validated['default_location_id']) ? $validated['default_location_id'] : null;
+        $newLocationId = !empty($validated['default_location_id']) ? (int) $validated['default_location_id'] : null;
+        [$shelfLevel, $slotNumber] = $newLocationId
+            ? $this->normalizeShelfAndSlot($validated['default_shelf_level'] ?? null, $validated['default_slot_number'] ?? null)
+            : [null, null];
 
         $component->update([
             'name' => $validated['name'],
-            'category' => $validated['category'],
+            'category' => $validated['category'] ?? null,
             'uom' => $validated['uom'],
             'length_mm' => $validated['length_mm'] ?? null,
             'width_or_diameter_mm' => $validated['width_or_diameter_mm'] ?? null,
@@ -242,6 +260,8 @@ class ComponentController extends Controller
             'specification' => $validated['specification'] ?? null,
             'minimum_stock' => $validated['minimum_stock'] ?? 0,
             'default_location_id' => $newLocationId,
+            'default_shelf_level' => $shelfLevel,
+            'default_slot_number' => $slotNumber,
             'image_path' => $imagePath,
         ]);
 
@@ -250,14 +270,36 @@ class ComponentController extends Controller
             $component->touch();
         }
 
-        // If component was previously unassigned and now has a physical rack,
-        // move any stock from HOLDING location to the newly selected rack
-        if (!$oldLocationId && $newLocationId) {
+        $newLoc = $newLocationId ? Location::find($newLocationId) : null;
+        $specificCode = $newLoc
+            ? "{$newLoc->zone_code}-{$newLoc->clean_rack_code}-{$shelfLevel}-{$slotNumber}"
+            : null;
+
+        // Pindahkan saldo dari HOLDING ke rak/lantai/slot baru & bersihkan label HOLDING-TRANSIT
+        if (!$oldLocationId && $newLoc) {
             $holdingLoc = Location::where('rack_code', 'HOLDING')->first();
             if ($holdingLoc) {
                 StockBalance::where('component_id', $component->id)
                     ->where('location_id', $holdingLoc->id)
-                    ->update(['location_id' => $newLocationId]);
+                    ->update([
+                        'location_id' => $newLocationId,
+                        'shelf_level' => $shelfLevel,
+                        'slot_number' => $slotNumber,
+                        'specific_location_code' => $specificCode,
+                    ]);
+            }
+        } elseif ($oldLocationId && $newLoc) {
+            // Jika hanya ada 1 baris saldo di rak default lama, sinkronkan alamat rak/lantai/slot-nya
+            $oldBalances = StockBalance::where('component_id', $component->id)
+                ->where('location_id', $oldLocationId)
+                ->get();
+            if ($oldBalances->count() === 1) {
+                $oldBalances->first()->update([
+                    'location_id' => $newLocationId,
+                    'shelf_level' => $shelfLevel,
+                    'slot_number' => $slotNumber,
+                    'specific_location_code' => $specificCode,
+                ]);
             }
         }
 
@@ -523,5 +565,42 @@ class ComponentController extends Controller
                 'rack_code' => 'Belum di Rak',
             ]
         ]);
+    }
+
+    /**
+     * Ambil seluruh daftar rak fisik resmi dari Master Gudang & Lokasi Rak untuk pemilih alamat komponen.
+     */
+    protected function loadAssignableLocations()
+    {
+        return Location::with('warehouse')
+            ->where(function ($q) {
+                $q->whereNull('rack_code')->orWhere('rack_code', '!=', 'HOLDING');
+            })
+            ->orderBy('warehouse_id')
+            ->orderBy('zone_code')
+            ->get()
+            ->sortBy(function ($loc) {
+                $code = strtoupper((string) $loc->clean_rack_code);
+                $num = preg_match('/(\d+)$/', $code, $m) ? (int) $m[1] : 999999;
+
+                return sprintf('%04d-%s-%06d-%s', (int) $loc->warehouse_id, (string) $loc->zone_code, $num, $code);
+            })
+            ->values();
+    }
+
+    /**
+     * Normalisasi input tingkat lantai (misal '4' atau 'L4' -> 'L4') dan nomor slot (misal '7' -> '07', '100' -> '100').
+     *
+     * @return array{0: string, 1: string}
+     */
+    protected function normalizeShelfAndSlot(?string $shelfLevel, ?string $slotNumber): array
+    {
+        $lvlDigits = (int) preg_replace('/\D+/', '', (string) $shelfLevel);
+        $slotDigits = (int) preg_replace('/\D+/', '', (string) $slotNumber);
+
+        return [
+            'L' . max(1, $lvlDigits ?: 1),
+            str_pad((string) max(1, $slotDigits ?: 1), 2, '0', STR_PAD_LEFT),
+        ];
     }
 }

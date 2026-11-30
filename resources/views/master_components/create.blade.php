@@ -260,25 +260,12 @@
             </div>
 
             <!-- Section 6: Location & Initial Balance -->
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-slate-100">
-                <div>
-                    <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
-                        Posisi Rak / Lokasi Default (Opsional)
-                    </label>
-                    <select name="default_location_id" class="w-full px-3.5 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none">
-                        <option value="">-- Belum Ditempatkan ke Rak (Segera Alokasikan) --</option>
-                        @foreach ($locations as $loc)
-                            <option value="{{ $loc->id }}" {{ old('default_location_id') == $loc->id ? 'selected' : '' }}>
-                                {{ $loc->full_location_code }} ({{ $loc->zone_name }})
-                            </option>
-                        @endforeach
-                    </select>
-                    <div class="flex items-center justify-between mt-1 text-[11px] text-slate-500">
-                        <span>Jika belum ada rak, sistem menandai <b>Belum Ditempatkan</b>.</span>
-                        <a href="{{ route('locations.index') }}" target="_blank" class="text-blue-600 hover:underline font-semibold flex items-center gap-1">
-                            <i class="fa-solid fa-map text-[10px]"></i> Buka Denah Gudang
-                        </a>
-                    </div>
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 pt-3 border-t border-slate-100">
+                <div class="lg:col-span-2">
+                    @include('master_components.partials._rack_slot_picker', [
+                        'locations' => $locations,
+                        'component' => null,
+                    ])
                 </div>
 
                 <div>

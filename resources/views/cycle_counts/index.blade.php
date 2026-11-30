@@ -18,10 +18,12 @@
 
             <!-- Right: Action Buttons (Anchored to Far Right) -->
             <div class="flex items-center space-x-1.5 sm:space-x-2 shrink-0 ml-auto">
+                @can('cycle-count.create')
                 <a href="{{ route('cycle-counts.create') }}" class="px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs rounded-xl shadow-xs transition flex items-center justify-center whitespace-nowrap space-x-1.5">
                     <i class="fa-solid fa-plus text-xs"></i>
                     <span>Jadwalkan Cycle Count</span>
                 </a>
+                @endcan
             </div>
         </div>
     </x-slot>

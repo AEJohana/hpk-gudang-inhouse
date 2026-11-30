@@ -12,7 +12,9 @@ use App\Models\WorkRequest;
 use App\Models\WorkRequestLog;
 use App\Models\WorkStation;
 use App\Services\ActivityLogger;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -23,46 +25,47 @@ class WorkStationSupplyController extends Controller
      */
     public function index(Request $request)
     {
-        // Ambil tiket WRI aktif yang sudah disetujui (siap diproses logistik) dan riwayat recent
-        $workRequests = WorkRequest::with(['component.defaultLocation', 'targetLocation', 'steps', 'requestedBy', 'logs'])
+        $activeTab = in_array($request->get('tab'), ['transfer', 'final'], true)
+            ? $request->get('tab')
+            : 'transfer';
+        $activeSubTab = in_array($request->get('sub'), ['waiting', 'transit', 'history'], true)
+            ? $request->get('sub')
+            : 'waiting';
+
+        $allowedRanges = ['today', 'last3', 'week', 'last30', 'all'];
+        $historyDateRange = in_array($request->get('history_range'), $allowedRanges, true)
+            ? $request->get('history_range')
+            : 'week';
+        $historyPerPage = $this->resolvePerPage($request, 30, [30, 50, 100]);
+        $historySearch = trim((string) $request->get('history_search', ''));
+        $historyOrigin = (string) $request->get('history_origin', 'all');
+        $historyDestination = (string) $request->get('history_destination', 'all');
+        $historyFinalLocation = (string) $request->get('history_final_location', 'all');
+
+        // 1. Tugas Aktif (Menunggu Ambil & Dalam Perjalanan): Selalu ambil SEMUA tiket aktif non-final tanpa batas hari
+        $activeWorkRequests = WorkRequest::with(['component.defaultLocation', 'targetLocation', 'steps', 'requestedBy', 'logs'])
             ->where('approval_pengaju', 'Diterima')
             ->where('approval_penerima', 'Diterima')
-            ->where(function ($q) {
-                $q->where('is_final', false)
-                  ->orWhere('updated_at', '>=', now()->subDays(7));
-            })
+            ->where('is_final', false)
             ->latest('updated_at')
             ->get();
 
         $transferWaiting = [];
         $transferTransit = [];
-        $transferHistory = [];
-
         $finalWaiting = [];
         $finalTransit = [];
-        $finalHistory = [];
 
-        foreach ($workRequests as $item) {
+        foreach ($activeWorkRequests as $item) {
             $steps = $item->getRoutingStepsList();
             $lastStep = !empty($steps) ? $steps[count($steps) - 1] : '';
 
-            // ==========================================
-            // TAB 2: SIAP DIAMBIL (DISTRIBUSI KE PENGAJU)
-            // ==========================================
-            $totalSiap = $item->getTotalProcessedForStatus('Siap diambil');
-            if ($totalSiap == 0 && $lastStep !== '') {
-                $totalSiap = $item->getTotalProcessedForStatus("Proses: {$lastStep} (Out)");
-            }
-            if ($totalSiap == 0 && (stripos($item->status, 'Siap Diambil') !== false || $item->status === 'ready_for_warehouse')) {
-                $totalSiap = (float) $item->quantity_requested;
-            }
+            $totalSiap = $this->resolveTotalSiap($item, $lastStep);
             $totalFinalPickup = $item->getTotalProcessedForStatus('Menuju Pengaju');
             $totalSudah = (float) $item->quantity_received ?: $item->getTotalProcessedForStatus('Sudah diambil');
 
             $menungguAmbilFinal = max(0, $totalSiap - $totalFinalPickup);
             $sedangDibawaFinal = max(0, $totalFinalPickup - $totalSudah);
 
-            // Sub-tab 1: Siap Diambil
             if ($menungguAmbilFinal > 0) {
                 $finalWaiting[] = [
                     'id' => $item->id,
@@ -82,15 +85,11 @@ class WorkStationSupplyController extends Controller
                     'routing' => $item->routing_text,
                     'target_location' => $item->target_specific_location_code,
                     'image_url' => $item->component?->image_url ?? asset('images/logo_hpk.webp'),
-                    'item' => $item,
                 ];
             }
 
-            // Sub-tab 2: Dalam Perjalanan (Final Transit)
             if ($sedangDibawaFinal > 0) {
-                $lastPickupLog = $item->logs->filter(function ($l) {
-                    return stripos($l->status_label, 'Menuju Pengaju') !== false;
-                })->last();
+                $lastPickupLog = $item->logs->first(fn ($l) => stripos($l->status_label, 'Menuju Pengaju') !== false);
 
                 $finalTransit[] = [
                     'id' => $item->id,
@@ -108,41 +107,10 @@ class WorkStationSupplyController extends Controller
                     'routing' => $item->routing_text,
                     'target_location' => $item->target_specific_location_code,
                     'image_url' => $item->component?->image_url ?? asset('images/logo_hpk.webp'),
-                    'item' => $item,
                 ];
             }
 
-            // Sub-tab 3: Riwayat Selesai
-            if ($totalSudah > 0) {
-                $lastReceiveLog = $item->logs->filter(function ($l) {
-                    return stripos($l->status_label, 'Sudah Diambil') !== false;
-                })->last();
-
-                $finalHistory[] = [
-                    'id' => $item->id,
-                    'wri_number' => $item->wri_number,
-                    'component_name' => $item->component?->name ?? 'Komponen',
-                    'part_number' => $item->component?->part_number ?? '-',
-                    'dimension' => $item->component?->dimension_formatted ?? '-',
-                    'qty' => $totalSudah,
-                    'location' => $lastStep ?: '-',
-                    'destination' => $item->dept_pengaju ?: 'Gudang',
-                    'tgl' => $item->created_at->format('d/m/Y'),
-                    'tgl_raw' => $item->created_at->format('Y-m-d'),
-                    'received_time' => $lastReceiveLog ? $lastReceiveLog->created_at->format('d/m H:i') : '-',
-                    'status' => "Selesai ({$totalSudah} pcs)",
-                    'routing' => $item->routing_text,
-                    'target_location' => $item->target_specific_location_code,
-                    'image_url' => $item->component?->image_url ?? asset('images/logo_hpk.webp'),
-                    'item' => $item,
-                ];
-            }
-
-            // ==========================================
-            // TAB 1: ANTAR MESIN (TRANSFER ANTAR TAHAPAN)
-            // ==========================================
             foreach ($steps as $idx => $step) {
-                // Step terakhir langsung masuk ke Siap Diambil, bukan Antar Mesin
                 if ($idx === count($steps) - 1) {
                     continue;
                 }
@@ -155,7 +123,6 @@ class WorkStationSupplyController extends Controller
                 $menungguAmbil = max(0, $totalOut - $totalPickup);
                 $sedangDibawa = max(0, $totalPickup - $totalNextIn);
 
-                // Sub-tab 1: Menunggu Ambil
                 if ($menungguAmbil > 0) {
                     $transferWaiting[] = [
                         'id' => $item->id,
@@ -175,15 +142,11 @@ class WorkStationSupplyController extends Controller
                         'routing' => $item->routing_text,
                         'target_location' => $item->target_specific_location_code,
                         'image_url' => $item->component?->image_url ?? asset('images/logo_hpk.webp'),
-                        'item' => $item,
                     ];
                 }
 
-                // Sub-tab 2: Dalam Perjalanan (Transit)
                 if ($sedangDibawa > 0) {
-                    $lastPickupLog = $item->logs->filter(function ($l) use ($step) {
-                        return stripos($l->status_label, "MH Pickup: {$step}") !== false;
-                    })->last();
+                    $lastPickupLog = $item->logs->first(fn ($l) => stripos($l->status_label, "MH Pickup: {$step}") !== false);
 
                     $transferTransit[] = [
                         'id' => $item->id,
@@ -201,45 +164,190 @@ class WorkStationSupplyController extends Controller
                         'routing' => $item->routing_text,
                         'target_location' => $item->target_specific_location_code,
                         'image_url' => $item->component?->image_url ?? asset('images/logo_hpk.webp'),
-                        'item' => $item,
-                    ];
-                }
-
-                // Sub-tab 3: Riwayat Transfer
-                if ($totalPickup > 0) {
-                    $transferHistory[] = [
-                        'id' => $item->id,
-                        'wri_number' => $item->wri_number,
-                        'component_name' => $item->component?->name ?? 'Komponen',
-                        'part_number' => $item->component?->part_number ?? '-',
-                        'dimension' => $item->component?->dimension_formatted ?? '-',
-                        'qty' => $totalPickup,
-                        'origin' => $step,
-                        'destination' => $nextStep,
-                        'tgl' => $item->created_at->format('d/m/Y'),
-                        'tgl_raw' => $item->created_at->format('Y-m-d'),
-                        'status' => ($totalNextIn >= $totalPickup) ? "Terkirim ({$totalPickup} pcs)" : "Di-pickup MH ({$totalPickup} pcs)",
-                        'routing' => $item->routing_text,
-                        'target_location' => $item->target_specific_location_code,
-                        'image_url' => $item->component?->image_url ?? asset('images/logo_hpk.webp'),
-                        'item' => $item,
                     ];
                 }
             }
         }
 
-        // List unik untuk dropdown filter
-        $filterOrigins = collect($transferWaiting)->pluck('origin')->merge(collect($transferTransit)->pluck('origin'))->unique()->values()->all();
-        $filterDestinations = collect($transferWaiting)->pluck('destination')->merge(collect($transferTransit)->pluck('destination'))->unique()->values()->all();
-        $filterFinalLocations = collect($finalWaiting)->pluck('location')->merge(collect($finalTransit)->pluck('location'))->unique()->values()->all();
+        // 2. Riwayat Selesai (Antar Mesin & Siap Diambil): Mendukung range tanggal (3 hari, 7 hari [default], 30 hari, semua tgl) + pagination (30/50/100)
+        $cutoff = match ($historyDateRange) {
+            'today' => now()->startOfDay(),
+            'last3' => now()->subDays(3)->startOfDay(),
+            'week' => now()->subDays(7)->startOfDay(),
+            'last30' => now()->subDays(30)->startOfDay(),
+            default => null,
+        };
 
-        // Batasi riwayat selesai pada 30 item terbaru untuk mencegah lonjakan DOM HTML dan freeze memori
-        $transferHistory = array_slice($transferHistory, 0, 30);
-        $finalHistory = array_slice($finalHistory, 0, 30);
+        $historyQuery = WorkRequest::with(['component.defaultLocation', 'targetLocation', 'steps', 'requestedBy', 'logs'])
+            ->where('approval_pengaju', 'Diterima')
+            ->where('approval_penerima', 'Diterima');
+
+        if ($cutoff) {
+            $historyQuery->where(function ($q) use ($cutoff) {
+                $q->where('updated_at', '>=', $cutoff)
+                  ->orWhere('received_at', '>=', $cutoff)
+                  ->orWhere('created_at', '>=', $cutoff)
+                  ->orWhereHas('logs', fn ($lq) => $lq->where('created_at', '>=', $cutoff));
+            });
+        }
+
+        if ($historySearch !== '') {
+            $searchLike = "%{$historySearch}%";
+            $historyQuery->where(function ($q) use ($searchLike) {
+                $q->where('wri_number', 'like', $searchLike)
+                  ->orWhereHas('component', function ($cq) use ($searchLike) {
+                      $cq->where('name', 'like', $searchLike)
+                         ->orWhere('part_number', 'like', $searchLike);
+                  });
+            });
+        }
+
+        $historyCandidates = $historyQuery->latest('updated_at')->get();
+
+        $transferHistoryRaw = [];
+        $finalHistoryRaw = [];
+
+        foreach ($historyCandidates as $item) {
+            $steps = $item->getRoutingStepsList();
+            $lastStep = !empty($steps) ? $steps[count($steps) - 1] : '';
+            $totalSudah = (float) $item->quantity_received ?: $item->getTotalProcessedForStatus('Sudah diambil');
+
+            if ($totalSudah > 0) {
+                $lastReceiveLog = $item->logs->first(fn ($l) => stripos($l->status_label, 'Sudah Diambil') !== false);
+                $eventAt = $lastReceiveLog?->created_at ?? $item->received_at ?? $item->updated_at ?? $item->created_at;
+
+                if (!$cutoff || ($eventAt && $eventAt->gte($cutoff))) {
+                    $finalHistoryRaw[] = [
+                        'id' => $item->id,
+                        'wri_number' => $item->wri_number,
+                        'component_name' => $item->component?->name ?? 'Komponen',
+                        'part_number' => $item->component?->part_number ?? '-',
+                        'dimension' => $item->component?->dimension_formatted ?? '-',
+                        'qty' => $totalSudah,
+                        'location' => $lastStep ?: '-',
+                        'destination' => $item->dept_pengaju ?: 'Gudang',
+                        'tgl' => $eventAt ? $eventAt->format('d/m/Y') : $item->created_at->format('d/m/Y'),
+                        'tgl_raw' => $eventAt ? $eventAt->format('Y-m-d') : $item->created_at->format('Y-m-d'),
+                        'display_date' => $eventAt ? $eventAt->format('d M Y') : $item->created_at->format('d M Y'),
+                        'received_time' => $lastReceiveLog
+                            ? $lastReceiveLog->created_at->format('d/m H:i')
+                            : ($item->received_at ? $item->received_at->format('d/m H:i') : ($eventAt ? $eventAt->format('d/m H:i') : '-')),
+                        'status' => "Selesai ({$totalSudah} pcs)",
+                        'routing' => $item->routing_text,
+                        'target_location' => $item->target_specific_location_code,
+                        'image_url' => $item->component?->image_url ?? asset('images/logo_hpk.webp'),
+                        'event_ts' => $eventAt ? $eventAt->timestamp : 0,
+                    ];
+                }
+            }
+
+            foreach ($steps as $idx => $step) {
+                if ($idx === count($steps) - 1) {
+                    continue;
+                }
+
+                $nextStep = $steps[$idx + 1] ?? 'Gudang Akhir';
+                $totalPickup = $item->getTotalProcessedForStatus("MH Pickup: {$step}");
+                $totalNextIn = $item->getTotalProcessedForStatus("Proses: {$nextStep} (In)");
+
+                if ($totalPickup > 0) {
+                    $lastStepPickupLog = $item->logs->first(fn ($l) => stripos($l->status_label, "MH Pickup: {$step}") !== false);
+                    $eventAt = $lastStepPickupLog?->created_at ?? $item->updated_at ?? $item->created_at;
+
+                    if (!$cutoff || ($eventAt && $eventAt->gte($cutoff))) {
+                        $transferHistoryRaw[] = [
+                            'id' => $item->id,
+                            'wri_number' => $item->wri_number,
+                            'component_name' => $item->component?->name ?? 'Komponen',
+                            'part_number' => $item->component?->part_number ?? '-',
+                            'dimension' => $item->component?->dimension_formatted ?? '-',
+                            'qty' => $totalPickup,
+                            'origin' => $step,
+                            'destination' => $nextStep,
+                            'tgl' => $eventAt ? $eventAt->format('d/m/Y') : $item->created_at->format('d/m/Y'),
+                            'tgl_raw' => $eventAt ? $eventAt->format('Y-m-d') : $item->created_at->format('Y-m-d'),
+                            'display_date' => $eventAt ? $eventAt->format('d M Y') : $item->created_at->format('d M Y'),
+                            'status' => ($totalNextIn >= $totalPickup) ? "Terkirim ({$totalPickup} pcs)" : "Di-pickup MH ({$totalPickup} pcs)",
+                            'routing' => $item->routing_text,
+                            'target_location' => $item->target_specific_location_code,
+                            'image_url' => $item->component?->image_url ?? asset('images/logo_hpk.webp'),
+                            'event_ts' => $eventAt ? $eventAt->timestamp : 0,
+                        ];
+                    }
+                }
+            }
+        }
+
+        $distinctRoutings = WorkRequest::where('approval_pengaju', 'Diterima')
+            ->where('approval_penerima', 'Diterima')
+            ->select(['routing_text', 'dept_penerima'])
+            ->distinct()
+            ->get();
+
+        $allStepNames = collect();
+        $allLastStepNames = collect();
+        foreach ($distinctRoutings as $dr) {
+            if (!empty($dr->routing_text)) {
+                $parts = array_values(array_filter(array_map('trim', preg_split('/(->|-|,)/', $dr->routing_text))));
+                foreach ($parts as $p) {
+                    $allStepNames->push($p);
+                }
+                if (!empty($parts)) {
+                    $allLastStepNames->push($parts[count($parts) - 1]);
+                }
+            } elseif (!empty($dr->dept_penerima)) {
+                $allStepNames->push(trim($dr->dept_penerima));
+                $allLastStepNames->push(trim($dr->dept_penerima));
+            }
+        }
+
+        // Kumpulkan opsi dropdown lokasi dari tugas aktif & riwayat
+        $filterOrigins = collect($transferWaiting)->pluck('origin')
+            ->merge(collect($transferTransit)->pluck('origin'))
+            ->unique()->values()->all();
+        $filterDestinations = collect($transferWaiting)->pluck('destination')
+            ->merge(collect($transferTransit)->pluck('destination'))
+            ->unique()->values()->all();
+        $filterFinalLocations = collect($finalWaiting)->pluck('location')
+            ->merge(collect($finalTransit)->pluck('location'))
+            ->unique()->values()->all();
+
+        $filterHistoryOrigins = collect($transferHistoryRaw)->pluck('origin')
+            ->merge($allStepNames)->filter()->unique()->sort()->values()->all();
+        $filterHistoryDestinations = collect($transferHistoryRaw)->pluck('destination')
+            ->merge($allStepNames)->filter()->unique()->sort()->values()->all();
+        $filterHistoryFinalLocations = collect($finalHistoryRaw)->pluck('location')
+            ->merge($allLastStepNames)->filter()->unique()->sort()->values()->all();
+
+        // Filter tambahan di History (Origin, Destination, Lokasi Selesai) & urutkan terbaru
+        $transferHistoryFiltered = collect($transferHistoryRaw)
+            ->when($historyOrigin !== 'all', fn ($c) => $c->where('origin', $historyOrigin))
+            ->when($historyDestination !== 'all', fn ($c) => $c->where('destination', $historyDestination))
+            ->sortByDesc(fn ($r) => sprintf('%012d-%010d', $r['event_ts'], $r['id']))
+            ->values();
+
+        $finalHistoryFiltered = collect($finalHistoryRaw)
+            ->when($historyFinalLocation !== 'all', fn ($c) => $c->where('location', $historyFinalLocation))
+            ->sortByDesc(fn ($r) => sprintf('%012d-%010d', $r['event_ts'], $r['id']))
+            ->values();
+
+        $transferHistory = $this->paginateCollection($transferHistoryFiltered, $historyPerPage, $request, 'transfer_page', [
+            'tab' => 'transfer',
+            'sub' => 'history',
+            'history_range' => $historyDateRange,
+            'per_page' => $historyPerPage,
+        ]);
+
+        $finalHistory = $this->paginateCollection($finalHistoryFiltered, $historyPerPage, $request, 'final_page', [
+            'tab' => 'final',
+            'sub' => 'history',
+            'history_range' => $historyDateRange,
+            'per_page' => $historyPerPage,
+        ]);
 
         $isWrScanRequired = \App\Models\Setting::isWrScanRequired();
 
-        return view('work_station_supplies.index', compact(
+        $view = view('work_station_supplies.index', compact(
             'transferWaiting',
             'transferTransit',
             'transferHistory',
@@ -249,8 +357,68 @@ class WorkStationSupplyController extends Controller
             'filterOrigins',
             'filterDestinations',
             'filterFinalLocations',
+            'filterHistoryOrigins',
+            'filterHistoryDestinations',
+            'filterHistoryFinalLocations',
+            'activeTab',
+            'activeSubTab',
+            'historyDateRange',
+            'historyPerPage',
+            'historySearch',
+            'historyOrigin',
+            'historyDestination',
+            'historyFinalLocation',
             'isWrScanRequired'
         ));
+
+        if ($request->boolean('_live')) {
+            return $view->fragment('results');
+        }
+
+        return $view;
+    }
+
+    /**
+     * Hitung kuantitas Siap Diambil pada stasiun mesin terakhir.
+     */
+    protected function resolveTotalSiap(WorkRequest $item, string $lastStep): float
+    {
+        $totalSiap = $item->getTotalProcessedForStatus('Siap diambil');
+        if ($totalSiap == 0 && $lastStep !== '') {
+            $totalSiap = $item->getTotalProcessedForStatus("Proses: {$lastStep} (Out)");
+        }
+        if ($totalSiap == 0 && (stripos($item->status, 'Siap Diambil') !== false || $item->status === 'ready_for_warehouse')) {
+            $totalSiap = (float) $item->quantity_requested;
+        }
+
+        return (float) $totalSiap;
+    }
+
+    /**
+     * Paginasi koleksi array riwayat secara konsisten dan mempertahankan parameter filter aktif.
+     */
+    protected function paginateCollection($items, int $perPage, Request $request, string $pageName, array $fixedQuery = []): LengthAwarePaginator
+    {
+        $page = max(1, (int) $request->query($pageName, LengthAwarePaginator::resolveCurrentPage($pageName)));
+        $sliced = $items->slice(($page - 1) * $perPage, $perPage)->values();
+
+        $paginator = new LengthAwarePaginator(
+            $sliced,
+            $items->count(),
+            $perPage,
+            $page,
+            [
+                'path' => $request->url(),
+                'pageName' => $pageName,
+            ]
+        );
+
+        $appends = array_merge(
+            $request->except(['_live', 'transfer_page', 'final_page']),
+            $fixedQuery
+        );
+
+        return $paginator->appends($appends);
     }
 
     /**

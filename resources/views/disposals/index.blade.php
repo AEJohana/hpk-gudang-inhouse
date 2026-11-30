@@ -18,10 +18,12 @@
 
             <!-- Right: Action Buttons (Anchored to Far Right) -->
             <div class="flex items-center space-x-1.5 sm:space-x-2 shrink-0 ml-auto">
+                @can('disposal.create')
                 <a href="{{ route('disposals.create') }}" class="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl shadow-xs transition flex items-center touch-target whitespace-nowrap space-x-1.5">
                     <i class="fa-solid fa-plus text-xs"></i>
                     <span>Buat Pengajuan Disposal</span>
                 </a>
+                @endcan
             </div>
         </div>
     </x-slot>

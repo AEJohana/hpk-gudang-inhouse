@@ -68,6 +68,12 @@
                     <span>Data Gudang</span>
                 </a>
                 @endcan
+                @can('lokasi-rak.view')
+                <a href="{{ route('locations-master.index') }}" class="hpk-sidebar-item {{ request()->routeIs('locations-master.*', 'admin.locations-master.*') ? 'active' : '' }}">
+                    <i class="fa-solid fa-warehouse"></i>
+                    <span>Gudang & Lokasi Rak</span>
+                </a>
+                @endcan
                 @can('transaksi-komponen.view')
                 <a href="{{ route('transactions.index') }}" class="hpk-sidebar-item {{ request()->routeIs('transactions.*') && !request()->routeIs('work-station-supplies.*') ? 'active' : '' }}">
                     <i class="fa-solid fa-arrow-right-arrow-left"></i>

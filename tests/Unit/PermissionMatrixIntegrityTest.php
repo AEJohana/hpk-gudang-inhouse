@@ -7,7 +7,7 @@ use Tests\TestCase;
 class PermissionMatrixIntegrityTest extends TestCase
 {
     /**
-     * The official 31 tailored permissions.
+     * The official 32 tailored permissions.
      */
     protected array $tailoredPermissions = [
         // Work Request Inhouse (6)
@@ -23,10 +23,11 @@ class PermissionMatrixIntegrityTest extends TestCase
         'material-handling.manage',
         'material-handling.process',
 
-        // Peta Gudang (3)
-        'peta-gudang.view',
-        'peta-gudang.create',
-        'peta-gudang.edit',
+        // Gudang & Lokasi Rak (4)
+        'lokasi-rak.view',
+        'lokasi-rak.create',
+        'lokasi-rak.edit',
+        'lokasi-rak.delete',
 
         // Master Komponen (4)
         'master-komponen.view',
@@ -112,9 +113,9 @@ class PermissionMatrixIntegrityTest extends TestCase
         }
     }
 
-    public function test_tailored_permissions_count_is_exactly_31(): void
+    public function test_tailored_permissions_count_is_exactly_32(): void
     {
-        $this->assertCount(31, $this->tailoredPermissions);
+        $this->assertCount(32, $this->tailoredPermissions);
     }
 
     public function test_no_ghost_permissions_in_tailored_list(): void
@@ -126,6 +127,9 @@ class PermissionMatrixIntegrityTest extends TestCase
             'admin-panel.view',
             'admin-panel.users',
             'admin-panel.settings',
+            'peta-gudang.view',
+            'peta-gudang.create',
+            'peta-gudang.edit',
             'peta-gudang.approve',
             'peta-gudang.export',
             'peta-gudang.delete',
@@ -177,12 +181,17 @@ class PermissionMatrixIntegrityTest extends TestCase
         $this->assertArrayHasKey('staff', $presets);
         $this->assertArrayHasKey('operator', $presets);
 
-        // Verify staff gudang presets
+        // Verify staff gudang presets (termasuk otoritas lokasi-rak.*)
         $staffGudang = $presets['staff']['gudang'];
         $this->assertContains('master-komponen.view', $staffGudang);
+        $this->assertContains('lokasi-rak.view', $staffGudang);
+        $this->assertContains('lokasi-rak.create', $staffGudang);
+        $this->assertContains('lokasi-rak.edit', $staffGudang);
+        $this->assertContains('lokasi-rak.delete', $staffGudang);
         $this->assertContains('label-qr.print', $staffGudang);
         $this->assertContains('audit-log.view', $staffGudang);
         $this->assertNotContains('laporan.view', $staffGudang);
+        $this->assertNotContains('peta-gudang.view', $staffGudang);
 
         // Verify staff mesin center presets (wajib memiliki work-request.approve untuk approval penerima & penugasan operator)
         $staffMesin = $presets['staff']['mesin_center'];

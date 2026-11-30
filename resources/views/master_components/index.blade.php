@@ -18,6 +18,7 @@
 
             <!-- Right: Action Buttons (Anchored to Far Right) -->
             <div class="flex items-center space-x-1.5 sm:space-x-2 shrink-0 ml-auto">
+                @can('master-komponen.create')
                 <button type="button" 
                         @click="$dispatch('open-import-modal')" 
                         class="px-3 py-2 sm:px-3.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs rounded-xl shadow-xs transition touch-target cursor-pointer flex items-center justify-center space-x-1.5">
@@ -28,6 +29,7 @@
                     <i class="fa-solid fa-plus text-teal-400 text-xs"></i>
                     <span>+ Komponen Baru</span>
                 </a>
+                @endcan
             </div>
         </div>
     </x-slot>
@@ -154,15 +156,17 @@
                         <div>
                             <span class="text-[10px] text-slate-400 block uppercase font-bold">Lokasi Rak:</span>
                             @if ($component->defaultLocation)
-                                <span class="font-mono font-bold text-slate-800 text-[11px]">{{ $component->defaultLocation->full_location_code }}</span>
+                                <span class="font-mono font-bold text-slate-800 text-[11px]">{{ $component->default_full_location_code !== '-' ? $component->default_full_location_code : $component->defaultLocation->full_location_code }}</span>
                             @else
                                 <div class="mt-0.5 space-y-0.5">
                                     <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
                                         <i class="fa-solid fa-triangle-exclamation text-amber-600"></i> Belum Ditempatkan
                                     </span>
+                                    @can('master-komponen.edit')
                                     <a href="{{ route('components.edit', $component) }}" class="block text-[10px] font-bold text-blue-600 hover:underline">
                                         + Tentukan Rak
                                     </a>
+                                    @endcan
                                 </div>
                             @endif
                         </div>
@@ -179,19 +183,23 @@
                         </div>
                     </div>
 
-                    <div class="grid grid-cols-4 gap-1.5 pt-2 border-t border-slate-100 text-center">
-                        <a href="{{ route('components.qr-label', $component) }}" target="_blank" class="py-1.5 px-1 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg flex items-center justify-center gap-1">
+                    <div class="flex flex-wrap gap-1.5 pt-2 border-t border-slate-100 text-center">
+                        <a href="{{ route('components.qr-label', $component) }}" target="_blank" class="flex-1 min-w-[64px] py-1.5 px-1 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg flex items-center justify-center gap-1">
                             <i class="fa-solid fa-qrcode text-[11px]"></i> <span>QR</span>
                         </a>
-                        <a href="{{ route('components.edit', $component) }}" class="py-1.5 px-1 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg flex items-center justify-center gap-1">
+                        @can('master-komponen.edit')
+                        <a href="{{ route('components.edit', $component) }}" class="flex-1 min-w-[64px] py-1.5 px-1 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg flex items-center justify-center gap-1">
                             <i class="fa-solid fa-pen text-[10px]"></i> <span>Edit</span>
                         </a>
-                        <a href="{{ route('components.show', $component) }}" class="py-1.5 px-1 bg-[#0a2342] text-white text-xs font-bold rounded-lg flex items-center justify-center gap-1">
+                        @endcan
+                        <a href="{{ route('components.show', $component) }}" class="flex-1 min-w-[64px] py-1.5 px-1 bg-[#0a2342] text-white text-xs font-bold rounded-lg flex items-center justify-center gap-1">
                             <i class="fa-solid fa-eye text-[10px] text-teal-400"></i> <span>Detail</span>
                         </a>
-                        <a href="{{ route('transactions.create', ['component_id' => $component->id]) }}" class="py-1.5 px-1 bg-amber-500 text-slate-950 text-xs font-bold rounded-lg flex items-center justify-center gap-1">
+                        @can('transaksi-komponen.create')
+                        <a href="{{ route('transactions.create', ['component_id' => $component->id]) }}" class="flex-1 min-w-[64px] py-1.5 px-1 bg-amber-500 text-slate-950 text-xs font-bold rounded-lg flex items-center justify-center gap-1">
                             <i class="fa-solid fa-plus text-[10px]"></i> <span>Trans.</span>
                         </a>
+                        @endcan
                     </div>
                 </div>
             @empty
@@ -251,9 +259,11 @@
                                         <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap">
                                             <i class="fa-solid fa-triangle-exclamation text-amber-600"></i> Belum Dikategorikan
                                         </span>
+                                        @can('master-komponen.edit')
                                         <a href="{{ route('components.edit', $component) }}" class="block text-[10px] font-bold text-blue-600 hover:underline">
                                             + Pilih Kategori
                                         </a>
+                                        @endcan
                                     </div>
                                 @else
                                     <span class="inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 text-slate-700">
@@ -266,17 +276,19 @@
                             <td class="py-4 px-4">
                                 @if ($component->defaultLocation)
                                     <span class="font-mono text-xs font-bold text-slate-800 block">
-                                        {{ $component->defaultLocation->full_location_code }}
+                                        {{ $component->default_full_location_code !== '-' ? $component->default_full_location_code : $component->defaultLocation->full_location_code }}
                                     </span>
-                                    <span class="text-[10px] text-teal-700 font-medium">{{ $component->defaultLocation->zone_name }}</span>
+                                    <span class="text-[10px] text-teal-700 font-medium">{{ $component->defaultLocation->display_rack_name }} &bull; {{ $component->defaultLocation->zone_name }}</span>
                                 @else
                                     <div class="inline-flex flex-col items-start gap-1">
                                         <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
                                             <i class="fa-solid fa-triangle-exclamation text-amber-600"></i> Belum Ditempatkan
                                         </span>
+                                        @can('master-komponen.edit')
                                         <a href="{{ route('components.edit', $component) }}" class="text-[11px] font-bold text-blue-600 hover:text-blue-800 hover:underline inline-flex items-center gap-1">
                                             <i class="fa-solid fa-location-dot text-[9px]"></i> Tentukan Rak
                                         </a>
+                                        @endcan
                                     </div>
                                 @endif
                             </td>
@@ -305,9 +317,11 @@
                                 <a href="{{ route('components.show', $component) }}" class="p-2 inline-flex text-teal-700 hover:bg-teal-50 rounded-xl transition" title="Lihat Detail">
                                     <i class="fa-solid fa-eye text-sm"></i>
                                 </a>
+                                @can('master-komponen.edit')
                                 <a href="{{ route('components.edit', $component) }}" class="p-2 inline-flex text-slate-600 hover:bg-slate-100 rounded-xl transition" title="Edit Data">
                                     <i class="fa-solid fa-pen text-sm"></i>
                                 </a>
+                                @endcan
                             </td>
                         </tr>
                     @empty

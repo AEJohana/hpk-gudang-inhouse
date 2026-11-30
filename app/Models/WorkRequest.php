@@ -1043,7 +1043,7 @@ class WorkRequest extends Model
         return match($this->priority) {
             'normal' => ['label' => 'Normal', 'class' => 'bg-slate-100 text-slate-700'],
             'high' => ['label' => 'Tinggi (High)', 'class' => 'bg-amber-100 text-amber-800 font-bold'],
-            'urgent_line_stop' => ['label' => 'URGENT (Line Stop)', 'class' => 'bg-rose-100 text-rose-800 font-black animate-pulse'],
+            'urgent_line_stop' => ['label' => 'Urgent', 'class' => 'bg-rose-100 text-rose-800 font-black'],
             default => ['label' => ucfirst($this->priority), 'class' => 'bg-slate-100 text-slate-700'],
         };
     }

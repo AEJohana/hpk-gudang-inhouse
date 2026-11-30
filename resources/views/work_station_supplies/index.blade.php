@@ -41,7 +41,8 @@
 
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6" 
          x-data="taskGudangHandler()" 
-         @open-mh-scanner.window="openMhScanner()">
+         @open-mh-scanner.window="openMhScanner()"
+         @live-filter-updated="syncHistoryMeta()">
 
         <!-- MAIN WHITE SHAPE FRAME (SESUAI REFERENSI LAMPIRAN 2) -->
         <div class="bg-white rounded-2xl sm:rounded-3xl border border-slate-200/80 shadow-sm p-3.5 sm:p-5 space-y-4">
@@ -49,7 +50,7 @@
             <div class="bg-slate-50/40 rounded-2xl border border-slate-200/80 p-1.5 flex items-center justify-between gap-2 w-full">
                 <div class="flex items-center gap-1.5 sm:gap-2 flex-1 min-w-0">
                     <button type="button"
-                            @click="mainTab = 'transfer'"
+                            @click="switchMainTab('transfer')"
                             class="flex-1 px-3 sm:px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition flex items-center justify-center gap-2 cursor-pointer"
                             :class="mainTab === 'transfer' ? 'bg-emerald-50/90 border border-emerald-200/90 text-slate-900 shadow-2xs' : 'bg-transparent border border-transparent text-slate-600 hover:bg-white/80 hover:text-slate-900'">
                         <i class="fa-solid fa-right-left" :class="mainTab === 'transfer' ? 'text-teal-700' : 'text-slate-400'"></i>
@@ -57,7 +58,7 @@
                     </button>
 
                     <button type="button"
-                            @click="mainTab = 'final'"
+                            @click="switchMainTab('final')"
                             class="flex-1 px-3 sm:px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition flex items-center justify-center gap-2 cursor-pointer"
                             :class="mainTab === 'final' ? 'bg-emerald-50/90 border border-emerald-200/90 text-slate-900 shadow-2xs' : 'bg-transparent border border-transparent text-slate-600 hover:bg-white/80 hover:text-slate-900'">
                         <i class="fa-solid fa-box-open" :class="mainTab === 'final' ? 'text-emerald-700' : 'text-slate-400'"></i>
@@ -94,7 +95,7 @@
             <div x-show="mainTab === 'transfer'" class="flex sm:grid sm:grid-cols-3 gap-2 sm:gap-3 overflow-x-auto pb-0.5" data-lenis-prevent="true">
                 @foreach($subTabConfigs['transfer'] as $st)
                     <button type="button"
-                            @click="transferSubTab = '{{ $st['key'] }}'"
+                            @click="switchSubTab('transfer', '{{ $st['key'] }}')"
                             class="shrink-0 sm:shrink px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-xl sm:rounded-2xl border text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
                             :class="transferSubTab === '{{ $st['key'] }}' ? 'bg-emerald-50/80 border-emerald-200/90 text-slate-900 shadow-2xs' : 'bg-white border-slate-200/80 text-slate-500 hover:bg-slate-50 hover:text-slate-800 shadow-2xs'">
                         <i class="fa-solid {{ $st['icon'] }} {{ $st['activeIcon'] }} shrink-0"></i>
@@ -106,7 +107,7 @@
             <div x-show="mainTab === 'final'" class="flex sm:grid sm:grid-cols-3 gap-2 sm:gap-3 overflow-x-auto pb-0.5" data-lenis-prevent="true">
                 @foreach($subTabConfigs['final'] as $st)
                     <button type="button"
-                            @click="finalSubTab = '{{ $st['key'] }}'"
+                            @click="switchSubTab('final', '{{ $st['key'] }}')"
                             class="shrink-0 sm:shrink px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-xl sm:rounded-2xl border text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
                             :class="finalSubTab === '{{ $st['key'] }}' ? 'bg-emerald-50/80 border-emerald-200/90 text-slate-900 shadow-2xs' : 'bg-white border-slate-200/80 text-slate-500 hover:bg-slate-50 hover:text-slate-800 shadow-2xs'">
                         <i class="fa-solid {{ $st['icon'] }} {{ $st['activeIcon'] }} shrink-0"></i>
@@ -122,7 +123,8 @@
                     0 Item
                 </span>
 
-                <div class="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 flex-1 min-w-0">
+                <!-- A. Kontrol Filter Cepat Tugas Aktif (Menunggu Ambil & Dalam Perjalanan) -->
+                <div x-show="!isHistorySubTab()" class="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 flex-1 min-w-0">
                     <div class="relative order-last sm:order-first w-full sm:w-48">
                         <i class="fa-solid fa-magnifying-glass text-slate-400 text-[11px] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
                         <input type="text"
@@ -135,8 +137,9 @@
                             class="h-8 py-0 pl-3 pr-7 rounded-full bg-white border border-slate-200/80 shadow-2xs text-xs font-semibold leading-tight text-slate-700 focus:border-teal-500 focus:ring-teal-500/20 cursor-pointer">
                         <option value="all">Semua Tgl</option>
                         <option value="today">Hari Ini</option>
-                        <option value="last3">3 Hari</option>
-                        <option value="week">Minggu Ini</option>
+                        <option value="last3">3 Hari Terakhir</option>
+                        <option value="week">7 Hari Terakhir</option>
+                        <option value="last30">30 Hari Terakhir</option>
                     </select>
 
                     <template x-if="mainTab === 'transfer'">
@@ -169,10 +172,92 @@
                         </select>
                     </template>
                 </div>
+
+                <!-- B. Kontrol Filter Server-Side & Pagination Riwayat (Default 7 Hari, Range 3/7/30/Semua, Baris 30/50/100) -->
+                <form x-show="isHistorySubTab()"
+                      style="display: none;"
+                      method="GET"
+                      action="{{ route('work-station-supplies.index') }}"
+                      data-live-filter
+                      data-live-target="#mh-history-results"
+                      class="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 flex-1 min-w-0">
+                    <input type="hidden" name="tab" :value="mainTab">
+                    <input type="hidden" name="sub" value="history">
+
+                    <div class="relative order-last sm:order-first w-full sm:w-48">
+                        <i class="fa-solid fa-magnifying-glass text-slate-400 text-[11px] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+                        <input type="text"
+                               name="history_search"
+                               value="{{ $historySearch }}"
+                               placeholder="Cari No WR / Komponen..."
+                               class="w-full h-8 py-0 pl-8 pr-7 rounded-full bg-white border border-slate-200/80 shadow-2xs text-xs font-semibold text-slate-700 placeholder:text-slate-400 focus:border-teal-500 focus:ring-teal-500/20">
+                        <span data-live-spinner class="hidden absolute right-3 top-1/2 -translate-y-1/2 text-teal-600 text-xs pointer-events-none">
+                            <i class="fa-solid fa-spinner fa-spin"></i>
+                        </span>
+                        <button type="button"
+                                data-live-clear="input[name='history_search']"
+                                class="hidden absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-rose-600 p-0.5 transition cursor-pointer"
+                                title="Hapus pencarian">
+                            <i class="fa-solid fa-xmark text-xs"></i>
+                        </button>
+                    </div>
+
+                    <!-- Filter Rentang Waktu Riwayat (Default: 7 Hari) -->
+                    <select name="history_range"
+                            data-default-value="week"
+                            aria-label="Rentang Waktu Riwayat"
+                            class="h-8 py-0 pl-3 pr-7 rounded-full bg-white border border-slate-200/80 shadow-2xs text-xs font-semibold leading-tight text-slate-700 focus:border-teal-500 focus:ring-teal-500/20 cursor-pointer">
+                        <option value="today" {{ $historyDateRange === 'today' ? 'selected' : '' }}>Hari Ini</option>
+                        <option value="last3" {{ $historyDateRange === 'last3' ? 'selected' : '' }}>3 Hari Terakhir</option>
+                        <option value="week" {{ $historyDateRange === 'week' ? 'selected' : '' }}>7 Hari Terakhir</option>
+                        <option value="last30" {{ $historyDateRange === 'last30' ? 'selected' : '' }}>30 Hari Terakhir</option>
+                        <option value="all" {{ $historyDateRange === 'all' ? 'selected' : '' }}>Semua Tgl</option>
+                    </select>
+
+                    <!-- Filter Jumlah Baris per Halaman (30, 50, 100) -->
+                    <select name="per_page"
+                            data-default-value="30"
+                            aria-label="Jumlah Baris per Halaman"
+                            class="h-8 py-0 pl-3 pr-7 rounded-full bg-white border border-slate-200/80 shadow-2xs text-xs font-semibold leading-tight text-slate-700 focus:border-teal-500 focus:ring-teal-500/20 cursor-pointer">
+                        <option value="30" {{ $historyPerPage === 30 ? 'selected' : '' }}>30 Baris</option>
+                        <option value="50" {{ $historyPerPage === 50 ? 'selected' : '' }}>50 Baris</option>
+                        <option value="100" {{ $historyPerPage === 100 ? 'selected' : '' }}>100 Baris</option>
+                    </select>
+
+                    <select x-show="mainTab === 'transfer'"
+                            name="history_origin"
+                            data-default-value="all"
+                            class="h-8 py-0 pl-3 pr-7 rounded-full bg-white border border-slate-200/80 shadow-2xs text-xs font-semibold leading-tight text-slate-700 focus:border-teal-500 focus:ring-teal-500/20 cursor-pointer">
+                        <option value="all">Semua Asal</option>
+                        @foreach($filterHistoryOrigins as $orig)
+                        <option value="{{ $orig }}" {{ $historyOrigin === $orig ? 'selected' : '' }}>{{ $orig }}</option>
+                        @endforeach
+                    </select>
+
+                    <select x-show="mainTab === 'transfer'"
+                            name="history_destination"
+                            data-default-value="all"
+                            class="h-8 py-0 pl-3 pr-7 rounded-full bg-white border border-slate-200/80 shadow-2xs text-xs font-semibold leading-tight text-slate-700 focus:border-teal-500 focus:ring-teal-500/20 cursor-pointer">
+                        <option value="all">Semua Tujuan</option>
+                        @foreach($filterHistoryDestinations as $dest)
+                        <option value="{{ $dest }}" {{ $historyDestination === $dest ? 'selected' : '' }}>{{ $dest }}</option>
+                        @endforeach
+                    </select>
+
+                    <select x-show="mainTab === 'final'"
+                            name="history_final_location"
+                            data-default-value="all"
+                            class="h-8 py-0 pl-3 pr-7 rounded-full bg-white border border-slate-200/80 shadow-2xs text-xs font-semibold leading-tight text-slate-700 focus:border-teal-500 focus:ring-teal-500/20 cursor-pointer">
+                        <option value="all">Semua Lokasi Selesai</option>
+                        @foreach($filterHistoryFinalLocations as $floc)
+                        <option value="{{ $floc }}" {{ $historyFinalLocation === $floc ? 'selected' : '' }}>{{ $floc }}</option>
+                        @endforeach
+                    </select>
+                </form>
             </div>
 
             <!-- ======================================================== -->
-            <!-- TAB 1: ANTAR MESIN (FLOATING CARD TABLES)                -->
+            <!-- TAB 1: ANTAR MESIN (TUGAS AKTIF)                         -->
             <!-- ======================================================== -->
             <div x-show="mainTab === 'transfer'">
                 <div x-show="transferSubTab === 'waiting'">
@@ -198,22 +283,10 @@
                         'emptyTitle' => 'Kosong. Tidak ada barang dalam perjalanan antar mesin.',
                     ])
                 </div>
-
-                <div x-show="transferSubTab === 'history'">
-                    @include('work_station_supplies.partials._task_list', [
-                        'items' => $transferHistory,
-                        'mode' => 'transfer',
-                        'subTab' => 'history',
-                        'routeHeader' => 'Rute Transfer',
-                        'emptyIcon' => 'fa-clock-rotate-left',
-                        'emptyIconBg' => 'bg-slate-100 text-slate-400',
-                        'emptyTitle' => 'Belum ada riwayat transfer antar mesin yang tercatat.',
-                    ])
-                </div>
             </div>
 
             <!-- ======================================================== -->
-            <!-- TAB 2: SIAP DIAMBIL (FLOATING CARD TABLES)               -->
+            <!-- TAB 2: SIAP DIAMBIL (TUGAS AKTIF)                        -->
             <!-- ======================================================== -->
             <div x-show="mainTab === 'final'">
                 <div x-show="finalSubTab === 'waiting'">
@@ -239,18 +312,41 @@
                         'emptyTitle' => 'Kosong. Tidak ada barang dalam perjalanan ke pengaju/gudang.',
                     ])
                 </div>
+            </div>
 
-                <div x-show="finalSubTab === 'history'">
-                    @include('work_station_supplies.partials._task_list', [
-                        'items' => $finalHistory,
-                        'mode' => 'final',
-                        'subTab' => 'history',
-                        'routeHeader' => 'Penerima Akhir',
-                        'emptyIcon' => 'fa-circle-check',
-                        'emptyIconBg' => 'bg-slate-100 text-slate-400',
-                        'emptyTitle' => 'Belum ada riwayat serah terima yang tercatat.',
-                    ])
+            <!-- ======================================================== -->
+            <!-- PANEL RIWAYAT TERPAGINASI (LIVE AUTO-FILTER + PAGINATION)-->
+            <!-- ======================================================== -->
+            <div id="mh-history-results" x-show="isHistorySubTab()" style="display: none;">
+                @fragment('results')
+                <div data-live-meta
+                     data-page-ids='@json(["transfer" => $transferHistory->total(), "final" => $finalHistory->total()])'
+                     data-history-counts='@json(["transfer" => $transferHistory->total(), "final" => $finalHistory->total()])'>
+                    <div x-show="mainTab === 'transfer' && transferSubTab === 'history'">
+                        @include('work_station_supplies.partials._task_list', [
+                            'items' => $transferHistory,
+                            'mode' => 'transfer',
+                            'subTab' => 'history',
+                            'routeHeader' => 'Rute Transfer',
+                            'emptyIcon' => 'fa-clock-rotate-left',
+                            'emptyIconBg' => 'bg-slate-100 text-slate-400',
+                            'emptyTitle' => 'Belum ada riwayat transfer antar mesin pada rentang waktu ini.',
+                        ])
+                    </div>
+
+                    <div x-show="mainTab === 'final' && finalSubTab === 'history'">
+                        @include('work_station_supplies.partials._task_list', [
+                            'items' => $finalHistory,
+                            'mode' => 'final',
+                            'subTab' => 'history',
+                            'routeHeader' => 'Penerima Akhir',
+                            'emptyIcon' => 'fa-circle-check',
+                            'emptyIconBg' => 'bg-slate-100 text-slate-400',
+                            'emptyTitle' => 'Belum ada riwayat serah terima pada rentang waktu ini.',
+                        ])
+                    </div>
                 </div>
+                @endfragment
             </div>
         </div>
 
@@ -864,29 +960,74 @@
     <script>
         function taskGudangHandler() {
             return {
-                mainTab: 'transfer',
-                transferSubTab: 'waiting',
-                finalSubTab: 'waiting',
+                mainTab: '{{ $activeTab }}',
+                transferSubTab: '{{ $activeTab === "transfer" ? $activeSubTab : "waiting" }}',
+                finalSubTab: '{{ $activeTab === "final" ? $activeSubTab : "waiting" }}',
 
                 filterDate: 'all',
                 filterOrigin: 'all',
                 filterDestination: 'all',
                 filterFinalLocation: 'all',
                 searchQuery: '',
+                historyCounts: {
+                    transfer: {{ $transferHistory->total() }},
+                    final: {{ $finalHistory->total() }},
+                },
                 filterMeta: @js([
                     'transfer' => [
                         'waiting' => collect($transferWaiting)->map(fn ($i) => ['tgl' => $i['tgl_raw'], 'o' => $i['origin'], 'd' => $i['destination'], 's' => strtolower($i['wri_number'] . ' ' . $i['component_name'] . ' ' . ($i['part_number'] ?? ''))])->values(),
                         'transit' => collect($transferTransit)->map(fn ($i) => ['tgl' => $i['tgl_raw'], 'o' => $i['origin'], 'd' => $i['destination'], 's' => strtolower($i['wri_number'] . ' ' . $i['component_name'] . ' ' . ($i['part_number'] ?? ''))])->values(),
-                        'history' => collect($transferHistory)->map(fn ($i) => ['tgl' => $i['tgl_raw'], 'o' => $i['origin'], 'd' => $i['destination'], 's' => strtolower($i['wri_number'] . ' ' . $i['component_name'] . ' ' . ($i['part_number'] ?? ''))])->values(),
                     ],
                     'final' => [
                         'waiting' => collect($finalWaiting)->map(fn ($i) => ['tgl' => $i['tgl_raw'], 'l' => $i['location'], 's' => strtolower($i['wri_number'] . ' ' . $i['component_name'] . ' ' . ($i['part_number'] ?? ''))])->values(),
                         'transit' => collect($finalTransit)->map(fn ($i) => ['tgl' => $i['tgl_raw'], 'l' => $i['location'], 's' => strtolower($i['wri_number'] . ' ' . $i['component_name'] . ' ' . ($i['part_number'] ?? ''))])->values(),
-                        'history' => collect($finalHistory)->map(fn ($i) => ['tgl' => $i['tgl_raw'], 'l' => $i['location'], 's' => strtolower($i['wri_number'] . ' ' . $i['component_name'] . ' ' . ($i['part_number'] ?? ''))])->values(),
                     ],
                 ]),
 
+                isHistorySubTab() {
+                    return (this.mainTab === 'transfer' && this.transferSubTab === 'history')
+                        || (this.mainTab === 'final' && this.finalSubTab === 'history');
+                },
+
+                switchMainTab(tab) {
+                    this.mainTab = tab;
+                    this.syncTabUrl();
+                },
+
+                switchSubTab(tab, sub) {
+                    this.mainTab = tab;
+                    if (tab === 'transfer') {
+                        this.transferSubTab = sub;
+                    } else {
+                        this.finalSubTab = sub;
+                    }
+                    this.syncTabUrl();
+                },
+
+                syncTabUrl() {
+                    const url = new URL(window.location.href);
+                    const activeSub = this.mainTab === 'transfer' ? this.transferSubTab : this.finalSubTab;
+                    url.searchParams.set('tab', this.mainTab);
+                    url.searchParams.set('sub', activeSub);
+                    window.history.replaceState({}, '', url.toString());
+                },
+
+                syncHistoryMeta() {
+                    const meta = document.querySelector('#mh-history-results [data-live-meta]');
+                    if (meta && meta.dataset.historyCounts) {
+                        try {
+                            const parsed = JSON.parse(meta.dataset.historyCounts);
+                            if (typeof parsed.transfer === 'number' && typeof parsed.final === 'number') {
+                                this.historyCounts = parsed;
+                            }
+                        } catch (e) {}
+                    }
+                },
+
                 currentFilteredCount() {
+                    if (this.isHistorySubTab()) {
+                        return this.mainTab === 'transfer' ? this.historyCounts.transfer : this.historyCounts.final;
+                    }
                     const subKey = this.mainTab === 'transfer' ? this.transferSubTab : this.finalSubTab;
                     const list = this.filterMeta?.[this.mainTab]?.[subKey] || [];
                     if (this.mainTab === 'transfer') {
@@ -950,6 +1091,7 @@
                     if (this.filterDate === 'today') return diffDays === 0;
                     if (this.filterDate === 'last3') return diffDays >= 0 && diffDays <= 3;
                     if (this.filterDate === 'week') return diffDays >= 0 && diffDays <= 7;
+                    if (this.filterDate === 'last30') return diffDays >= 0 && diffDays <= 30;
                     return true;
                 },
 

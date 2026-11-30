@@ -17,8 +17,10 @@ class SystemCutoverResetCommand extends Command
      * @var string
      */
     protected $signature = 'system:cutover-reset
+                            {--scope=full : Ruang lingkup reset: "wr-only" (aman untuk re-impor WR saja) atau "full" (reset seluruh data sebelum cutover penuh)}
                             {--backup-only : Hanya membuat backup database .sql tanpa menghapus data apapun}
-                            {--confirm : Konfirmasi eksplisit untuk membersihkan data uji coba setelah backup sukses}
+                            {--confirm : Konfirmasi eksplisit untuk membersihkan data sesuai scope setelah backup sukses}
+                            {--force-wipe-operational : Konfirmasi khusus untuk mengizinkan penghapusan Transaksi, Label QR, ECR, Disposal, Opname & Audit Log pada scope full}
                             {--backup-dir= : Direktori tujuan penyimpanan berkas backup .sql}
                             {--skip-backup : Lewati backup mysqldump (HANYA untuk lingkungan pengujian SQLite :memory:)}';
 
@@ -27,7 +29,31 @@ class SystemCutoverResetCommand extends Command
      *
      * @var string
      */
-    protected $description = 'Backup penuh database MySQL ke .sql lalu membersihkan data uji coba secara terurut (FK-safe) untuk Cutover Go-Live';
+    protected $description = 'Backup penuh database MySQL ke .sql lalu membersihkan data secara terurut dan aman (mendukung --scope=wr-only maupun --scope=full)';
+
+    /**
+     * Daftar tabel Work Request saja (untuk re-impor ulang Log WR tanpa menghapus Komponen, Stok, Transaksi, Label QR, dan Audit Log).
+     */
+    public const WR_ONLY_TABLES_ORDERED = [
+        'work_request_logs',
+        'work_request_steps',
+        'work_requests',
+    ];
+
+    /**
+     * Daftar tabel operasional non-CSV yang harus dilindungi dari penghapusan tidak sengaja.
+     */
+    public const PROTECTED_OPERATIONAL_TABLES = [
+        'transaction_items',
+        'transactions',
+        'qr_requests',
+        'cycle_count_items',
+        'cycle_counts',
+        'disposal_items',
+        'disposals',
+        'ecrs',
+        'activity_log',
+    ];
 
     /**
      * Daftar tabel operasional/uji coba yang dibersihkan saat cutover (urutan anak -> induk demi kepatuhan FK).
@@ -79,27 +105,81 @@ class SystemCutoverResetCommand extends Command
 
         $backupOnly = (bool) $this->option('backup-only');
         $skipBackup = (bool) $this->option('skip-backup');
+        $scope = strtolower((string) ($this->option('scope') ?: 'full'));
         $driver = DB::getDriverName();
+
+        if (!in_array($scope, ['full', 'wr-only'], true)) {
+            $this->error("Nilai --scope tidak valid: '{$scope}'. Gunakan 'wr-only' atau 'full'.");
+            return 1;
+        }
 
         if ($skipBackup && $driver === 'mysql') {
             $this->error("DILARANG melewati backup mysqldump pada database operasional MySQL!");
             return 1;
         }
 
+        $targetTables = $scope === 'wr-only'
+            ? self::WR_ONLY_TABLES_ORDERED
+            : self::RESET_TABLES_ORDERED;
+
+        $preservedTables = array_values(array_unique(array_merge(
+            self::PRESERVED_CORE_TABLES,
+            $scope === 'wr-only'
+                ? array_values(array_diff(self::RESET_TABLES_ORDERED, self::WR_ONLY_TABLES_ORDERED))
+                : []
+        )));
+
         // 1. Tampilkan Ringkasan Kondisi Tabel Saat Ini
+        $this->line("Mode Reset: <comment>" . strtoupper($scope) . "</comment>");
         $this->line("Ringkasan jumlah data saat ini:");
         $summaryRows = [];
-        foreach (self::RESET_TABLES_ORDERED as $tbl) {
+        foreach ($targetTables as $tbl) {
             if (Schema::hasTable($tbl)) {
                 $summaryRows[] = [$tbl, DB::table($tbl)->count(), 'Akan dibersihkan'];
             }
         }
-        foreach (['users', 'departments', 'locations', 'settings'] as $tbl) {
+        foreach ($preservedTables as $tbl) {
             if (Schema::hasTable($tbl)) {
                 $summaryRows[] = [$tbl, DB::table($tbl)->count(), 'DIPERTAHANKAN UTUH'];
             }
         }
         $this->table(['Tabel', 'Jumlah Baris', 'Status Cutover'], $summaryRows);
+
+        // Proteksi khusus agar transaksi, label QR, ECR, disposal, opname, dan audit log tidak terhapus tidak sengaja saat re-migrasi CSV
+        if ($scope === 'full' && !$backupOnly && !$this->option('force-wipe-operational')) {
+            $operationalCounts = [];
+            foreach (['transactions', 'qr_requests', 'cycle_counts', 'disposals', 'ecrs'] as $opTbl) {
+                if (Schema::hasTable($opTbl)) {
+                    $cnt = DB::table($opTbl)->count();
+                    if ($cnt > 0) {
+                        $operationalCounts[$opTbl] = $cnt;
+                    }
+                }
+            }
+            if ($driver === 'mysql' && Schema::hasTable('activity_log')) {
+                $logCnt = DB::table('activity_log')->count();
+                if ($logCnt > 0) {
+                    $operationalCounts['activity_log'] = $logCnt;
+                }
+            }
+
+            if (!empty($operationalCounts)) {
+                $this->error('DIBATALKAN DEMI KEAMANAN DATA OPERASIONAL!');
+                $this->warn('Ditemukan data operasional yang TIDAK tercakup dalam file CSV Komponen/Log WR:');
+                foreach ($operationalCounts as $tbl => $cnt) {
+                    $this->line(" - {$tbl}: {$cnt} baris");
+                }
+                $this->newLine();
+                $this->line('Untuk mencegah riwayat Transaksi, Label QR, dan Audit Log ikut terhapus saat re-migrasi CSV:');
+                $this->line('  1. Untuk update/sinkronisasi WR dari CSV tanpa menghapus riwayat apapun, jalankan:');
+                $this->line('     <info>php artisan wr:migrate-legacy-spreadsheet --sync</info>');
+                $this->line('  2. Untuk mengganti HANYA antrean Work Request saja (komponen, stok, transaksi, QR, & audit log tetap utuh):');
+                $this->line('     <info>php artisan system:cutover-reset --scope=wr-only</info>');
+                $this->line('  3. Jika Anda benar-benar ingin reset total termasuk data di atas, tambahkan flag <comment>--force-wipe-operational</comment>.');
+
+                return 1;
+            }
+        }
 
         // 2. Wajib Backup .sql Terlebih Dahulu (untuk MySQL)
         $backupPath = null;
@@ -121,7 +201,7 @@ class SystemCutoverResetCommand extends Command
 
         // 3. Wajib Konfirmasi Eksplisit
         if (!$this->option('confirm')) {
-            if (!$this->confirm("Lanjutkan membersihkan data uji coba pada " . count(self::RESET_TABLES_ORDERED) . " tabel di atas? (Akun user, role, departemen, lokasi & setting tetap aman)")) {
+            if (!$this->confirm("Lanjutkan membersihkan " . count($targetTables) . " tabel (scope: {$scope}) di atas? (Data yang bertanda DIPERTAHANKAN UTUH tetap aman)")) {
                 $this->info("Operasi dibatalkan oleh pengguna.");
                 return 0;
             }
@@ -131,7 +211,11 @@ class SystemCutoverResetCommand extends Command
         $deletedCounts = [];
         DB::beginTransaction();
         try {
-            foreach (self::RESET_TABLES_ORDERED as $table) {
+            if ($scope === 'wr-only' && Schema::hasTable('transactions') && Schema::hasColumn('transactions', 'work_request_id')) {
+                DB::table('transactions')->whereNotNull('work_request_id')->update(['work_request_id' => null]);
+            }
+
+            foreach ($targetTables as $table) {
                 if (!Schema::hasTable($table)) {
                     continue;
                 }
@@ -147,7 +231,7 @@ class SystemCutoverResetCommand extends Command
 
         // Reset auto-increment pada MySQL (DDL berada di luar transaksi karena implicit commit di MySQL)
         if ($driver === 'mysql') {
-            foreach (self::RESET_TABLES_ORDERED as $table) {
+            foreach ($targetTables as $table) {
                 if (Schema::hasTable($table)) {
                     DB::statement("ALTER TABLE `{$table}` AUTO_INCREMENT = 1");
                 }

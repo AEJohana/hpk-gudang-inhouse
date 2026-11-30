@@ -1,5 +1,5 @@
 # HPK WMS - RESUME OPERASIONAL & ROADMAP PENGEMBANGAN
-**Terakhir Diperbarui:** 23 Oktober 2026
+**Terakhir Diperbarui:** 30 November 2026
 
 Dokumen ini adalah *checkpoint* resmi agar AI Agent / Developer di sesi berikutnya langsung memahami konteks proyek secara 100% utuh tanpa ada informasi yang hilang.
 
@@ -1057,6 +1057,20 @@ Dokumen ini adalah *checkpoint* resmi agar AI Agent / Developer di sesi berikutn
 - **Navbar & Komponen Dropdown (`navigation.blade.php`, `admin-navigation.blade.php`, `dropdown.blade.php`, `dropdown-link.blade.php`):**
   - Menghapus `overflow-hidden` pada elemen `<nav>` agar dropdown akun (`Login sebagai`, `Profil Akun`, `Dashboard WMS`, `Keluar`), serta dropdown Admin (`Master Data`, `Pengaturan`) tidak lagi terpotong di batas bawah navbar (`64px`).
   - Memperbaiki mapping `width="56"` -> `w-56` (serta `w-64`) di `dropdown.blade.php` yang sebelumnya menghasilkan class invalid `"56"`, menghapus kelas `dark:bg-gray-700` / `dark:text-gray-300`, dan menambahkan `type="button"` serta rotasi halus ikon chevron saat terbuka.
+
+### JJJJ. Penghapusan Peta Gudang 2D & Penyatuan CRUD "Gudang & Lokasi Rak" + Stepper Komponen (Update 30 Nov 2026 - Tuntas 100%)
+- **Penghapusan Peta Gudang 2D Usang:** Menghapus total `/warehouse-map`, `/locations`, `app/Http/Controllers/LocationController.php`, `resources/views/locations/index.blade.php`, serta izin `peta-gudang.view`, `peta-gudang.create`, dan `peta-gudang.edit`.
+- **Matriks Hak Akses Terkurasi 32 Izin (`lokasi-rak.*`):** Mengganti kelompok izin `peta-gudang` dengan `lokasi-rak.view`, `lokasi-rak.create`, `lokasi-rak.edit`, `lokasi-rak.delete` pada `AdminSeeder`, `UserController::getPermissionPresets()`, `admin/users/create` & `edit`, serta migrasi `2026_11_30_120000_migrate_rack_permissions_and_fix_locations.php` (otomatis diberikan ke Admin, Supervisor, dan Staf Gudang).
+- **CRUD Master Rak & Detail Isi (`/locations-master` & `/admin/locations-master`):** Menambahkan modal tambah/edit rak/pallet dengan stepper batas rak/lantai/slot tanpa batas, tombol `[Lihat Isi]` menuju `locations-master.show`, serta proteksi hapus rak berisi stok/komponen atau `HOLDING`.
+- **Stepper Rak/Lantai/Slot pada Master Komponen (`_rack_slot_picker.blade.php`):** Mengganti dropdown statis di `master_components/create` & `edit` dengan navigator rak naik/turun + pencarian (Biru), stepper Lantai (Indigo), dan stepper Slot (Hijau), lengkap dengan migrasi otomatis `HOLDING-TRANSIT` ke posisi baru pada `ComponentController::update()`.
+- **Perbaikan Data & Cycle Count Dinamis:** Memindahkan rak Area 2 ke Gedung 2 (`WH-HPK-2`), menyelaraskan `total_levels`/`slots_per_level` ke saldo aktual (648 baris `stock_balances` / 97.760 total stok utuh 100%), serta memperbarui `CycleCountController` agar membaca Area 1 & Area 2 secara dinamis.
+- **Pengujian Unit Otomatis:** Lulus 100% pada SQLite `:memory:` (`tests/Unit/LocationMasterAndRackSlotPickerTest.php` - 5 passed; `PermissionMatrixIntegrityTest.php` - 3 passed; `UnifiedUserManagementTest.php` - 8 passed; total suite terkurasi 26 passed, 227 assertions).
+
+### KKKK. Opsi Normal/Urgent Informatif di Buat WR, Kategori Komponen di Data WR, dan Penyembunyian Tombol `@can` (Update 30 Nov 2026 - Tuntas 100%)
+- **Opsi Prioritas (`Normal` | `Urgent`) di `/work-requests/create`:** Menambahkan toggle 2 pilihan murni informatif pada Seksi 2 (`create.blade.php`), mengirim `priority` di keranjang, menampilkan badge `Normal` / `Urgent`, dan menghapus *auto-bypass approval* `$isUrgent` di `WorkRequestController::store()` & `bulkStore()`.
+- **Informasi Kategori Komponen di Data WR:** Menambahkan tampilan *read-only* kategori di bawah kode part pada `_table_content.blade.php` dan `detail_modal.blade.php` + `$openDetailPayload` (menampilkan `-` bila kategori kosong atau part berstatus *non-master* `wr_adhoc`).
+- **Penyembunyian Tombol Tanpa Hak Akses (`@can`):** Membungkus tombol `Material Handling` di WR, tombol tambah/import/edit/transaksi/QR/ECR di Master Komponen, `Ambil` di MH, serta tombol create/approve/print di Transaksi, ECR, Disposal, Label QR, dan Cycle Count.
+- **Pengujian Unit Otomatis:** `tests/Unit/WorkRequestUrgentCategoryAndUiRbacTest.php` lulus 100% pada SQLite `:memory:`.
 
 ---
 

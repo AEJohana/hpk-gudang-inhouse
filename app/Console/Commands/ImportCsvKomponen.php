@@ -510,11 +510,26 @@ class ImportCsvKomponen extends Command
             return $loc;
         }
 
-        $warehouse = \App\Models\Warehouse::first();
+        $targetWarehouseCode = ((string) $zone === '2') ? 'WH-HPK-2' : 'WH-HPK-1';
+        $warehouse = \App\Models\Warehouse::where('code', $targetWarehouseCode)->first()
+            ?? \App\Models\Warehouse::first();
+
+        $zoneModel = $warehouse
+            ? \App\Models\Zone::firstOrCreate(
+                ['warehouse_id' => $warehouse->id, 'code' => (string) $zone],
+                [
+                    'name' => ((string) $zone === '2') ? 'Area Fabrikasi & Staging Trailer' : "Area {$zone}",
+                    'type' => 'storage',
+                    'is_active' => true,
+                ]
+            )
+            : null;
+
         $newLoc = Location::create([
             'warehouse_id' => $warehouse?->id ?? 1,
+            'zone_id' => $zoneModel?->id,
             'zone_code' => $zone,
-            'zone_name' => "Area {$zone}",
+            'zone_name' => $zoneModel?->name ?? "Area {$zone}",
             'rack_code' => $rackCode,
             'rack_number' => $rackNumber,
             'storage_type' => 'rack',

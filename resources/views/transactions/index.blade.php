@@ -18,10 +18,12 @@
 
             <!-- Right: Action Buttons (Anchored to Far Right) -->
             <div class="flex items-center space-x-1.5 sm:space-x-2 shrink-0 ml-auto">
+                @can('transaksi-komponen.create')
                 <a href="{{ route('transactions.create') }}" class="px-3.5 py-2 bg-[#0a2342] hover:bg-slate-800 text-white font-bold text-xs rounded-xl shadow-xs transition flex items-center space-x-1.5 cursor-pointer whitespace-nowrap">
                     <i class="fa-solid fa-plus text-teal-400 text-xs"></i>
                     <span>Transaksi Baru</span>
                 </a>
+                @endcan
             </div>
         </div>
     </x-slot>

@@ -20,7 +20,7 @@ class AdminSeeder extends Seeder
         // Reset cached roles and permissions
         app()[PermissionRegistrar::class]->forgetCachedPermissions();
 
-        // 1. The 34 Tailored Permissions (Presisi & Terhubung ke Fitur Riil)
+        // 1. The 32 Tailored Permissions (Presisi & Terhubung ke Fitur Riil)
         $tailoredPermissions = [
             // Work Request Inhouse (6)
             'work-request.view',        // Akses Utama Menu & Lihat Daftar WRI
@@ -35,10 +35,11 @@ class AdminSeeder extends Seeder
             'material-handling.manage', // Eksekusi MH Pickup, Transit, Drop & Scan
             'material-handling.process', // Sub-Akses: Eksekusi Serah-Terima MH
 
-            // Peta Gudang (3)
-            'peta-gudang.view',         // Lihat Denah 2D & Lokasi Rak/Pallet
-            'peta-gudang.create',       // Tambah Titik Rak / Pallet Baru
-            'peta-gudang.edit',         // Drag-and-Drop Tata Letak & Konfigurasi Rak
+            // Gudang & Lokasi Rak (4)
+            'lokasi-rak.view',          // Lihat Daftar Gudang, Lokasi Rak & Detail Isi Rak
+            'lokasi-rak.create',        // Tambah Titik Rak / Pallet Baru
+            'lokasi-rak.edit',          // Edit Konfigurasi Rak (Gedung, Zona, Lantai & Slot)
+            'lokasi-rak.delete',        // Hapus Titik Rak (Hanya jika kosong / tanpa riwayat)
 
             // Master Komponen (4)
             'master-komponen.view',     // Lihat Katalog & Detail Komponen
@@ -89,7 +90,7 @@ class AdminSeeder extends Seeder
         // Role: Supervisor / Ka. Bagian (Pengaju & Manajerial)
         $roleSupervisor = Role::firstOrCreate(['name' => 'supervisor', 'guard_name' => 'web']);
         $roleSupervisor->syncPermissions([
-            'peta-gudang.view',
+            'lokasi-rak.view', 'lokasi-rak.create', 'lokasi-rak.edit', 'lokasi-rak.delete',
             'master-komponen.view',
             'transaksi-komponen.view',
             'ecr.view', 'ecr.approve',
@@ -116,7 +117,6 @@ class AdminSeeder extends Seeder
         // Role Baru: Operator Mesin Fabrikasi (Penerima: Laser, SB, M1, UNP, Robot)
         $roleOperatorMesin = Role::firstOrCreate(['name' => 'operator_mesin', 'guard_name' => 'web']);
         $roleOperatorMesin->syncPermissions([
-            'peta-gudang.view',
             'master-komponen.view',
             'label-qr.view',
             // WRI (Hanya melihat tiket mesinnya, proses pengerjaan, dan cetak lembar kerja)
@@ -128,7 +128,6 @@ class AdminSeeder extends Seeder
         // Role Baru: Operator Material Handling (MH Lapangan)
         $roleOperatorMH = Role::firstOrCreate(['name' => 'operator_mh', 'guard_name' => 'web']);
         $roleOperatorMH->syncPermissions([
-            'peta-gudang.view',
             'label-qr.view',
             'label-qr.print',
             'work-request.view',

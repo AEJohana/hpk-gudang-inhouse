@@ -8,7 +8,7 @@
         request()->routeIs('cycle-counts.*') => 'Cycle Count',
         request()->routeIs('qr-requests.*') => 'Cetak Label QR',
         request()->routeIs('disposals.*') => 'Pengajuan Disposal',
-        request()->routeIs('locations.*') => 'Peta Denah Gudang',
+        request()->routeIs('locations-master.*', 'admin.locations-master.*') => 'Gudang & Lokasi Rak',
         request()->routeIs('activities.*') => 'Log Aktivitas Sistem',
         request()->routeIs('admin.*') => 'Panel Administrasi',
         default => null,

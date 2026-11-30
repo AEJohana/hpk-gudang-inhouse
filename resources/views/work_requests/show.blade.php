@@ -54,10 +54,12 @@
                     <span>Cetak Kartu WRI</span>
                 </a>
                 @endcan
+                @can('material-handling.view')
                 <a href="{{ route('work-station-supplies.index') }}" class="flex-1 sm:flex-initial px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition flex items-center justify-center">
                     <i class="fa-solid fa-truck-ramp-box me-1.5 text-blue-600"></i>
                     <span>Material Handling</span>
                 </a>
+                @endcan
             </div>
         </div>
     </x-slot>

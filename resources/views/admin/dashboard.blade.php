@@ -367,7 +367,7 @@
                                 <i class="fa-solid fa-boxes-stacked"></i>
                             </div>
                             <h4 class="text-sm font-bold text-slate-900 group-hover:text-blue-700 transition">Gudang & Lokasi Rak</h4>
-                            <p class="text-[11px] text-slate-500 mt-0.5">{{ \App\Models\Location::count() }} titik rak di 6 zona gudang</p>
+                            <p class="text-[11px] text-slate-500 mt-0.5">{{ \App\Models\Location::count() }} titik lokasi di {{ \App\Models\Warehouse::count() }} gedung</p>
                         </a>
 
                         <!-- Pengaturan Sistem -->

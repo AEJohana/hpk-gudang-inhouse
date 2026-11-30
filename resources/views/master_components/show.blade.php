@@ -30,13 +30,17 @@
                     <svg class="w-4 h-4 me-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z"/></svg>
                     Cetak Label QR
                 </a>
+                @can('transaksi-komponen.create')
                 <a href="{{ route('transactions.create', ['component_id' => $componentItem->id]) }}" class="px-3 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs rounded-xl shadow-sm transition flex items-center">
                     <svg class="w-4 h-4 me-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/></svg>
                     Transaksi Barang
                 </a>
+                @endcan
+                @can('master-komponen.edit')
                 <a href="{{ route('components.edit', $componentItem) }}" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-xl transition">
                     Edit Data
                 </a>
+                @endcan
             </div>
         </div>
     </x-slot>
@@ -55,10 +59,12 @@
                         <p class="text-[11px] text-amber-800 mt-0.5">Komponen ini belum dialokasikan ke rak penyimpanan tetap (fisik tercatat di penampungan awal). Segera tentukan posisi rak agar mudah ditemukan oleh tim karoseri.</p>
                     </div>
                 </div>
+                @can('master-komponen.edit')
                 <a href="{{ route('components.edit', $componentItem) }}" class="px-4 py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold rounded-xl whitespace-nowrap shadow transition flex items-center gap-1.5 self-start sm:self-auto">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
                     Atur Lokasi Rak Sekarang
                 </a>
+                @endcan
             </div>
         @endif
 
@@ -74,10 +80,12 @@
                         <p class="text-[11px] text-orange-800 mt-0.5">Komponen ini belum dikelompokkan ke kategori resmi (Subframe, Assy, Aksesoris, PTO, Potong Chassis, atau SPO). Silakan pilih kategori yang sesuai.</p>
                     </div>
                 </div>
+                @can('master-komponen.edit')
                 <a href="{{ route('components.edit', $componentItem) }}" class="px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold rounded-xl whitespace-nowrap shadow transition flex items-center gap-1.5 self-start sm:self-auto">
                     <i class="fa-solid fa-pen text-xs"></i>
                     Pilih Kategori Sekarang
                 </a>
+                @endcan
             </div>
         @endif
 
@@ -248,9 +256,11 @@
                         <a href="{{ route('components.qr-label', $componentItem) }}" target="_blank" class="flex-1 py-2 text-center bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-xl transition">
                             Print Label
                         </a>
+                        @can('label-qr.create')
                         <a href="{{ route('qr-requests.create', ['component_id' => $componentItem->id]) }}" class="flex-1 py-2 text-center bg-cyan-50 hover:bg-cyan-100 text-cyan-800 border border-cyan-200 font-semibold text-xs rounded-xl transition">
                             Request Batch
                         </a>
+                        @endcan
                     </div>
                 </div>
             </div>
@@ -294,8 +304,22 @@
                         <div>
                             <span class="text-slate-400 text-[11px] block uppercase font-semibold">Lokasi Penyimpanan Default:</span>
                             @if ($componentItem->defaultLocation)
-                                <span class="font-mono text-xs font-bold text-blue-900 mt-0.5 block">
-                                    {{ $componentItem->defaultLocation->full_location_code }} ({{ $componentItem->defaultLocation->zone_name }})
+                                <div class="flex flex-wrap items-center gap-1.5 mt-1">
+                                    <span class="font-mono text-xs font-black text-white bg-[#0a2342] px-2.5 py-0.5 rounded-lg">
+                                        {{ $componentItem->default_full_location_code }}
+                                    </span>
+                                    <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200">
+                                        {{ $componentItem->defaultLocation->display_rack_name }}
+                                    </span>
+                                    <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200">
+                                        {{ $componentItem->default_shelf_level ?: 'L1' }}
+                                    </span>
+                                    <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                        Slot {{ $componentItem->default_slot_number ?: '01' }}
+                                    </span>
+                                </div>
+                                <span class="text-[11px] text-slate-500 mt-1 block">
+                                    {{ $componentItem->defaultLocation->warehouse?->name ?? 'Gedung 1' }} &bull; {{ $componentItem->defaultLocation->zone_name }}
                                 </span>
                             @else
                                 <span class="inline-flex items-center gap-1 text-xs font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded-lg border border-amber-200 mt-1">
@@ -332,8 +356,15 @@
                         <tbody class="divide-y divide-slate-100">
                             @forelse ($componentItem->stockBalances as $sb)
                                 <tr class="hover:bg-slate-50/60 transition">
-                                    <td class="py-3 px-4 font-mono font-bold text-slate-900">
-                                        {{ $sb->location->full_location_code }}
+                                    <td class="py-3 px-4">
+                                        <span class="font-mono font-bold text-slate-900 block">
+                                            {{ $sb->computed_location_code }}
+                                        </span>
+                                        <div class="flex items-center gap-1 mt-1 text-[10px] font-bold">
+                                            <span class="px-1.5 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200">{{ $sb->location?->display_rack_name ?? '-' }}</span>
+                                            <span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200">{{ $sb->shelf_level ?: 'L1' }}</span>
+                                            <span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">Slot {{ $sb->slot_number ?: '01' }}</span>
+                                        </div>
                                     </td>
                                     <td class="py-3 px-4 text-slate-500">
                                         {{ $sb->location->description ?: $sb->location->zone_name }}
@@ -363,9 +394,11 @@
                             <h3 class="text-xs font-bold uppercase tracking-wider text-slate-700">Riwayat Revisi Komponen (ECR)</h3>
                             <p class="text-[11px] text-slate-400">Catatan perubahan desain, spek dan persetujuan teknik karoseri</p>
                         </div>
+                        @can('ecr.create')
                         <a href="{{ route('ecrs.create', ['component_id' => $componentItem->id]) }}" class="px-3 py-1.5 bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs rounded-xl transition">
                             Ajukan ECR Baru
                         </a>
+                        @endcan
                     </div>
 
                     @if ($componentItem->ecrs->isEmpty())

@@ -24,6 +24,7 @@
             </div>
 
             <!-- Reconciliation Action for Supervisor with Elegant Confirmation -->
+            @can('cycle-count.approve')
             @if ($cycleCount->status === 'pending_review')
                 <form id="reconcile-cycle-count-form" method="POST" action="{{ route('cycle-counts.reconcile', $cycleCount) }}" class="w-full sm:w-auto">
                     @csrf
@@ -43,6 +44,7 @@
                     </button>
                 </form>
             @endif
+            @endcan
         </div>
     </x-slot>
 
@@ -223,7 +225,7 @@
 
                                     <!-- Physical Input Field -->
                                     <td class="py-3 px-4 text-center">
-                                        @if ($cycleCount->status === 'reconciled')
+                                        @if ($cycleCount->status === 'reconciled' || !auth()->user()?->can('cycle-count.create'))
                                             <span class="font-extrabold text-slate-900 text-sm">{{ number_format($item->physical_qty, 0) }}</span>
                                         @else
                                             <input type="number" 
@@ -244,7 +246,7 @@
 
                                     <!-- Reason -->
                                     <td class="py-3 px-4">
-                                        @if ($cycleCount->status === 'reconciled')
+                                        @if ($cycleCount->status === 'reconciled' || !auth()->user()?->can('cycle-count.create'))
                                             <span class="text-slate-600 text-[11px]">{{ $item->variance_reason ?: '-' }}</span>
                                         @else
                                             <input type="text" 
@@ -260,12 +262,14 @@
                 </div>
 
                 @if ($cycleCount->status !== 'reconciled')
+                    @can('cycle-count.create')
                     <div class="p-4 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3">
                         <p class="text-xs text-slate-500 text-center sm:text-left">Klik "Simpan Hasil Hitung Fisik" untuk mengunci angka fisik dan mengajukan ke Supervisor.</p>
                         <button type="submit" class="w-full sm:w-auto px-5 py-2.5 bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs rounded-xl shadow transition">
                             Simpan Hasil Hitung Fisik
                         </button>
                     </div>
+                    @endcan
                 @endif
             </div>
 

@@ -428,15 +428,40 @@
                             </div>
                         </div>
 
-                        <!-- Catatan Pengerjaan Tambahan -->
-                        <div>
-                            <label class="block text-xs font-bold text-slate-700 mb-1">
-                                Catatan / Instruksi Pengerjaan <span class="text-slate-400 text-[11px] font-normal">(opsional)</span>
-                            </label>
-                            <input type="text" 
-                                   x-model="itemNotes" 
-                                   placeholder="Contoh: Potong pelat profil segera / tekuk toleransi 1mm..." 
-                                   class="w-full px-3.5 py-2 text-xs font-medium bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#0a2342]/20 focus:border-[#0a2342] focus:outline-none transition">
+                        <!-- Tingkat Prioritas (Informasi Tambahan) & Catatan Pengerjaan -->
+                        <div class="grid grid-cols-1 sm:grid-cols-12 gap-4 items-start">
+                            <div class="sm:col-span-5">
+                                <label class="block text-xs font-bold text-slate-700 mb-1">
+                                    Prioritas Pengerjaan
+                                </label>
+                                <div class="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-xl border border-slate-200/80">
+                                    <button type="button"
+                                            @click="itemPriority = 'normal'"
+                                            class="py-1.5 px-2.5 rounded-lg text-xs font-bold transition cursor-pointer flex items-center justify-center space-x-1.5"
+                                            :class="itemPriority === 'normal' ? 'bg-white text-slate-900 shadow-2xs ring-1 ring-slate-200' : 'text-slate-500 hover:text-slate-800'">
+                                        <i class="fa-regular fa-circle-dot text-[10px]" :class="itemPriority === 'normal' ? 'text-slate-700' : 'text-slate-400'"></i>
+                                        <span>Normal</span>
+                                    </button>
+                                    <button type="button"
+                                            @click="itemPriority = 'urgent_line_stop'"
+                                            class="py-1.5 px-2.5 rounded-lg text-xs font-bold transition cursor-pointer flex items-center justify-center space-x-1.5"
+                                            :class="itemPriority === 'urgent_line_stop' ? 'bg-rose-600 text-white shadow-2xs' : 'text-slate-500 hover:text-rose-700'">
+                                        <i class="fa-solid fa-bolt text-[10px]"></i>
+                                        <span>Urgent</span>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <!-- Catatan Pengerjaan Tambahan -->
+                            <div class="sm:col-span-7">
+                                <label class="block text-xs font-bold text-slate-700 mb-1">
+                                    Catatan / Instruksi Pengerjaan <span class="text-slate-400 text-[11px] font-normal">(opsional)</span>
+                                </label>
+                                <input type="text" 
+                                       x-model="itemNotes" 
+                                       placeholder="Contoh: Potong pelat profil segera / tekuk toleransi 1mm..." 
+                                       class="w-full px-3.5 py-2 text-xs font-medium bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#0a2342]/20 focus:border-[#0a2342] focus:outline-none transition">
+                            </div>
                         </div>
 
                         <!-- TOMBOL TAMBAH KE ANTREAN (BRAND PRIMARY NAVY) -->
@@ -494,6 +519,12 @@
                                 <div class="min-w-0 flex-1 space-y-1">
                                     <div class="flex items-center space-x-2">
                                         <span class="font-mono text-[10px] font-bold text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200" x-text="item.part_number"></span>
+                                        <template x-if="item.priority === 'urgent_line_stop'">
+                                            <span class="text-[9px] bg-rose-100 text-rose-800 font-black px-1.5 py-0.5 rounded">Urgent</span>
+                                        </template>
+                                        <template x-if="item.priority !== 'urgent_line_stop'">
+                                            <span class="text-[9px] bg-slate-100 text-slate-600 font-semibold px-1.5 py-0.5 rounded">Normal</span>
+                                        </template>
                                         <template x-if="item.is_new">
                                             <span class="text-[9px] bg-amber-100 text-amber-900 font-bold px-1.5 py-0.5 rounded">Part Baru</span>
                                         </template>
@@ -693,6 +724,7 @@
                 itemQty: '',
                 itemDepartment: '',
                 isDeptDropdownOpen: false,
+                itemPriority: 'normal',
                 itemNotes: '',
 
                 // Keranjang Cart
@@ -971,6 +1003,7 @@
                         uom: this.selectedComponent.uom || 'PCS',
                         quantity: qty,
                         department_name: dept,
+                        priority: this.itemPriority || 'normal',
                         notes: this.itemNotes ? this.itemNotes.trim() : '',
                         is_new: this.selectedComponent.is_new_part || strStartsWith(this.selectedComponent.part_number, 'NEW-') || this.selectedComponent.part_number === 'Baru'
                     });
@@ -978,6 +1011,7 @@
                     this.selectedComponent = null;
                     this.searchQuery = '';
                     this.itemQty = '';
+                    this.itemPriority = 'normal';
                     this.itemNotes = '';
                 },
 

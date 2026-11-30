@@ -19,7 +19,7 @@
                 <div class="font-extrabold text-[10px] sm:text-xs uppercase tracking-widest text-teal-300">PT. HYDRAXLE PERKASA</div>
                 <h1 class="gsap-reveal-title font-black text-xl sm:text-3xl text-white tracking-wide mt-1">WAREHOUSE MANAGEMENT SYSTEM</h1>
                 <p class="text-xs text-slate-300 mt-1 sm:mt-1.5 max-w-xl mx-auto px-2">
-                    Sistem Pergudangan Karoseri In-House, Fabrikasi & Komponen Hidrolik (1 Gedung Terpadu)
+                    Sistem Pergudangan Karoseri In-House, Fabrikasi &amp; Komponen Hidrolik Terpadu
                 </p>
 
                 <!-- Status Pills -->
@@ -170,6 +170,24 @@
                             <span class="text-[10px] font-bold text-teal-700 bg-teal-100/70 px-2 py-0.5 rounded-full">{{ $totalComponents }} SKU</span>
                         </div>
                         <p class="text-[11px] text-slate-400 font-medium truncate mt-0.5">Katalog part & stok rak</p>
+                    </div>
+                </a>
+                @endcan
+
+                <!-- 2B. Gudang & Lokasi Rak (Master Rak Satu Pintu) -->
+                @can('lokasi-rak.view')
+                <a href="{{ route('locations-master.index') }}" class="dash-card group">
+                    <i class="fa-solid fa-arrow-right arrow-action"></i>
+                    <i class="fa-solid fa-warehouse card-icon-bg"></i>
+                    <div class="icon-box bg-slate-100 text-[#4a9e9e]">
+                        <i class="fa-solid fa-warehouse"></i>
+                    </div>
+                    <div class="relative z-10 flex-1 min-w-0 pr-5">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                            <h4 class="font-extrabold text-slate-900 text-sm sm:text-base group-hover:text-slate-950 transition truncate">Gudang &amp; Lokasi Rak</h4>
+                            <span class="text-[10px] font-bold text-blue-700 bg-blue-100/80 px-2 py-0.5 rounded-full">Master Rak</span>
+                        </div>
+                        <p class="text-[11px] text-slate-400 font-medium truncate mt-0.5">Kelola rak, lantai, slot &amp; isi rak</p>
                     </div>
                 </a>
                 @endcan

@@ -222,7 +222,7 @@ class UnifiedUserManagementTest extends TestCase
             // department_id omitted on purpose, must auto-lock to Dept Gudang
             'is_active' => 1,
             'permissions' => [
-                'peta-gudang.view',
+                'lokasi-rak.view',
                 'transaksi-komponen.create',
             ],
         ];

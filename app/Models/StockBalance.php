@@ -49,10 +49,7 @@ class StockBalance extends Model
         }
 
         $area = $loc->zone_code ?: '1';
-        $rackCode = $loc->rack_code ?: ('R' . (preg_replace('/[^0-9]/', '', $loc->rack_number ?: '1') ?: '1'));
-        if (!str_starts_with(strtoupper($rackCode), 'R')) {
-            $rackCode = 'R' . $rackCode;
-        }
+        $rackCode = $loc->clean_rack_code;
 
         $level = $this->shelf_level ?: 'L1';
         $levelNum = preg_replace('/[^0-9]/', '', $level) ?: '1';

@@ -24,6 +24,7 @@
             </div>
 
             <!-- Approval / Execution Actions -->
+            @can('disposal.approve')
             <div class="flex items-center space-x-2">
                 @if ($disposal->status === 'submitted')
                     <form method="POST" action="{{ route('disposals.approve', $disposal) }}">
@@ -53,6 +54,7 @@
                     </form>
                 @endif
             </div>
+            @endcan
         </div>
     </x-slot>
 

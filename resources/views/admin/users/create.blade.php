@@ -535,7 +535,7 @@
                             $moduleIcon = match($group) {
                                 'work-request' => 'fa-industry text-amber-500',
                                 'material-handling' => 'fa-truck-ramp-box text-blue-500',
-                                'peta-gudang' => 'fa-map-location-dot text-emerald-600',
+                                'lokasi-rak' => 'fa-boxes-stacked text-emerald-600',
                                 'master-komponen' => 'fa-boxes-stacked text-teal-600',
                                 'transaksi-komponen' => 'fa-right-left text-blue-600',
                                 'ecr' => 'fa-file-pen text-purple-600',
@@ -550,7 +550,7 @@
                             $moduleLabel = match($group) {
                                 'work-request' => 'Work Request Inhouse (WRI)',
                                 'material-handling' => 'Material Handling (MH)',
-                                'peta-gudang' => 'Peta & Layout Gudang',
+                                'lokasi-rak' => 'Gudang & Lokasi Rak',
                                 'master-komponen' => 'Master Komponen',
                                 'transaksi-komponen' => 'Transaksi Stok Komponen',
                                 'ecr' => 'Engineering Change Request (ECR)',
@@ -599,10 +599,11 @@
                                                 'material-handling.manage' => 'Kelola Task & Scan QR Lookup',
                                                 'material-handling.process' => 'Sub: Eksekusi Pickup & Drop',
 
-                                                // Peta Gudang
-                                                'peta-gudang.view' => 'Lihat Peta Denah 2D Rak/Pallet',
-                                                'peta-gudang.create' => 'Sub: Tambah Titik Rak Baru',
-                                                'peta-gudang.edit' => 'Sub: Drag-and-Drop & Konfigurasi Rak',
+                                                // Gudang & Lokasi Rak
+                                                'lokasi-rak.view' => 'Lihat Master Lokasi Rak & Detail Isi Rak',
+                                                'lokasi-rak.create' => 'Sub: Tambah Titik Rak / Pallet Baru',
+                                                'lokasi-rak.edit' => 'Sub: Edit Konfigurasi & Kapasitas Rak',
+                                                'lokasi-rak.delete' => 'Sub: Hapus Lokasi Rak (Kosong / Aman)',
 
                                                 // Master Komponen
                                                 'master-komponen.view' => 'Lihat Katalog & Data Komponen',

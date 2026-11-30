@@ -27,11 +27,13 @@
                         <p class="text-[11px] text-slate-500 mt-0.5">
                             Silakan daftarkan master komponen terlebih dahulu sebelum melakukan transaksi.
                         </p>
+                        @can('master-komponen.create')
                         <div class="mt-2">
                             <a href="{{ route('components.create') }}" class="inline-flex items-center px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-[11px] font-medium transition">
                                 Tambah Komponen
                             </a>
                         </div>
+                        @endcan
                     </div>
                 </div>
             @endif

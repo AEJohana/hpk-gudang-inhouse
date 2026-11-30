@@ -99,16 +99,18 @@ class Location extends Model
 
     public function getDisplayRackNameAttribute(): string
     {
+        $cleanCode = strtoupper($this->clean_rack_code);
         $num = preg_replace('/[^0-9]/', '', $this->rack_number ?? '');
 
-        if ($this->is_pallet) {
+        if ($this->is_pallet && str_starts_with($cleanCode, 'PLT')) {
             return $num ? "Pallet {$num}" : ($this->rack_number ?: 'Pallet 1');
         }
 
-        if ($num) {
-            return "Rak {$num}";
+        if (str_starts_with($cleanCode, 'R') && preg_match('/^R\d+$/', $cleanCode)) {
+            return $num ? "Rak {$num}" : ($this->rack_number ?: 'Rak 1');
         }
-        return $this->rack_number ?: 'Rak 1';
+
+        return $this->rack_number ?: $this->clean_rack_code;
     }
 
     public function getFullRackCodeAttribute(): string

@@ -55,8 +55,13 @@ Command `php artisan system:cutover-reset` membersihkan tabel transaksi/uji coba
 
 | Kelompok Tabel | Nama Tabel | Perlakuan Saat Cutover |
 | :--- | :--- | :--- |
-| **Dibersihkan Terurut (Data Uji Coba)** | `work_request_logs`, `work_request_steps`, `work_requests`, `transaction_items`, `transactions`, `qr_requests`, `cycle_count_items`, `cycle_counts`, `disposal_items`, `disposals`, `ecrs`, `stock_balances`, `components`, `activity_log` | **Dihapus bersih** & `AUTO_INCREMENT` direset ke `1` (setelah backup `.sql` sukses diverifikasi). |
+| **Mode WR Saja (`--scope=wr-only`)** | `work_request_logs`, `work_request_steps`, `work_requests` | Hanya membersihkan data Work Request (aman bila ingin mengganti total antrean WR tanpa menghapus Komponen, Stok, Transaksi, Label QR, & Audit Log). |
+| **Dilindungi Ketat (Non-CSV!)** | `transactions`, `transaction_items`, `qr_requests`, `cycle_count_items`, `cycle_counts`, `disposal_items`, `disposals`, `ecrs`, `activity_log` | Tidak terdapat pada CSV Komponen/Log WR. Mode `--scope=full` otomatis memblokir penghapusan tabel ini kecuali menyertakan `--force-wipe-operational`. |
+| **Reset Penuh Pra-Go-Live (`--scope=full --force-wipe-operational`)** | Seluruh tabel di atas + `stock_balances`, `components` | **Hanya** untuk reset total awal sebelum sistem operasional berjalan (`AUTO_INCREMENT = 1`, wajib backup `.sql` terlebih dahulu). |
 | **Dipertahankan Utuh 100% (Konfigurasi Inti)** | `users`, `roles`, `permissions`, `model_has_roles`, `model_has_permissions`, `role_has_permissions`, `departments`, `warehouses`, `zones`, `locations`, `settings`, `component_categories`, `uoms` | **TIDAK DISENTUH.** Akun operator, hak akses RBAC, 15 departemen, denah rak, dan pengaturan sistem tetap utuh. |
+
+> [!TIP]
+> Baca panduan wajib klasifikasi **Data Dummy/Uji Coba vs Data Riil Operasional** dan alur aman re-migrasi CSV di [docs/PANDUAN_MIGRASI_DAN_KLASIFIKASI_DATA.md](docs/PANDUAN_MIGRASI_DAN_KLASIFIKASI_DATA.md).
 
 ---
 

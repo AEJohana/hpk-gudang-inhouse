@@ -6,7 +6,7 @@ use App\Http\Controllers\CycleCountController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DisposalController;
 use App\Http\Controllers\EcrController;
-use App\Http\Controllers\LocationController;
+use App\Http\Controllers\Admin\LocationMasterController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\QrRequestController;
 use App\Http\Controllers\TransactionController;
@@ -102,17 +102,23 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::post('/cycle-counts/{cycleCount}/reconcile', [CycleCountController::class, 'reconcile'])->middleware('can:cycle-count.approve')->name('cycle-counts.reconcile');
     });
 
-    // Peta Gudang Multi-Gedung & Denah Interaktif Rak / Pallet
-    Route::middleware(['can:peta-gudang.view'])->group(function () {
-        Route::get('/warehouse-map', [LocationController::class, 'index'])->name('warehouse-map.index');
-        Route::get('/locations', [LocationController::class, 'index'])->name('locations.index');
-        Route::post('/warehouse-map/save-layout', [LocationController::class, 'saveLayout'])->middleware('can:peta-gudang.edit')->name('warehouse-map.save-layout');
-        Route::post('/warehouse-map/reset-layout', [LocationController::class, 'resetLayout'])->middleware('can:peta-gudang.edit')->name('warehouse-map.reset-layout');
-        Route::post('/warehouse-map/warehouses/{warehouse}/update-area', [LocationController::class, 'updateWarehouseArea'])->middleware('can:peta-gudang.edit')->name('warehouse-map.update-area');
-        Route::post('/warehouse-map/create-location', [LocationController::class, 'createLocation'])->middleware('can:peta-gudang.create')->name('warehouse-map.create-location');
-        Route::post('/warehouse-map/locations/{location}/update-config', [LocationController::class, 'updateLocationConfig'])->middleware('can:peta-gudang.edit')->name('warehouse-map.locations.update-config');
-        Route::get('/api/locations/{location}/quick-detail', [LocationController::class, 'quickDetail'])->name('warehouse-map.quick-detail');
-        Route::get('/locations/{location}', [LocationController::class, 'show'])->name('locations.show');
+    // 7B. Gudang & Master Lokasi Rak (Satu Pintu: Admin, Supervisor & Staff Gudang Berizin)
+    Route::prefix('locations-master')->name('locations-master.')->group(function () {
+        Route::get('/', [LocationMasterController::class, 'index'])
+            ->middleware('can:lokasi-rak.view')
+            ->name('index');
+        Route::post('/', [LocationMasterController::class, 'store'])
+            ->middleware('can:lokasi-rak.create')
+            ->name('store');
+        Route::get('/{location}', [LocationMasterController::class, 'show'])
+            ->middleware('can:lokasi-rak.view')
+            ->name('show');
+        Route::put('/{location}', [LocationMasterController::class, 'update'])
+            ->middleware('can:lokasi-rak.edit')
+            ->name('update');
+        Route::delete('/{location}', [LocationMasterController::class, 'destroy'])
+            ->middleware('can:lokasi-rak.delete')
+            ->name('destroy');
     });
 
     // 8. Work Request Inhouse (Order ke Machine Center & Routing Multi-Mesin)
@@ -202,7 +208,16 @@ Route::middleware(['auth', 'verified'])->group(function () {
         // Master Data
         Route::resource('component-categories', \App\Http\Controllers\Admin\ComponentCategoryController::class);
         Route::resource('uoms', \App\Http\Controllers\Admin\UomController::class);
-        Route::resource('locations-master', \App\Http\Controllers\Admin\LocationMasterController::class);
+        Route::get('locations-master', [LocationMasterController::class, 'index'])
+            ->middleware('can:lokasi-rak.view')->name('locations-master.index');
+        Route::post('locations-master', [LocationMasterController::class, 'store'])
+            ->middleware('can:lokasi-rak.create')->name('locations-master.store');
+        Route::get('locations-master/{location}', [LocationMasterController::class, 'show'])
+            ->middleware('can:lokasi-rak.view')->name('locations-master.show');
+        Route::put('locations-master/{location}', [LocationMasterController::class, 'update'])
+            ->middleware('can:lokasi-rak.edit')->name('locations-master.update');
+        Route::delete('locations-master/{location}', [LocationMasterController::class, 'destroy'])
+            ->middleware('can:lokasi-rak.delete')->name('locations-master.destroy');
 
         // Konfigurasi Sistem
         Route::get('settings', [\App\Http\Controllers\Admin\SettingController::class, 'index'])->name('settings.index');

@@ -356,7 +356,7 @@ class UserController extends Controller
                 'gudang' => [
                     'master-komponen.view', 'master-komponen.create', 'master-komponen.edit',
                     'transaksi-komponen.view', 'transaksi-komponen.create',
-                    'peta-gudang.view',
+                    'lokasi-rak.view', 'lokasi-rak.create', 'lokasi-rak.edit', 'lokasi-rak.delete',
                     'label-qr.view', 'label-qr.create', 'label-qr.print',
                     'cycle-count.view', 'cycle-count.create',
                     'audit-log.view',
@@ -369,13 +369,11 @@ class UserController extends Controller
                 'material_handling' => [
                     'material-handling.view', 'material-handling.manage', 'material-handling.process',
                     'work-request.view',
-                    'peta-gudang.view',
                     'label-qr.view', 'label-qr.print',
                 ],
             ],
             'operator' => [
                 'gudang' => [
-                    'peta-gudang.view',
                     'master-komponen.view',
                     'transaksi-komponen.view', 'transaksi-komponen.create',
                     'cycle-count.view', 'cycle-count.create',
@@ -389,7 +387,6 @@ class UserController extends Controller
                 'material_handling' => [
                     'material-handling.view', 'material-handling.manage', 'material-handling.process',
                     'work-request.view',
-                    'peta-gudang.view',
                     'label-qr.view', 'label-qr.print',
                 ],
             ],

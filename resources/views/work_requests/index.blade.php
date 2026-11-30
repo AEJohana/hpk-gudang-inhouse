@@ -25,10 +25,12 @@
                     <i class="fa-solid fa-arrows-rotate text-xs text-slate-500"></i>
                     <span class="hidden md:inline">Refresh</span>
                 </button>
+                @can('material-handling.view')
                 <a href="{{ route('work-station-supplies.index') }}" class="px-3 py-2 sm:px-3.5 bg-white hover:bg-slate-50 text-slate-700 font-medium text-xs rounded-xl border border-slate-300 shadow-2xs transition flex items-center justify-center text-center space-x-1.5">
                     <i class="fa-solid fa-truck-ramp-box text-xs text-slate-500"></i>
                     <span class="hidden md:inline">Material Handling</span>
                 </a>
+                @endcan
                 @can('work-request.create')
                 <a href="{{ route('work-requests.create') }}" class="px-3.5 py-2 bg-[#0a2342] hover:bg-slate-800 text-white font-semibold text-xs rounded-xl shadow-xs transition flex items-center justify-center text-center space-x-1.5 whitespace-nowrap">
                     <i class="fa-solid fa-plus text-xs"></i>
@@ -660,6 +662,7 @@
                     wriNumber: '',
                     componentName: '',
                     partNumber: '',
+                    componentCategory: '-',
                     dimension: '',
                     uom: 'PCS',
                     imageUrl: '',

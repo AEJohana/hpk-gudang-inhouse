@@ -2,10 +2,12 @@
     'paginator',
     'position' => 'bottom',
     'wrapperClass' => null,
+    'showPerPage' => null,
 ])
 
 @php
     $isTop = $position === 'top';
+    $resolveShowPerPage = $showPerPage !== null ? (bool) $showPerPage : $isTop;
     $hasTotal = method_exists($paginator, 'total') ? $paginator->total() > 0 : $paginator->count() > 0;
     $hasPages = method_exists($paginator, 'hasPages') ? $paginator->hasPages() : false;
     $shouldRender = $isTop ? $hasTotal : $hasPages;
@@ -16,6 +18,6 @@
 
 @if ($shouldRender)
     <div {{ $attributes->merge(['class' => $resolvedClass]) }}>
-        {{ $paginator->links('vendor.pagination.tailwind', ['showPerPage' => $isTop]) }}
+        {{ $paginator->links('vendor.pagination.tailwind', ['showPerPage' => $resolveShowPerPage]) }}
     </div>
 @endif

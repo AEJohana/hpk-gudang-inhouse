@@ -31,22 +31,18 @@ class CycleCountController extends Controller
 
     public function create()
     {
-        $zones = [
-            'A' => 'Zona A - Raw Material Baja',
-            'B' => 'Zona B - Komponen Hidrolik & Presisi',
-            'C' => 'Zona C - Hardware & Fastener',
-            'D' => 'Zona D - Chemical & Cat',
-            'E' => 'Zona E - Staging Perakitan Karoseri',
-            'F' => 'Zona F - Karantina & Scrap Yard',
-        ];
+        $zones = $this->resolveAvailableZones();
 
         return view('cycle_counts.create', compact('zones'));
     }
 
     public function store(Request $request)
     {
+        $availableZones = $this->resolveAvailableZones();
+        $allowedCodes = implode(',', array_keys($availableZones));
+
         $validated = $request->validate([
-            'zone_target' => 'required|in:A,B,C,D,E,F',
+            'zone_target' => "required|in:{$allowedCodes}",
             'count_date' => 'required|date',
             'notes' => 'nullable|string',
         ]);
@@ -160,7 +156,7 @@ class CycleCountController extends Controller
                     'icon' => 'fa-solid fa-clipboard-check',
                     'details' => [
                         ['label' => 'No. Opname', 'value' => $cycleCount->count_number],
-                        ['label' => 'Zona Opname', 'value' => 'Zona ' . $cycleCount->zone_target],
+                        ['label' => 'Zona Opname', 'value' => 'Area / Zona ' . $cycleCount->zone_target],
                         ['label' => 'Total Item Dihitung', 'value' => $cycleCount->items->count() . ' Item'],
                         ['label' => 'Status', 'value' => 'Reconciled (Tersinkron)'],
                     ],
@@ -174,5 +170,38 @@ class CycleCountController extends Controller
                     ]
                 ]);
         });
+    }
+
+    /**
+     * Kumpulkan daftar zona/area yang benar-benar memiliki titik rak aktif (fallback ke Zona model atau A-F).
+     */
+    protected function resolveAvailableZones(): array
+    {
+        $zonesFromLocations = Location::whereNotNull('zone_code')
+            ->where('zone_code', '!=', '')
+            ->where(function ($q) {
+                $q->whereNull('rack_code')->orWhere('rack_code', '!=', 'HOLDING');
+            })
+            ->orderBy('zone_code')
+            ->get(['zone_code', 'zone_name'])
+            ->groupBy('zone_code')
+            ->mapWithKeys(function ($group, $code) {
+                $name = $group->first()?->zone_name ?: "Area {$code}";
+                return [(string) $code => "Area {$code} — {$name}"];
+            })
+            ->all();
+
+        if (!empty($zonesFromLocations)) {
+            return $zonesFromLocations;
+        }
+
+        return [
+            'A' => 'Zona A - Raw Material Baja',
+            'B' => 'Zona B - Komponen Hidrolik & Presisi',
+            'C' => 'Zona C - Hardware & Fastener',
+            'D' => 'Zona D - Chemical & Cat',
+            'E' => 'Zona E - Staging Perakitan Karoseri',
+            'F' => 'Zona F - Karantina & Scrap Yard',
+        ];
     }
 }

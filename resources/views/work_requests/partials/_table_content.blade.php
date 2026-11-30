@@ -142,11 +142,16 @@
                     'isPdf' => (bool) ($wri->component?->is_pdf_drawing ?? false),
                 ];
 
+                $displayCategory = ($wri->component && $wri->component->is_master && !empty($wri->component->category))
+                    ? $wri->component->category_label
+                    : '-';
+
                 $detailPayload = [
                     'id' => $wri->id,
                     'wriNumber' => $wri->wri_number,
                     'componentName' => $wri->component?->name ?? 'Komponen',
                     'partNumber' => $wri->component?->part_number ?? '-',
+                    'componentCategory' => $displayCategory,
                     'dimension' => $wri->component?->dimension_formatted ?? '-',
                     'uom' => $wri->component?->uom ?? 'PCS',
                     'imageUrl' => $wri->component?->image_url ?? asset('images/logo_hpk.webp'),
@@ -380,9 +385,19 @@
                             <div class="font-mono text-[11px] font-semibold text-slate-500 mt-0.5">
                                 {{ $wri->component->part_number }}
                             </div>
+                            <div class="mt-1">
+                                @if($displayCategory !== '-')
+                                    <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200/70">
+                                        {{ $displayCategory }}
+                                    </span>
+                                @else
+                                    <span class="text-[11px] font-semibold text-slate-400">-</span>
+                                @endif
+                            </div>
                         @else
                             <span class="font-bold text-slate-500 block text-xs">Komponen Dihapus</span>
                             <span class="font-mono text-[11px] text-slate-400">ID #{{ $wri->component_id }}</span>
+                            <div class="mt-1 text-[11px] font-semibold text-slate-400">-</div>
                         @endif
                     </div>
                 </td>

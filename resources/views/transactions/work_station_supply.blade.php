@@ -32,12 +32,14 @@
                         <p class="text-xs text-amber-700 mt-0.5">
                             Belum ada master komponen yang terdaftar untuk disuplai ke stasiun kerja. Silakan daftarkan komponen terlebih dahulu.
                         </p>
+                        @can('master-komponen.create')
                         <div class="mt-2.5">
                             <a href="{{ route('components.create') }}" class="inline-flex items-center space-x-1.5 px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded-lg text-xs font-bold transition shadow-xs">
                                 <i class="fa-solid fa-plus text-[10px]"></i>
                                 <span>Tambah Komponen Sekarang</span>
                             </a>
                         </div>
+                        @endcan
                     </div>
                 </div>
             @endif

@@ -18,10 +18,12 @@
 
             <!-- Right: Action Buttons (Anchored to Far Right) -->
             <div class="flex items-center space-x-1.5 sm:space-x-2 shrink-0 ml-auto">
+                @can('ecr.create')
                 <a href="{{ route('ecrs.create') }}" class="px-3.5 py-2 bg-purple-700 hover:bg-purple-800 text-white font-bold text-xs rounded-xl shadow-xs transition flex items-center touch-target whitespace-nowrap space-x-1.5">
                     <i class="fa-solid fa-plus text-xs"></i>
                     <span>Ajukan ECR Baru</span>
                 </a>
+                @endcan
             </div>
         </div>
     </x-slot>

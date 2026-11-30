@@ -18,10 +18,12 @@
 
             <!-- Right: Action Buttons (Anchored to Far Right) -->
             <div class="flex items-center space-x-1.5 sm:space-x-2 shrink-0 ml-auto">
+                @can('label-qr.create')
                 <a href="{{ route('qr-requests.create') }}" class="px-3.5 py-2 bg-cyan-700 hover:bg-cyan-800 text-white font-bold text-xs rounded-xl shadow-xs transition flex items-center justify-center whitespace-nowrap space-x-1.5">
                     <i class="fa-solid fa-plus text-xs"></i>
                     <span>Buat Permintaan Label</span>
                 </a>
+                @endcan
             </div>
         </div>
     </x-slot>
@@ -179,10 +181,12 @@
                 <div class="mobile-data-card" :class="selectedIds.includes({{ $qr->id }}) ? 'ring-2 ring-cyan-500 bg-cyan-50/30' : ''">
                     <div class="flex items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
                         <div class="flex items-center space-x-2.5">
+                            @can('label-qr.print')
                             <input type="checkbox" 
                                    value="{{ $qr->id }}" 
                                    x-model.number="selectedIds" 
                                    class="rounded text-cyan-600 focus:ring-cyan-500 h-4 w-4 border-slate-300 cursor-pointer">
+                            @endcan
                             <div>
                                 <span class="font-mono font-bold text-cyan-900 text-xs block">{{ $qr->request_number }}</span>
                                 <span class="text-[10px] text-slate-400 font-medium">{{ $qr->created_at->format('d M Y') }}</span>
@@ -217,6 +221,7 @@
 
                     <div class="flex items-center justify-between pt-2 border-t border-slate-100 text-xs gap-2">
                         <span class="text-[10px] text-slate-400 truncate">Oleh: {{ $qr->requestedBy->name }}</span>
+                        @can('label-qr.print')
                         <div class="flex items-center space-x-1.5 flex-shrink-0">
                             <a href="{{ route('qr-requests.print-thermal', $qr) }}" target="_blank" class="px-2.5 py-1.5 bg-[#0a2342] hover:bg-slate-800 text-white font-semibold text-xs rounded-xl shadow-xs transition inline-flex items-center">
                                 <i class="fa-solid fa-receipt me-1 text-amber-400 text-[10px]"></i> Thermal
@@ -225,6 +230,7 @@
                                 <i class="fa-solid fa-file-pdf me-1 text-[10px]"></i> A4
                             </a>
                         </div>
+                        @endcan
                     </div>
                 </div>
             @empty
@@ -248,6 +254,7 @@
             <table class="super-table">
                 <thead>
                     <tr>
+                        @can('label-qr.print')
                         <th class="py-3 px-3 w-10 text-center">
                             <input type="checkbox" 
                                    @change="toggleAll()" 
@@ -255,6 +262,7 @@
                                    class="rounded text-cyan-600 focus:ring-cyan-500 h-4 w-4 border-slate-300 cursor-pointer"
                                    title="Pilih Semua Tiket di Halaman Ini">
                         </th>
+                        @endcan
                         <th class="py-3 px-3 whitespace-nowrap">No. Request & Tanggal</th>
                         <th class="py-3 px-3">Komponen & Part Number</th>
                         <th class="py-3 px-3 whitespace-nowrap">Jenis Label</th>
@@ -266,12 +274,14 @@
                 <tbody>
                     @forelse ($qrRequests as $qr)
                         <tr class="super-row" :class="selectedIds.includes({{ $qr->id }}) ? 'bg-cyan-50/50 ring-1 ring-cyan-300' : ''">
+                            @can('label-qr.print')
                             <td class="py-3 px-3 text-center">
                                 <input type="checkbox" 
                                        value="{{ $qr->id }}" 
                                        x-model.number="selectedIds" 
                                        class="rounded text-cyan-600 focus:ring-cyan-500 h-4 w-4 border-slate-300 cursor-pointer">
                             </td>
+                            @endcan
 
                             <td class="py-3 px-3 whitespace-nowrap">
                                 <span class="font-mono font-bold text-cyan-900 block text-xs">{{ $qr->request_number }}</span>
@@ -314,6 +324,7 @@
                             </td>
 
                             <td class="py-3 px-3 text-right whitespace-nowrap">
+                                @can('label-qr.print')
                                 <div class="flex flex-col items-end gap-1.5">
                                     <a href="{{ route('qr-requests.print-thermal', $qr) }}" target="_blank" class="w-[100px] justify-center px-2.5 py-1 bg-[#0a2342] hover:bg-slate-800 text-white font-semibold text-[11px] rounded-lg shadow-2xs transition inline-flex items-center">
                                         <i class="fa-solid fa-receipt me-1.5 text-amber-400 text-[10px]"></i> Thermal
@@ -322,6 +333,9 @@
                                         <i class="fa-solid fa-file-pdf me-1.5 text-cyan-600 text-[10px]"></i> Lembar A4
                                     </a>
                                 </div>
+                                @else
+                                <span class="text-[11px] text-slate-400 italic">Tanpa izin cetak</span>
+                                @endcan
                             </td>
                         </tr>
                     @empty
@@ -349,6 +363,7 @@
         @endfragment
         </div>
 
+        @can('label-qr.print')
         <!-- Floating Action Bar Cetak Bersamaan Massal -->
         <div x-show="selectedIds.length > 0"
              x-transition:enter="transition ease-out duration-300"
@@ -383,6 +398,7 @@
                 Batal
             </button>
         </div>
+        @endcan
 
     </div>
 </x-app-layout>
