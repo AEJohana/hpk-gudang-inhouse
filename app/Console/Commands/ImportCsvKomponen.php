@@ -20,7 +20,9 @@ class ImportCsvKomponen extends Command
     protected $signature = 'import:csv-komponen
                             {--file= : Path ke berkas CSV komponen acuan}
                             {--dry-run : Jalankan simulasi validasi tanpa menulis perubahan ke database}
-                            {--preserve-stock : Pertahankan saldo stock_balances eksisting (jangan timpa stok dari CSV)}';
+                            {--preserve-stock : Pertahankan saldo stock_balances eksisting (jangan timpa stok dari CSV)}
+                            {--stock-only : Hanya perbarui saldo fisik stock_balances (LOT-INIT%) tanpa menimpa atribut/rak komponen eksisting}
+                            {--add-new-masters : Saat dipakai bersama --stock-only, daftarkan part baru dari CSV sebagai master (source=master)}';
 
     /**
      * The console command description.
@@ -37,6 +39,13 @@ class ImportCsvKomponen extends Command
         $filePath = $this->option('file') ?: base_path('Data acuan/Form Work Request - Data komponen.csv');
         $dryRun = (bool) $this->option('dry-run');
         $preserveStock = (bool) $this->option('preserve-stock');
+        $stockOnly = (bool) $this->option('stock-only');
+        $addNewMasters = (bool) $this->option('add-new-masters');
+
+        if ($stockOnly && $preserveStock) {
+            $this->error('Opsi --stock-only dan --preserve-stock tidak dapat digabungkan.');
+            return 1;
+        }
 
         if (!file_exists($filePath)) {
             $this->error("File CSV tidak ditemukan di: {$filePath}");
@@ -50,6 +59,9 @@ class ImportCsvKomponen extends Command
         }
         if ($preserveStock) {
             $this->info(">>> MODE PRESERVE STOCK AKTIF: Saldo stock_balances eksisting tidak akan ditimpa <<<");
+        }
+        if ($stockOnly) {
+            $this->info(">>> MODE STOCK-ONLY AKTIF: Hanya Qty stock_balances eksisting yang disinkronkan" . ($addNewMasters ? ' (+ Daftar Master Baru)' : '') . " <<<");
         }
 
         $f = fopen($filePath, 'r');
@@ -68,6 +80,12 @@ class ImportCsvKomponen extends Command
         $multiRackCount = 0;
         $stockBalancesCreated = 0;
         $locationsCreated = 0;
+        $stockUpdatedCount = 0;
+        $stockUnchangedCount = 0;
+        $stockZeroedCount = 0;
+        $newMastersAddedCount = 0;
+        $newPartsSkippedCount = 0;
+        $changeLogs = [];
         $warnings = [];
 
         // Collect rows first to validate header & determine progress bar count
@@ -116,12 +134,12 @@ class ImportCsvKomponen extends Command
                 }
             }
 
-            // Clean up any legacy unsuffixed duplicate records only when those codes are genuinely duplicated in CSV
+            // Clean up any legacy unsuffixed duplicate records only when those codes are genuinely duplicated in CSV (never in --stock-only)
             $duplicatedLegacy = array_intersect(
                 ['CLOP10180100120', 'CRDA10200390000', 'CSPA40150320000', 'SD3RD0240060550'],
                 array_keys(array_filter($rawCodeCounts, fn ($cnt) => $cnt > 1))
             );
-            if (!$dryRun && !empty($duplicatedLegacy)) {
+            if (!$stockOnly && !$dryRun && !empty($duplicatedLegacy)) {
                 Component::whereIn('part_number', $duplicatedLegacy)->delete();
             }
 
@@ -174,6 +192,42 @@ class ImportCsvKomponen extends Command
                     $warnings[] = "Baris CSV #{$r['csv_line']}: Kode duplikat '{$rawCode}' diubah otomatis menjadi '{$code}'.";
                 }
                 $seenCodes[$code] = true;
+                $stockQty = $this->parseStockQuantity($rawStock);
+
+                if ($stockOnly) {
+                    $existingComponent = Component::where('part_number', $code)->first();
+
+                    if ($existingComponent) {
+                        $existingComponent->default_location_id ? $allocatedCount++ : $unallocatedCount++;
+                        $this->syncStockOnlyExistingComponent(
+                            $existingComponent,
+                            $stockQty,
+                            $holdingLoc,
+                            $dryRun,
+                            $stockBalancesCreated,
+                            $stockUpdatedCount,
+                            $stockUnchangedCount,
+                            $stockZeroedCount,
+                            $changeLogs,
+                            $warnings
+                        );
+
+                        $totalProcessed++;
+                        $bar->advance();
+                        continue;
+                    }
+
+                    if (!$addNewMasters) {
+                        $newPartsSkippedCount++;
+                        $warnings[] = "Baris CSV #{$r['csv_line']}: Part baru [{$code}] {$rawName} dilewati (tambahkan --add-new-masters untuk mendaftarkan).";
+                        $totalProcessed++;
+                        $bar->advance();
+                        continue;
+                    }
+
+                    $newMastersAddedCount++;
+                    $changeLogs[] = "MASTER BARU [{$code}] {$rawName} (saldo={$stockQty})";
+                }
 
                 // 2. Resolve Minimum Stock (Isu 5)
                 $minStock = 0;
@@ -232,11 +286,12 @@ class ImportCsvKomponen extends Command
 
                 // 5. Create or Update Component Record (Prinsip Satu Pintu: source = 'master')
                 if (!$dryRun) {
+                    $existingComp = Component::where('part_number', $code)->first();
                     $component = Component::updateOrCreate(
                         ['part_number' => $code],
                         [
                             'name' => $rawName,
-                            'category' => null, // Isu 1: Nullable with proactive alert badge
+                            'category' => $existingComp?->category, // Pertahankan kategori yang sudah dikelompokkan di Web
                             'uom' => $rawUom,
                             'uom_id' => $uomId,
                             'length_mm' => $panjang,
@@ -257,11 +312,6 @@ class ImportCsvKomponen extends Command
                 }
 
                 // 6. Process Initial Stock Balances
-                $stockQty = 0;
-                if ($rawStock !== '' && is_numeric(str_replace(',', '.', $rawStock))) {
-                    $stockQty = max(0, (float) str_replace(',', '.', $rawStock));
-                }
-
                 if (!$preserveStock) {
                     if (!$dryRun) {
                         StockBalance::where('component_id', $component->id)
@@ -347,19 +397,37 @@ class ImportCsvKomponen extends Command
         $this->info("=================================================");
         $this->info($dryRun ? "  SIMULASI DRY-RUN IMPORT KOMPONEN SELESAI!  " : "  PROSES IMPORT DATA ACUAN KOMPONEN BERHASIL!  ");
         $this->info("=================================================");
-        $this->table(
-            ['Metrik', 'Jumlah'],
-            [
-                ['Mode Eksekusi', $dryRun ? 'SIMULASI (Dry-Run)' : 'RIIL DATABASE'],
-                ['Total Baris CSV Berhasil Diproses', $totalProcessed],
-                ['Duplikasi Kode Selesai (Diberi Suffix)', $duplicatesResolved],
-                ['Komponen Terpetakan ke Rak Fisik', $allocatedCount],
-                ['Komponen Belum Ditempatkan (Area HOLDING)', $unallocatedCount],
-                ['Komponen Multi-Lokasi Rak (Pemisah ;)', $multiRackCount],
-                ['Catatan Saldo Fisik (Stock Balances)', $preserveStock ? 'Dipertahankan (--preserve-stock)' : $stockBalancesCreated],
-                ['Lokasi Rak Baru Dibuat Otomatis', $locationsCreated],
-            ]
-        );
+
+        $metrics = [
+            ['Mode Eksekusi', ($dryRun ? 'SIMULASI (Dry-Run)' : 'RIIL DATABASE') . ($stockOnly ? ' [--stock-only' . ($addNewMasters ? ' --add-new-masters' : '') . ']' : '')],
+            ['Total Baris CSV Berhasil Diproses', $totalProcessed],
+            ['Duplikasi Kode Selesai (Diberi Suffix)', $duplicatesResolved],
+            ['Komponen Terpetakan ke Rak Fisik', $allocatedCount],
+            ['Komponen Belum Ditempatkan (Area HOLDING)', $unallocatedCount],
+            ['Komponen Multi-Lokasi Rak (Pemisah ;)', $multiRackCount],
+            ['Catatan Saldo Fisik (Stock Balances)', $preserveStock ? 'Dipertahankan (--preserve-stock)' : $stockBalancesCreated],
+            ['Lokasi Rak Baru Dibuat Otomatis', $locationsCreated],
+        ];
+
+        if ($stockOnly) {
+            $metrics[] = ['Qty Komponen Diperbarui (LOT-INIT%)', $stockUpdatedCount];
+            $metrics[] = ['Qty Komponen Dikosongkan ke 0', $stockZeroedCount];
+            $metrics[] = ['Qty Komponen Tidak Berubah', $stockUnchangedCount];
+            $metrics[] = ['Master Baru Didaftarkan (--add-new-masters)', $newMastersAddedCount];
+            $metrics[] = ['Part Baru Dilewati', $newPartsSkippedCount];
+        }
+
+        $this->table(['Metrik', 'Jumlah'], $metrics);
+
+        if (!empty($changeLogs)) {
+            $this->info("Rincian Perubahan (--stock-only): " . count($changeLogs));
+            foreach (array_slice($changeLogs, 0, 50) as $log) {
+                $this->line("  * {$log}");
+            }
+            if (count($changeLogs) > 50) {
+                $this->line("  ... dan " . (count($changeLogs) - 50) . " perubahan lainnya.");
+            }
+        }
 
         if (!empty($warnings)) {
             $this->warn("Peringatan Pre-Flight (" . count($warnings) . "):");
@@ -372,6 +440,120 @@ class ImportCsvKomponen extends Command
         }
 
         return 0;
+    }
+
+    /**
+     * Parse nilai kuantitas stok dari CSV (mendukung koma desimal Indonesia).
+     */
+    protected function parseStockQuantity(string $rawStock): float
+    {
+        if ($rawStock === '') {
+            return 0.0;
+        }
+
+        $normalized = str_replace(',', '.', trim($rawStock));
+        if (!is_numeric($normalized)) {
+            return 0.0;
+        }
+
+        return max(0.0, (float) $normalized);
+    }
+
+    /**
+     * Sinkronisasi Qty LOT-INIT% untuk komponen eksisting tanpa menimpa metadata atau lokasi rak.
+     */
+    protected function syncStockOnlyExistingComponent(
+        Component $component,
+        float $targetQty,
+        ?Location $holdingLoc,
+        bool $dryRun,
+        int &$stockBalancesCreated,
+        int &$stockUpdatedCount,
+        int &$stockUnchangedCount,
+        int &$stockZeroedCount,
+        array &$changeLogs,
+        array &$warnings
+    ): void {
+        $initBalances = StockBalance::where('component_id', $component->id)
+            ->where('batch_lot_number', 'like', 'LOT-INIT%')
+            ->orderBy('id')
+            ->get();
+
+        $nonInitCount = StockBalance::where('component_id', $component->id)
+            ->where(function ($q) {
+                $q->whereNull('batch_lot_number')
+                  ->orWhere('batch_lot_number', 'not like', 'LOT-INIT%');
+            })
+            ->count();
+
+        if ($nonInitCount > 0) {
+            $warnings[] = "Komponen [{$component->part_number}] memiliki {$nonInitCount} baris stok non-LOT-INIT yang tetap dipertahankan.";
+        }
+
+        $currentInitQty = (float) $initBalances->sum('quantity');
+        if (abs($currentInitQty - $targetQty) < 0.0001) {
+            $stockUnchangedCount++;
+            return;
+        }
+
+        $stockUpdatedCount++;
+
+        if ($targetQty <= 0) {
+            $stockZeroedCount++;
+            $changeLogs[] = "QTY ZEROED [{$component->part_number}] {$component->name}: {$currentInitQty} -> 0";
+
+            if (!$dryRun) {
+                StockBalance::where('component_id', $component->id)
+                    ->where('batch_lot_number', 'like', 'LOT-INIT%')
+                    ->delete();
+            }
+
+            return;
+        }
+
+        $changeLogs[] = "QTY UPDATED [{$component->part_number}] {$component->name}: {$currentInitQty} -> {$targetQty}";
+
+        if ($dryRun) {
+            $stockBalancesCreated++;
+            return;
+        }
+
+        if ($initBalances->count() === 1) {
+            $balance = $initBalances->first();
+            $balance->quantity = $targetQty;
+            $balance->save();
+            $stockBalancesCreated++;
+            return;
+        }
+
+        if ($initBalances->isNotEmpty()) {
+            StockBalance::where('component_id', $component->id)
+                ->where('batch_lot_number', 'like', 'LOT-INIT%')
+                ->delete();
+        }
+
+        $locModel = $component->default_location_id
+            ? Location::find($component->default_location_id)
+            : $holdingLoc;
+        $locModel ??= $holdingLoc ?? Location::ensureUnassignedLocationExists();
+
+        $shelf = $component->default_shelf_level ?: 'L1';
+        $slot = $component->default_slot_number ?: '01';
+        $isHolding = ($locModel->rack_code === 'HOLDING');
+        $specCode = $isHolding
+            ? 'HOLDING-TRANSIT'
+            : trim("{$locModel->zone_code}-{$locModel->clean_rack_code}-{$shelf}-{$slot}", '-');
+
+        StockBalance::create([
+            'component_id' => $component->id,
+            'location_id' => $locModel->id,
+            'quantity' => $targetQty,
+            'shelf_level' => $shelf,
+            'slot_number' => $slot,
+            'specific_location_code' => $specCode,
+            'batch_lot_number' => $isHolding ? 'LOT-INIT-HOLDING' : ('LOT-INIT-' . date('Ym')),
+        ]);
+        $stockBalancesCreated++;
     }
 
     /**

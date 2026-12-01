@@ -366,6 +366,7 @@
                         'total_stock' => (float) ($c->total_stock ?? 0),
                         'minimum_stock' => (float) ($c->minimum_stock ?? 0),
                         'default_location_id' => $c->default_location_id,
+                        'primary_stock_location_id' => $c->primary_stock_location_id ?? null,
                         'is_low_stock' => (($c->minimum_stock ?? 0) > 0 && ($c->total_stock ?? 0) < $c->minimum_stock),
                     ];
                 })) !!},
@@ -388,18 +389,24 @@
                     }
                 },
 
+                resolveComponentLocation(comp) {
+                    if (!comp) return '';
+                    const loc = comp.default_location_id || comp.primary_stock_location_id;
+                    return loc ? String(loc) : '';
+                },
+
                 setTxType(type) {
                     this.txType = type;
+                    const resolvedLoc = this.resolveComponentLocation(this.selectedComp);
                     if (type === 'inbound') {
                         this.fromLocId = '';
-                        if (this.selectedComp && this.selectedComp.default_location_id) {
-                            this.toLocId = String(this.selectedComp.default_location_id);
-                        }
+                        this.toLocId = resolvedLoc;
                     } else if (type === 'outbound') {
                         this.toLocId = '';
-                        if (this.selectedComp && this.selectedComp.default_location_id) {
-                            this.fromLocId = String(this.selectedComp.default_location_id);
-                        }
+                        this.fromLocId = resolvedLoc;
+                    } else {
+                        this.fromLocId = resolvedLoc;
+                        this.toLocId = resolvedLoc;
                     }
                 },
 
@@ -410,17 +417,18 @@
                     };
                     this.searchQuery = comp.part_number + ' - ' + comp.name;
                     this.itemQty = 1;
+                    const resolvedLoc = this.resolveComponentLocation(comp);
 
                     // Contextual location defaults based on transaction type:
                     if (this.txType === 'inbound') {
                         this.fromLocId = '';
-                        this.toLocId = comp.default_location_id ? String(comp.default_location_id) : '';
+                        this.toLocId = resolvedLoc;
                     } else if (this.txType === 'outbound') {
-                        this.fromLocId = comp.default_location_id ? String(comp.default_location_id) : '';
+                        this.fromLocId = resolvedLoc;
                         this.toLocId = '';
                     } else {
-                        this.fromLocId = comp.default_location_id ? String(comp.default_location_id) : '';
-                        this.toLocId = comp.default_location_id ? String(comp.default_location_id) : '';
+                        this.fromLocId = resolvedLoc;
+                        this.toLocId = resolvedLoc;
                     }
 
                     this.dropdownOpen = false;

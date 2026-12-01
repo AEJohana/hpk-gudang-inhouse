@@ -8,6 +8,7 @@ use App\Models\StockBalance;
 use App\Services\ActivityLogger;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
@@ -439,6 +440,7 @@ class ComponentController extends Controller
                     'total_stock' => $component->total_stock,
                     'default_location' => $component->defaultLocation ? $component->defaultLocation->full_location_code : 'Belum Ditentukan',
                     'default_location_id' => $component->default_location_id,
+                    'primary_stock_location_id' => $component->stockBalances()->where('quantity', '>', 0)->orderByDesc('quantity')->value('location_id'),
                     'dimension_formatted' => $component->dimension_formatted,
                     'image_url' => $component->image_url,
                     'is_pdf_drawing' => $component->is_pdf_drawing,
@@ -477,7 +479,7 @@ class ComponentController extends Controller
      */
     public function quickStore(Request $request)
     {
-        if (!auth()->user()->can('master-komponen.create') && !auth()->user()->can('work-request.create')) {
+        if (!auth()->check() || (!auth()->user()->can('master-komponen.create') && !auth()->user()->can('work-request.create'))) {
             return response()->json([
                 'success' => false,
                 'message' => 'Anda tidak memiliki wewenang untuk mendaftarkan komponen baru.',
@@ -497,74 +499,87 @@ class ComponentController extends Controller
             'camera_snapshot' => 'nullable|string',
         ]);
 
-        $partNumber = !empty($validated['part_number']) 
-            ? trim($validated['part_number']) 
-            : 'NEW-' . date('Ymd') . '-' . strtoupper(Str::random(4));
+        try {
+            $partNumber = !empty($validated['part_number'])
+                ? trim($validated['part_number'])
+                : 'NEW-' . date('Ymd') . '-' . strtoupper(Str::random(4));
 
-        $rawCategory = !empty($validated['category']) ? strtolower(trim($validated['category'])) : 'subframe';
-        $categoryModel = \App\Models\ComponentCategory::where('code', $rawCategory)
-            ->orWhere('name', 'like', "%{$rawCategory}%")
-            ->first();
-        $categoryCode = $categoryModel?->code ?? $rawCategory;
-        $categoryId = $categoryModel?->id;
+            $rawCategory = !empty($validated['category']) ? strtolower(trim($validated['category'])) : 'subframe';
+            $categoryModel = \App\Models\ComponentCategory::where('code', $rawCategory)
+                ->orWhere('name', 'like', "%{$rawCategory}%")
+                ->first();
+            $categoryCode = $categoryModel?->code ?? $rawCategory;
+            $categoryId = $categoryModel?->id;
 
-        $imagePath = null;
-        /** @var \App\Services\ComponentPhotoStorageService $storageService */
-        $storageService = app(\App\Services\ComponentPhotoStorageService::class);
+            $imagePath = null;
+            /** @var \App\Services\ComponentPhotoStorageService $storageService */
+            $storageService = app(\App\Services\ComponentPhotoStorageService::class);
 
-        if ($request->hasFile('image')) {
-            $imagePath = $storageService->storeUploadedFile($request->file('image'), $partNumber, isNewWr: true);
-        } elseif (!empty($request->camera_snapshot)) {
-            $imagePath = $storageService->storeBase64($request->camera_snapshot, $partNumber, isNewWr: true);
-        }
+            if ($request->hasFile('image')) {
+                $imagePath = $storageService->storeUploadedFile($request->file('image'), $partNumber, isNewWr: true);
+            } elseif (!empty($request->camera_snapshot)) {
+                $imagePath = $storageService->storeBase64($request->camera_snapshot, $partNumber, isNewWr: true);
+            }
 
-        $component = Component::create([
-            'part_number' => $partNumber,
-            'name' => $validated['name'],
-            'category' => $categoryCode,
-            'component_category_id' => $categoryId,
-            'uom' => $validated['uom'] ?: 'PCS',
-            'length_mm' => $validated['length_mm'] ?? null,
-            'width_or_diameter_mm' => $validated['width_or_diameter_mm'] ?? null,
-            'thickness_or_height_mm' => $validated['thickness_or_height_mm'] ?? null,
-            'specification' => $validated['specification'] ?? 'Komponen baru didaftarkan via form Work Request',
-            'minimum_stock' => 0,
-            'maximum_stock' => null,
-            'default_location_id' => null,
-            'image_path' => $imagePath,
-            'qr_code_payload' => 'HPK-PART|' . $partNumber,
-            'is_active' => true,
-            'source' => 'wr_adhoc',
-        ]);
-
-        ActivityLogger::component(
-            'created',
-            "Mendaftarkan komponen cepat via WR: {$component->name} [{$component->part_number}].",
-            $component,
-            ['part_number' => $component->part_number, 'category' => $component->category]
-        );
-
-        return response()->json([
-            'success' => true,
-            'message' => "Komponen {$component->name} ({$component->part_number}) berhasil didaftarkan!",
-            'component' => [
-                'id' => $component->id,
-                'part_number' => $component->part_number,
-                'name' => $component->name,
-                'category' => $component->category,
-                'uom' => $component->uom,
-                'specification' => $component->specification,
-                'image_url' => $component->image_url,
-                'is_pdf_drawing' => $component->is_pdf_drawing,
-                'length_mm' => $component->length_mm,
-                'width_or_diameter_mm' => $component->width_or_diameter_mm,
-                'thickness_or_height_mm' => $component->thickness_or_height_mm,
-                'dimension_formatted' => $component->dimension_formatted,
-                'total_stock' => 0,
+            $component = Component::create([
+                'part_number' => $partNumber,
+                'name' => $validated['name'],
+                'category' => $categoryCode,
+                'component_category_id' => $categoryId,
+                'uom' => !empty($validated['uom']) ? $validated['uom'] : 'PCS',
+                'length_mm' => $validated['length_mm'] ?? null,
+                'width_or_diameter_mm' => $validated['width_or_diameter_mm'] ?? null,
+                'thickness_or_height_mm' => $validated['thickness_or_height_mm'] ?? null,
+                'specification' => $validated['specification'] ?? 'Komponen baru didaftarkan via form Work Request',
                 'minimum_stock' => 0,
-                'rack_code' => 'Belum di Rak',
-            ]
-        ]);
+                'maximum_stock' => null,
+                'default_location_id' => null,
+                'image_path' => $imagePath,
+                'qr_code_payload' => 'HPK-PART|' . $partNumber,
+                'is_active' => true,
+                'source' => 'wr_adhoc',
+            ]);
+
+            ActivityLogger::component(
+                'created',
+                "Mendaftarkan komponen cepat via WR: {$component->name} [{$component->part_number}].",
+                $component,
+                ['part_number' => $component->part_number, 'category' => $component->category]
+            );
+
+            return response()->json([
+                'success' => true,
+                'message' => "Komponen {$component->name} ({$component->part_number}) berhasil didaftarkan!",
+                'component' => [
+                    'id' => $component->id,
+                    'part_number' => $component->part_number,
+                    'name' => $component->name,
+                    'category' => $component->category,
+                    'uom' => $component->uom,
+                    'specification' => $component->specification,
+                    'image_url' => $component->image_url,
+                    'is_pdf_drawing' => $component->is_pdf_drawing,
+                    'length_mm' => $component->length_mm,
+                    'width_or_diameter_mm' => $component->width_or_diameter_mm,
+                    'thickness_or_height_mm' => $component->thickness_or_height_mm,
+                    'dimension_formatted' => $component->dimension_formatted,
+                    'total_stock' => 0,
+                    'minimum_stock' => 0,
+                    'rack_code' => 'Belum di Rak',
+                ]
+            ]);
+        } catch (\Throwable $e) {
+            Log::error('QuickStore component error: ' . $e->getMessage(), [
+                'exception' => $e,
+                'user_id' => auth()->id(),
+                'name' => $validated['name'] ?? null,
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Gagal mendaftarkan komponen baru: ' . $e->getMessage(),
+            ], 500);
+        }
     }
 
     /**

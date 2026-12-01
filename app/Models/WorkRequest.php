@@ -26,6 +26,7 @@ class WorkRequest extends Model
         'target_location_id',
         'target_shelf_level',
         'target_slot_number',
+        'original_quantity_requested',
         'quantity_requested',
         'quantity_produced',
         'quantity_received',
@@ -1255,6 +1256,52 @@ class WorkRequest extends Model
                 || str_contains($cleanPengaju, $cleanUser)
                 || str_contains($cleanUser, $cleanPenerima)
                 || str_contains($cleanPenerima, $cleanUser);
+        }
+
+        return false;
+    }
+
+    /**
+     * Cek apakah user berhak mengubah kuantitas permintaan (Qty) Work Request.
+     * Berlaku untuk seluruh WRI selama belum disetujui oleh penerima (approval_penerima === 'Menunggu'),
+     * belum final/ditolak, dan belum ada produksi fisik.
+     */
+    public function canUserEditQuantity(?User $user = null): bool
+    {
+        $user = $user ?? auth()->user();
+        if (!$user || $this->is_final) {
+            return false;
+        }
+
+        if (
+            $this->approval_pengaju === 'Ditolak'
+            || $this->approval_penerima === 'Ditolak'
+            || in_array(strtolower((string) $this->status), ['cancelled', 'ditolak', 'rejected'], true)
+        ) {
+            return false;
+        }
+
+        if ($this->approval_penerima !== 'Menunggu') {
+            return false;
+        }
+
+        if ((float) $this->quantity_produced > 0 || (float) $this->quantity_received > 0) {
+            return false;
+        }
+
+        if ($user->isAdmin() || $user->isSupervisor()) {
+            return true;
+        }
+
+        if ((int) $this->requested_by_user_id === (int) $user->id) {
+            return true;
+        }
+
+        $cleanUser = preg_replace('/[^a-z0-9]/', '', strtolower(trim((string) $user->effective_department_name)));
+        $cleanPengaju = preg_replace('/[^a-z0-9]/', '', strtolower(trim((string) ($this->dept_pengaju ?? ''))));
+
+        if ($cleanUser !== '' && $cleanPengaju !== '') {
+            return str_contains($cleanUser, $cleanPengaju) || str_contains($cleanPengaju, $cleanUser);
         }
 
         return false;

@@ -134,6 +134,17 @@
                     'actionUrl' => route('work-requests.update-routing', $wri),
                 ] : null;
 
+                $canEditQuantity = $wri->canUserEditQuantity(auth()->user());
+                $editQuantityPayload = $canEditQuantity ? [
+                    'id' => $wri->id,
+                    'wriNumber' => $wri->wri_number,
+                    'componentName' => $wri->component?->name ?? 'Komponen',
+                    'partNumber' => $wri->component?->part_number ?? '-',
+                    'currentQty' => (float) $wri->quantity_requested,
+                    'uom' => $wri->component?->uom ?? 'PCS',
+                    'actionUrl' => route('work-requests.update-quantity', $wri),
+                ] : null;
+
                 $imagePayload = [
                     'imageUrl' => $wri->component?->image_url ?? asset('images/logo_hpk.webp'),
                     'componentName' => $wri->component?->name ?? 'Komponen',
@@ -522,6 +533,14 @@
                             <span class="text-slate-400 w-14 shrink-0">Qty</span>
                             <span class="text-slate-400">:</span>
                             <span class="font-extrabold text-slate-900">{{ number_format($wri->quantity_requested, 0) }} <span class="font-normal text-[11px] text-slate-500">{{ $wri->component?->uom ?? 'PCS' }}</span></span>
+                            @if($canEditQuantity)
+                                <button type="button"
+                                        @click='openEditQuantityModal(@json($editQuantityPayload))'
+                                        class="inline-flex items-center justify-center w-5 h-5 rounded-md bg-amber-50 hover:bg-amber-100 text-amber-700 hover:text-amber-900 border border-slate-200/80 transition cursor-pointer shrink-0 shadow-2xs ml-1"
+                                        title="Ubah Kuantitas (Qty)">
+                                    <i class="fa-solid fa-pencil text-[9px]"></i>
+                                </button>
+                            @endif
                             @if($wri->quantity_defect > 0)
                                 <span class="text-[10px] text-rose-600 font-bold ml-1" title="Defect: {{ number_format($wri->quantity_defect, 0) }}">(-{{ number_format($wri->quantity_defect, 0) }})</span>
                             @endif

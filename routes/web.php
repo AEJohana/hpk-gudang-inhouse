@@ -162,6 +162,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
             ->name('work-requests.reject');
         Route::put('/work-requests/{workRequest}/routing', [\App\Http\Controllers\WorkRequestController::class, 'updateRouting'])
             ->name('work-requests.update-routing');
+        Route::put('/work-requests/{workRequest}/quantity', [\App\Http\Controllers\WorkRequestController::class, 'updateQuantity'])
+            ->name('work-requests.update-quantity');
 
         // Eksekusi Pengerjaan Mesin & Defect (Satu Pintu Resmi)
         Route::post('/work-requests/{workRequest}/process-action', [\App\Http\Controllers\WorkRequestController::class, 'processAction'])

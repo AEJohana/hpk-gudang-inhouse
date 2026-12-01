@@ -1072,6 +1072,23 @@ Dokumen ini adalah *checkpoint* resmi agar AI Agent / Developer di sesi berikutn
 - **Penyembunyian Tombol Tanpa Hak Akses (`@can`):** Membungkus tombol `Material Handling` di WR, tombol tambah/import/edit/transaksi/QR/ECR di Master Komponen, `Ambil` di MH, serta tombol create/approve/print di Transaksi, ECR, Disposal, Label QR, dan Cycle Count.
 - **Pengujian Unit Otomatis:** `tests/Unit/WorkRequestUrgentCategoryAndUiRbacTest.php` lulus 100% pada SQLite `:memory:`.
 
+### LLLL. Sinkronisasi Ulang Log WR 911 Baris + Update Qty 13 Part & 2 Master Baru Tanpa Reset Data Non-WR (Update 30 Nov 2026 Sore - Tuntas 100%)
+- **Pengaman `--stock-only` & `--add-new-masters` (`app/Console/Commands/ImportCsvKomponen.php`):** Menambahkan mode agar pembaruan stok dari CSV hanya menyinkronkan Qty (`LOT-INIT%`) dan mendaftarkan master baru (`source='master'`) tanpa menimpa rak, kategori, dimensi, maupun saldo operasional non-`LOT-INIT` komponen eksisting (melindungi DB dari 15 typo format rak di CSV). Teruji penuh di `tests/Unit/ImportCsvStockOnlyTest.php` (`3 passed`).
+- **Perapihan CSV & Update Master Komponen (`Data komponen.csv` -> `801` Master):** Menghapus spasi pada `CRBPI 0330140060` -> `CRBPI0330140060`, mendaftarkan 2 part baru (`CFSUN100099000` & `CRBPI0330140060`), memperbarui Qty 13 part (termasuk 2 turun ke 0: `CMRMUBOLTM20152` & `CSAP10150150040`) sehingga `stock_balances` tersinkron menjadi `646` baris dengan total `97.771,00`.
+- **Reset WR Terbatas (`--scope=wr-only`) & Tarik 100% `Log WR.csv` (`911` Baris):** Membersihkan khusus `work_request_logs`, `work_request_steps`, `work_requests` (termasuk `WR #901` uji web) setelah backup `.sql`, lalu mengimpor `911` tiket identik 100% dengan CSV (`857` final, `54` aktif: `26` Laser Cutting, `8` M1, `20` UNP; `211` `wr_adhoc`; akun `U643 Kepala UNP` terverifikasi siap approve & proses UNP).
+- **Integritas Non-WR, Relink Transaksi, & Foto GDrive:** `transactions` (`21`, dengan `id=18` `TRX/IN-WRI/20261123/EDRJJ` di-relink ke `work_request_id=840`), `qr_requests` (`12`), `activity_log` (`343`), `locations` (`19`), dan `users` (`12` aktif / `19` total) terjaga utuh 100%; `4` foto baru terunduh ke `Z:\`, `D:\`, & `public/uploads/components/` (`1` file lama `NEW-20260729-004` tetap privat di Drive).
+
+### MMMM. Penyelarasan Timezone Aplikasi ke `Asia/Jakarta` (`WIB`) (Update 30 Nov 2026 Sore - Tuntas 100%)
+- **Konfigurasi Zona Waktu (`config/app.php`, `.env`, `.env.example`):** Mengubah `'timezone'` dari `'UTC'` menjadi `env('APP_TIMEZONE', 'Asia/Jakarta')` dan menyetel `APP_TIMEZONE=Asia/Jakarta` agar waktu PHP/Laravel selaras presisi dengan `mysql_now` (`SYSTEM` WIB), label **`WIB`** di antarmuka, dan data historis CSV.
+- **Dampak SLA & Log Baru:** Aksi transaksi/WR baru terekam dalam WIB aktual tanpa selisih `-7 jam`, dan `WorkRequest::overdueSla()` menghitung batas 72 jam WIB dengan hasil **`40`** (`Dept Gudang`) / **`43`** (Semua Dept).
+- **Pengujian Unit Otomatis:** `tests/Unit/WorkRequestTimezoneTest.php` beserta suite WR & migrasi (`17 passed, 160 assertions` pada SQLite `:memory:`).
+
+### NNNN. Perbaikan Error `Column 'location_id' cannot be null` pada Transaksi Komponen Keluar / Tanpa Rak (Update 30 Nov 2026 Sore - Tuntas 100%)
+- **Root Cause:** Komponen berstok tanpa `default_location_id` (saldo berada di `HOLDING` / rak stok aktual; `339` item di DB) mengirimkan `from_location_id = null` dari form transaksi keluar, lalu `TransactionController::store()` memanggil `StockBalance::firstOrCreate(..., ['location_id' => null])` terhadap kolom `NOT NULL`.
+- **Perbaikan Frontend & API (`transactions/create.blade.php`, `TransactionController::create()`, `ComponentController::searchApi()`):** Menambahkan `primary_stock_location_id` dan helper JS `resolveComponentLocation(comp)` agar pilihan `Ambil dari Rak` / `Simpan ke Rak` otomatis terisi ke rak stok aktual (misal `HOLDING`) bila `default_location_id` kosong.
+- **Perbaikan Backend (`TransactionController::store()`):** Menambahkan `resolveOriginLocationId()`, `resolveDestinationLocationId()`, `addStockToLocation()`, dan `deductStockFromLocation()` sehingga mutasi keluar/masuk/transfer/retur selalu memetakan lokasi non-null yang valid (`stocked location -> default_location_id -> HOLDING`) tanpa pernah melakukan `INSERT` `location_id = NULL`.
+- **Pengujian Regresi (`tests/Unit/TransactionOutboundNullLocationRegressionTest.php`):** Menguji skema SQLite `NOT NULL location_id` persis seperti MySQL produksi; lolos 100%.
+
 ---
 
 ## 2. Struktur 15 Departemen Resmi

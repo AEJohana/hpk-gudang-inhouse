@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Component;
+use App\Models\ComponentCategory;
 use App\Models\Department;
 use App\Models\Location;
 use App\Models\StockBalance;
@@ -129,6 +130,27 @@ class WorkRequestController extends Controller
                       $cq->where('name', 'like', "%{$s}%")
                          ->orWhere('part_number', 'like', "%{$s}%");
                   });
+            });
+        }
+
+        // 4.5. Filter Kategori Komponen
+        if ($request->filled('category') && $request->category !== 'all') {
+            $cat = trim((string) $request->category);
+            $query->whereHas('component', function ($cq) use ($cat) {
+                $cq->where('category', $cat);
+            });
+        }
+
+        // 4.6. Filter Departemen Penerima (Khusus Bagian Gudang & Admin/Supervisor)
+        $canFilterReceiver = $user->canAccessAllDepartments()
+            || $user->work_area === 'gudang'
+            || stripos((string) $user->effective_department_name, 'Gudang') !== false;
+
+        if ($canFilterReceiver && $request->filled('receiver') && $request->receiver !== 'all') {
+            $recv = trim((string) $request->receiver);
+            $query->where(function ($rq) use ($recv) {
+                $rq->where('dept_penerima', 'like', "%{$recv}%")
+                   ->orWhere('routing_text', 'like', "%{$recv}%");
             });
         }
 
@@ -369,6 +391,10 @@ class WorkRequestController extends Controller
         }
 
         $isWrScanRequired = \App\Models\Setting::isWrScanRequired();
+        $componentCategories = ComponentCategory::where('is_active', true)
+            ->orderBy('order')
+            ->orderBy('name')
+            ->get(['code', 'name']);
 
         return view('work_requests.index', compact(
             'workRequests',
@@ -387,7 +413,9 @@ class WorkRequestController extends Controller
             'openDetailPayload',
             'departmentOperatorsMap',
             'fabricationDepartments',
-            'isWrScanRequired'
+            'isWrScanRequired',
+            'componentCategories',
+            'canFilterReceiver'
         ));
     }
 
@@ -926,6 +954,76 @@ class WorkRequestController extends Controller
                     'wri_number' => $workRequest->wri_number,
                     'routing_text' => $newRoutingText,
                     'dept_penerima' => $newDeptPenerima,
+                ]);
+            }
+
+            return back()->with('success', $successMsg);
+        });
+    }
+
+    /**
+     * Update requested quantity for a Work Request before it is approved by the receiving department.
+     */
+    public function updateQuantity(Request $request, WorkRequest $workRequest)
+    {
+        $user = auth()->user();
+
+        if (!$workRequest->canUserEditQuantity($user)) {
+            $denyMsg = 'Akses Ditolak: Kuantitas tidak dapat diubah karena tiket sudah disetujui penerima, sudah diproses, atau Anda tidak memiliki wewenang.';
+            if ($request->ajax() || $request->wantsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => $denyMsg,
+                ], 403);
+            }
+            return back()->with('error', $denyMsg);
+        }
+
+        $validated = $request->validate([
+            'quantity_requested' => 'required|numeric|min:0.1',
+            'reason' => 'required|string|max:500',
+        ]);
+
+        return DB::transaction(function () use ($validated, $workRequest, $user, $request) {
+            $oldQty = (float) $workRequest->quantity_requested;
+            $newQty = (float) $validated['quantity_requested'];
+            $uom = $workRequest->component?->uom ?? 'PCS';
+            $reason = trim($validated['reason']);
+
+            $workRequest->update([
+                'quantity_requested' => $newQty,
+                'original_quantity_requested' => $newQty,
+            ]);
+
+            WorkRequestLog::create([
+                'work_request_id' => $workRequest->id,
+                'action_type' => 'quantity_update',
+                'status_label' => 'Qty Diperbarui: ' . number_format($newQty, 0) . ' ' . $uom,
+                'quantity' => $newQty,
+                'quantity_accumulated' => 0,
+                'operator_name' => $user->name,
+                'notes' => "Kuantitas permintaan diubah dari {$oldQty} {$uom} menjadi {$newQty} {$uom} oleh {$user->name} ({$user->effective_department_name}). Alasan: {$reason}",
+            ]);
+
+            ActivityLogger::workRequest(
+                'quantity_updated',
+                "Mengubah kuantitas tiket {$workRequest->wri_number} dari {$oldQty} menjadi {$newQty} {$uom}.",
+                $workRequest,
+                [
+                    'old_quantity' => $oldQty,
+                    'new_quantity' => $newQty,
+                    'reason' => $reason,
+                ]
+            );
+
+            $successMsg = "Kuantitas tiket {$workRequest->wri_number} berhasil diperbarui menjadi {$newQty} {$uom}!";
+
+            if ($request->ajax() || $request->wantsJson()) {
+                return response()->json([
+                    'success' => true,
+                    'message' => $successMsg,
+                    'wri_number' => $workRequest->wri_number,
+                    'quantity_requested' => $newQty,
                 ]);
             }
 

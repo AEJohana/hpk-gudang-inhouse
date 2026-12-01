@@ -41,6 +41,7 @@
             'uom' => $c->uom ?: 'PCS',
             'specs' => $c->specification ?: '',
             'image_url' => $c->image_url,
+            'is_pdf_drawing' => str_ends_with(strtolower((string) $c->image_path), '.pdf'),
             'length_mm' => (string) ($c->length_mm ?? ''),
             'width_mm' => (string) ($c->width_or_diameter_mm ?? ''),
             'thickness_mm' => (string) ($c->thickness_or_height_mm ?? ''),
@@ -330,13 +331,22 @@
                          class="p-4 bg-slate-50/80 rounded-2xl border border-slate-200/90 shadow-2xs">
                         
                         <div class="flex flex-col sm:flex-row gap-4 items-start">
-                            <!-- Thumbnail Foto Part -->
-                            <div class="w-full sm:w-28 sm:h-28 rounded-xl overflow-hidden bg-white border border-slate-200 flex items-center justify-center shrink-0 shadow-2xs relative">
+                            <!-- Thumbnail Foto Part (Klik untuk Perbesar) -->
+                            <button type="button"
+                                    @click="openPreviewImageModal()"
+                                    title="Klik untuk perbesar gambar komponen"
+                                    class="group w-full sm:w-28 sm:h-28 rounded-xl overflow-hidden bg-white border border-slate-200 hover:border-blue-400 flex items-center justify-center shrink-0 shadow-2xs relative cursor-pointer transition">
                                 <img :src="selectedComponent?.image_url" 
                                      :alt="selectedComponent?.name" 
-                                     class="w-full h-full object-cover" 
+                                     class="w-full h-full object-cover group-hover:scale-105 transition duration-200" 
                                      x-on:error="$el.src = '{{ asset('images/placeholder_part.svg') }}'">
-                            </div>
+                                <span class="absolute inset-0 bg-slate-900/0 group-hover:bg-slate-900/35 transition flex items-center justify-center">
+                                    <span class="opacity-0 group-hover:opacity-100 transition px-2 py-1 rounded-lg bg-white/95 text-slate-900 text-[10px] font-bold shadow-sm flex items-center gap-1">
+                                        <i class="fa-solid fa-magnifying-glass-plus text-blue-600"></i>
+                                        <span>Lihat</span>
+                                    </span>
+                                </span>
+                            </button>
 
                             <!-- Rincian Identitas Part -->
                             <div class="flex-1 min-w-0 space-y-2">
@@ -464,14 +474,30 @@
                             </div>
                         </div>
 
-                        <!-- TOMBOL TAMBAH KE ANTREAN (BRAND PRIMARY NAVY) -->
-                        <div class="pt-2">
+                        <!-- Banner Indikator Mode Edit Item Keranjang -->
+                        <div x-show="editingCartIndex !== null"
+                             x-cloak
+                             style="display: none;"
+                             class="px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-300 flex items-center justify-between gap-2 text-xs">
+                            <div class="flex items-center gap-2 text-amber-900 font-bold">
+                                <i class="fa-solid fa-pen-to-square text-amber-600"></i>
+                                <span x-text="'Sedang mengedit Item Antrean #' + ((editingCartIndex ?? 0) + 1)"></span>
+                            </div>
+                            <button type="button"
+                                    @click="cancelEditCartItem()"
+                                    class="px-2.5 py-1 rounded-lg bg-white hover:bg-amber-100 text-amber-800 border border-amber-300 font-bold text-[11px] transition cursor-pointer">
+                                Batal Edit
+                            </button>
+                        </div>
+
+                        <!-- TOMBOL TAMBAH / SIMPAN PERUBAHAN ANTREAN -->
+                        <div class="pt-2 flex items-center gap-2.5">
                             <button type="button" 
                                     @click="addItemToCart()" 
-                                    style="background-color: #0a2342 !important; color: #ffffff !important;"
-                                    class="w-full py-3 hover:bg-slate-800 active:scale-[0.99] font-extrabold text-xs sm:text-sm rounded-xl shadow-xs transition flex items-center justify-center space-x-2 cursor-pointer select-none">
-                                <i class="fa-solid fa-plus text-xs"></i>
-                                <span>Tambah ke List</span>
+                                    :style="editingCartIndex !== null ? 'background-color: #d97706 !important; color: #ffffff !important;' : 'background-color: #0a2342 !important; color: #ffffff !important;'"
+                                    class="w-full py-3 hover:opacity-95 active:scale-[0.99] font-extrabold text-xs sm:text-sm rounded-xl shadow-xs transition flex items-center justify-center space-x-2 cursor-pointer select-none">
+                                <i class="fa-solid text-xs" :class="editingCartIndex !== null ? 'fa-check' : 'fa-plus'"></i>
+                                <span x-text="editingCartIndex !== null ? 'Simpan Perubahan Item' : 'Tambah ke List'">Tambah ke List</span>
                             </button>
                         </div>
                     </div>
@@ -515,7 +541,8 @@
                     <!-- DAFTAR ITEM KARTU DALAM KERANJANG -->
                     <div x-show="cartItems.length > 0" class="space-y-2.5 max-h-[380px] overflow-y-auto pr-1 divide-y divide-slate-100">
                         <template x-for="(item, index) in cartItems" :key="index">
-                            <div class="pt-2.5 first:pt-0 flex items-start justify-between space-x-3 group">
+                            <div class="pt-2.5 first:pt-0 flex items-start justify-between space-x-3 group rounded-xl transition"
+                                 :class="editingCartIndex === index ? 'bg-amber-50/70 p-2 -mx-2 ring-1 ring-amber-300' : ''">
                                 <div class="min-w-0 flex-1 space-y-1">
                                     <div class="flex items-center space-x-2">
                                         <span class="font-mono text-[10px] font-bold text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200" x-text="item.part_number"></span>
@@ -539,12 +566,20 @@
                                     </template>
                                 </div>
 
-                                <button type="button" 
-                                        @click="removeCartItem(index)" 
-                                        class="w-7 h-7 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center transition shrink-0" 
-                                        title="Hapus item ini">
-                                    <i class="fa-solid fa-trash-can text-xs"></i>
-                                </button>
+                                <div class="flex items-center space-x-1 shrink-0">
+                                    <button type="button"
+                                            @click="editCartItem(index)"
+                                            class="w-7 h-7 rounded-lg text-slate-400 hover:text-amber-700 hover:bg-amber-50 flex items-center justify-center transition cursor-pointer"
+                                            title="Edit item ini">
+                                        <i class="fa-solid fa-pencil text-xs"></i>
+                                    </button>
+                                    <button type="button" 
+                                            @click="removeCartItem(index)" 
+                                            class="w-7 h-7 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center transition cursor-pointer" 
+                                            title="Hapus item ini">
+                                        <i class="fa-solid fa-trash-can text-xs"></i>
+                                    </button>
+                                </div>
                             </div>
                         </template>
                     </div>
@@ -706,6 +741,54 @@
             </div>
         </div>
 
+        <!-- 4. MODAL PREVIEW GAMBAR / PDF KOMPONEN -->
+        <div x-show="previewImageModal.open"
+             x-cloak
+             style="display: none;"
+             @keydown.escape.window="closePreviewImageModal()"
+             class="fixed inset-0 z-50 overflow-y-auto bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4">
+            <div class="bg-white rounded-2xl w-full shadow-2xl border border-slate-200 overflow-hidden"
+                 :class="previewImageModal.isPdf ? 'max-w-4xl' : 'max-w-2xl'"
+                 @click.outside="closePreviewImageModal()">
+                <div class="bg-slate-50 px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
+                    <div class="flex items-center space-x-2.5 min-w-0">
+                        <span x-show="previewImageModal.isPdf" class="px-2 py-0.5 bg-rose-100 text-rose-700 text-[10px] font-bold rounded-md uppercase tracking-wider shrink-0">
+                            <i class="fa-solid fa-file-pdf mr-1"></i>CAD PDF
+                        </span>
+                        <span x-show="!previewImageModal.isPdf" class="px-2 py-0.5 bg-blue-100 text-blue-700 text-[10px] font-bold rounded-md uppercase tracking-wider shrink-0">
+                            <i class="fa-solid fa-image mr-1"></i>Gambar Teknik
+                        </span>
+                        <div class="min-w-0">
+                            <h3 class="text-sm font-bold text-slate-900 truncate" x-text="previewImageModal.name"></h3>
+                            <p class="font-mono text-xs text-slate-500 font-semibold truncate" x-text="previewImageModal.partNumber"></p>
+                        </div>
+                    </div>
+                    <div class="flex items-center space-x-1.5 shrink-0">
+                        <a :href="previewImageModal.imageUrl" target="_blank"
+                           class="px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-xs font-semibold transition flex items-center space-x-1 shadow-2xs">
+                            <i class="fa-solid fa-arrow-up-right-from-square text-[10px]"></i>
+                            <span class="hidden sm:inline">Tab Baru</span>
+                        </a>
+                        <button type="button" @click="closePreviewImageModal()"
+                                class="w-8 h-8 rounded-lg bg-white hover:bg-slate-100 text-slate-500 hover:text-slate-800 border border-slate-200 flex items-center justify-center transition cursor-pointer">
+                            <i class="fa-solid fa-xmark text-sm"></i>
+                        </button>
+                    </div>
+                </div>
+                <div class="p-4 sm:p-6 bg-slate-50/60 flex items-center justify-center">
+                    <template x-if="previewImageModal.isPdf">
+                        <iframe :src="previewImageModal.imageUrl" class="w-full h-[70vh] rounded-xl border border-slate-200 bg-white"></iframe>
+                    </template>
+                    <template x-if="!previewImageModal.isPdf">
+                        <img :src="previewImageModal.imageUrl"
+                             :alt="previewImageModal.name"
+                             class="max-h-[72vh] w-auto max-w-full rounded-xl shadow-sm border border-slate-200 bg-white object-contain"
+                             x-on:error="$el.src = '{{ asset('images/placeholder_part.svg') }}'">
+                    </template>
+                </div>
+            </div>
+        </div>
+
     </div>
 
     <script>
@@ -729,7 +812,17 @@
 
                 // Keranjang Cart
                 cartItems: [],
+                editingCartIndex: null,
                 isSubmittingBulk: false,
+
+                // Modal Preview Gambar Komponen
+                previewImageModal: {
+                    open: false,
+                    imageUrl: '',
+                    name: '',
+                    partNumber: '',
+                    isPdf: false
+                },
 
                 // Modal Dialog Interaktif (Pengganti alert & confirm bawaan browser)
                 alertModal: {
@@ -978,6 +1071,62 @@
                     }
                 },
 
+                openPreviewImageModal() {
+                    if (!this.selectedComponent) return;
+                    const url = this.selectedComponent.image_url || '{{ asset('images/placeholder_part.svg') }}';
+                    const isPdf = Boolean(this.selectedComponent.is_pdf_drawing) || url.toLowerCase().endsWith('.pdf');
+                    this.previewImageModal = {
+                        open: true,
+                        imageUrl: url,
+                        name: this.selectedComponent.name || 'Komponen',
+                        partNumber: this.selectedComponent.part_number || '-',
+                        isPdf: isPdf
+                    };
+                },
+
+                closePreviewImageModal() {
+                    this.previewImageModal.open = false;
+                },
+
+                editCartItem(index) {
+                    const item = this.cartItems[index];
+                    if (!item) return;
+
+                    const matched = this.componentsList.find(c => String(c.id) === String(item.component_id));
+                    this.selectedComponent = matched || {
+                        id: item.component_id,
+                        name: item.name,
+                        part_number: item.part_number,
+                        uom: item.uom || 'PCS',
+                        image_url: '{{ asset('images/placeholder_part.svg') }}',
+                        is_pdf_drawing: false,
+                        dimensions: '-',
+                        stock: 0,
+                        rack: 'Belum di Rak',
+                        is_new_part: Boolean(item.is_new)
+                    };
+
+                    this.showNewCompForm = false;
+                    this.searchQuery = this.selectedComponent.name;
+                    this.itemQty = item.quantity;
+                    this.itemDepartment = item.department_name || '';
+                    this.itemPriority = item.priority || 'normal';
+                    this.itemNotes = item.notes || '';
+                    this.editingCartIndex = index;
+
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                },
+
+                cancelEditCartItem() {
+                    this.editingCartIndex = null;
+                    this.selectedComponent = null;
+                    this.searchQuery = '';
+                    this.itemQty = '';
+                    this.itemDepartment = '';
+                    this.itemPriority = 'normal';
+                    this.itemNotes = '';
+                },
+
                 addItemToCart() {
                     if (!this.selectedComponent) {
                         this.showAlert('Komponen Belum Dipilih', 'Silakan cari dan pilih komponen dari katalog atau daftarkan komponen baru terlebih dahulu.', 'warning');
@@ -996,7 +1145,7 @@
                         return;
                     }
 
-                    this.cartItems.push({
+                    const payload = {
                         component_id: this.selectedComponent.id,
                         name: this.selectedComponent.name,
                         part_number: this.selectedComponent.part_number,
@@ -1006,7 +1155,14 @@
                         priority: this.itemPriority || 'normal',
                         notes: this.itemNotes ? this.itemNotes.trim() : '',
                         is_new: this.selectedComponent.is_new_part || strStartsWith(this.selectedComponent.part_number, 'NEW-') || this.selectedComponent.part_number === 'Baru'
-                    });
+                    };
+
+                    if (this.editingCartIndex !== null && this.cartItems[this.editingCartIndex]) {
+                        this.cartItems.splice(this.editingCartIndex, 1, payload);
+                        this.editingCartIndex = null;
+                    } else {
+                        this.cartItems.push(payload);
+                    }
 
                     this.selectedComponent = null;
                     this.searchQuery = '';
@@ -1025,6 +1181,11 @@
                         cancelText: 'Batal',
                         type: 'danger',
                         onConfirm: () => {
+                            if (this.editingCartIndex === index) {
+                                this.cancelEditCartItem();
+                            } else if (this.editingCartIndex !== null && index < this.editingCartIndex) {
+                                this.editingCartIndex--;
+                            }
                             this.cartItems.splice(index, 1);
                         }
                     });

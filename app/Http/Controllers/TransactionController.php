@@ -82,6 +82,17 @@ class TransactionController extends Controller
             ->orderBy('components.name')
             ->get();
 
+        $primaryStockLocations = StockBalance::where('quantity', '>', 0)
+            ->orderByDesc('quantity')
+            ->orderBy('id')
+            ->get(['component_id', 'location_id'])
+            ->unique('component_id')
+            ->pluck('location_id', 'component_id');
+
+        foreach ($components as $comp) {
+            $comp->primary_stock_location_id = $primaryStockLocations->get($comp->id);
+        }
+
         return view('transactions.create', compact('defaultType', 'locations', 'components'));
     }
 
@@ -101,8 +112,9 @@ class TransactionController extends Controller
             'items.*.notes' => 'nullable|string',
         ]);
 
-        return DB::transaction(function () use ($validated, $request) {
-            $prefix = match($validated['type']) {
+        return DB::transaction(function () use ($validated) {
+            $type = $validated['type'];
+            $prefix = match ($type) {
                 'inbound' => 'TRX-IN',
                 'outbound' => 'TRX-OUT',
                 'transfer' => 'TRX-TRF',
@@ -113,7 +125,7 @@ class TransactionController extends Controller
 
             $transaction = Transaction::create([
                 'transaction_number' => $txNumber,
-                'type' => $validated['type'],
+                'type' => $type,
                 'spk_number' => $validated['spk_number'] ?? null,
                 'reference_document' => $validated['reference_document'] ?? null,
                 'transaction_date' => now()->toDateString(),
@@ -123,14 +135,22 @@ class TransactionController extends Controller
             ]);
 
             foreach ($validated['items'] as $itemData) {
-                $componentId = $itemData['component_id'];
+                $componentId = (int) $itemData['component_id'];
                 $qty = (float) $itemData['quantity'];
-                
-                // Sanitize location based on transaction type:
-                // Inbound comes from supplier/external (no from_location rack).
-                // Outbound goes to line/customer (no to_location rack).
-                $fromLocId = $validated['type'] === 'inbound' ? null : ($itemData['from_location_id'] ?? null);
-                $toLocId = $validated['type'] === 'outbound' ? null : ($itemData['to_location_id'] ?? null);
+
+                // Normalize and guarantee non-null location IDs for stock_balances writes:
+                // Inbound/return originate externally (no from_location_id).
+                // Outbound goes to assembly/customer (no to_location_id).
+                $requestedFromId = !empty($itemData['from_location_id']) ? (int) $itemData['from_location_id'] : null;
+                $requestedToId = !empty($itemData['to_location_id']) ? (int) $itemData['to_location_id'] : null;
+
+                $fromLocId = in_array($type, ['inbound', 'return'], true)
+                    ? null
+                    : $this->resolveOriginLocationId($componentId, $requestedFromId);
+
+                $toLocId = $type === 'outbound'
+                    ? null
+                    : $this->resolveDestinationLocationId($componentId, $requestedToId);
 
                 TransactionItem::create([
                     'transaction_id' => $transaction->id,
@@ -141,62 +161,113 @@ class TransactionController extends Controller
                     'notes' => $itemData['notes'] ?? null,
                 ]);
 
-                // Update Stock Balances based on transaction type
-                if ($validated['type'] === 'inbound') {
-                    // Add stock to destination location
-                    $balance = StockBalance::firstOrCreate(
-                        ['component_id' => $componentId, 'location_id' => $toLocId],
-                        ['quantity' => 0]
-                    );
-                    $balance->quantity += $qty;
-                    $balance->save();
-                } elseif ($validated['type'] === 'outbound') {
-                    // Subtract stock from origin location
-                    $balance = StockBalance::firstOrCreate(
-                        ['component_id' => $componentId, 'location_id' => $fromLocId],
-                        ['quantity' => 0]
-                    );
-                    $balance->quantity = max(0, $balance->quantity - $qty);
-                    $balance->save();
-                } elseif ($validated['type'] === 'transfer') {
-                    // Subtract from origin, add to destination
-                    if ($fromLocId) {
-                        $fromBalance = StockBalance::firstOrCreate(
-                            ['component_id' => $componentId, 'location_id' => $fromLocId],
-                            ['quantity' => 0]
-                        );
-                        $fromBalance->quantity = max(0, $fromBalance->quantity - $qty);
-                        $fromBalance->save();
-                    }
-                    if ($toLocId) {
-                        $toBalance = StockBalance::firstOrCreate(
-                            ['component_id' => $componentId, 'location_id' => $toLocId],
-                            ['quantity' => 0]
-                        );
-                        $toBalance->quantity += $qty;
-                        $toBalance->save();
-                    }
-                } elseif ($validated['type'] === 'return') {
-                    // Return adds stock to destination location
-                    $balance = StockBalance::firstOrCreate(
-                        ['component_id' => $componentId, 'location_id' => $toLocId],
-                        ['quantity' => 0]
-                    );
-                    $balance->quantity += $qty;
-                    $balance->save();
+                if ($fromLocId !== null) {
+                    $this->deductStockFromLocation($componentId, $fromLocId, $qty);
+                }
+
+                if ($toLocId !== null) {
+                    $this->addStockToLocation($componentId, $toLocId, $qty);
                 }
             }
 
             ActivityLogger::transaction(
-                $validated['type'],
-                "Mencatat transaksi {$validated['type']} {$transaction->transaction_number} (SPK: " . ($transaction->spk_number ?: '-') . ") sejumlah " . count($validated['items']) . " item.",
+                $type,
+                "Mencatat transaksi {$type} {$transaction->transaction_number} (SPK: " . ($transaction->spk_number ?: '-') . ") sejumlah " . count($validated['items']) . " item.",
                 $transaction,
-                ['type' => $validated['type'], 'spk_number' => $transaction->spk_number, 'item_count' => count($validated['items'])]
+                ['type' => $type, 'spk_number' => $transaction->spk_number, 'item_count' => count($validated['items'])]
             );
 
             return redirect()->route('transactions.show', $transaction)
                 ->with('success', "Transaksi {$transaction->transaction_number} berhasil diproses!");
         });
+    }
+
+    /**
+     * Resolve a non-null origin location ID for outbound / transfer stock deduction.
+     */
+    protected function resolveOriginLocationId(int $componentId, ?int $requestedLocationId): int
+    {
+        if ($requestedLocationId) {
+            return $requestedLocationId;
+        }
+
+        $stockedLocationId = StockBalance::where('component_id', $componentId)
+            ->where('quantity', '>', 0)
+            ->orderByDesc('quantity')
+            ->value('location_id');
+
+        if ($stockedLocationId) {
+            return (int) $stockedLocationId;
+        }
+
+        $defaultLocationId = Component::whereKey($componentId)->value('default_location_id');
+        if ($defaultLocationId) {
+            return (int) $defaultLocationId;
+        }
+
+        return Location::ensureUnassignedLocationExists()->id;
+    }
+
+    /**
+     * Resolve a non-null destination location ID for inbound / return / transfer addition.
+     */
+    protected function resolveDestinationLocationId(int $componentId, ?int $requestedLocationId): int
+    {
+        if ($requestedLocationId) {
+            return $requestedLocationId;
+        }
+
+        $defaultLocationId = Component::whereKey($componentId)->value('default_location_id');
+        if ($defaultLocationId) {
+            return (int) $defaultLocationId;
+        }
+
+        return Location::ensureUnassignedLocationExists()->id;
+    }
+
+    /**
+     * Add positive stock quantity to the specified non-null location.
+     */
+    protected function addStockToLocation(int $componentId, int $locationId, float $qty): void
+    {
+        $balance = StockBalance::where('component_id', $componentId)
+            ->where('location_id', $locationId)
+            ->orderByDesc('quantity')
+            ->first();
+
+        if (!$balance) {
+            $balance = new StockBalance([
+                'component_id' => $componentId,
+                'location_id' => $locationId,
+                'quantity' => 0,
+            ]);
+        }
+
+        $balance->quantity = (float) $balance->quantity + $qty;
+        $balance->save();
+    }
+
+    /**
+     * Deduct stock quantity cleanly from existing balance rows at the origin location.
+     */
+    protected function deductStockFromLocation(int $componentId, int $locationId, float $qty): void
+    {
+        $balances = StockBalance::where('component_id', $componentId)
+            ->where('location_id', $locationId)
+            ->orderByDesc('quantity')
+            ->get();
+
+        $remaining = $qty;
+        foreach ($balances as $balance) {
+            if ($remaining <= 0) {
+                break;
+            }
+            $available = (float) $balance->quantity;
+            $take = min($available, $remaining);
+            $balance->quantity = max(0, $available - $take);
+            $balance->save();
+            $remaining -= $take;
+        }
     }
 
     public function show(Transaction $transaction)

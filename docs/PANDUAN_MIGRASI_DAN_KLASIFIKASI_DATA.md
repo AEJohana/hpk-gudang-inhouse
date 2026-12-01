@@ -131,8 +131,14 @@ Setiap kali ada pembaruan file `Data komponen.csv` atau `Log WR.csv`:
      php artisan wr:migrate-legacy-spreadsheet --sync --dry-run
      php artisan wr:migrate-legacy-spreadsheet --sync
      ```
-   - **Kasus B (Hanya Tambah/Update Komponen dari `Data komponen.csv`):**
-     Jalankan simulasi terlebih dahulu lalu impor tanpa menyentuh transaksi/QR/audit log:
+   - **Kasus B (Hanya Update Qty Stok dari `Data komponen.csv` tanpa menimpa rak/kategori web + opsional part baru):**
+     Gunakan mode aman `--stock-only` (dapat ditambah `--add-new-masters` bila ingin sekalian mendaftarkan master baru):
+     ```powershell
+     php artisan import:csv-komponen --stock-only --add-new-masters --dry-run
+     php artisan import:csv-komponen --stock-only --add-new-masters
+     ```
+   - **Kasus B2 (Hanya Tambah/Update Komponen Penuh dari `Data komponen.csv`):**
+     Jalankan simulasi terlebih dahulu lalu impor tanpa menyentuh transaksi/QR/audit log (kategori eksisting tetap dipertahankan):
      ```powershell
      php artisan import:csv-komponen --dry-run
      php artisan import:csv-komponen
@@ -140,9 +146,10 @@ Setiap kali ada pembaruan file `Data komponen.csv` atau `Log WR.csv`:
    - **Kasus C (Benar-benar ingin mengganti total data WR & log prosesnya saja dari CSV):**
      Gunakan mode terbatas `--scope=wr-only` (mengamankan Komponen, Saldo Stok, Transaksi, Label QR, dan Audit Log):
      ```powershell
-     php artisan system:cutover-reset --scope=wr-only
-     php artisan wr:migrate-legacy-spreadsheet --sync
+     php artisan system:cutover-reset --scope=wr-only --confirm
+     php artisan wr:migrate-legacy-spreadsheet
      ```
+     *Catatan:* Periksa setelahnya apakah ada baris `transactions` dengan `reference_document` `WR/...` yang `work_request_id`-nya perlu disambungkan ulang (contoh: `TRX/IN-WRI/20261123/EDRJJ`).
 
 3. **Langkah 3 — Larangan Keras:**
    - **JANGAN** pernah menjalankan `php artisan migrate:fresh`, `php artisan db:wipe`, ataupun `php artisan system:cutover-reset` (mode `full`) pada database operasional `hpk_gudang`.

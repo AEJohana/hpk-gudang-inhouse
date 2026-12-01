@@ -150,8 +150,8 @@
             </a>
         </div>
 
-        <!-- 2. UNIFIED WORK REQUEST CONTROL BAR (2 KOLOM SEJAJAR: DROPDOWN STATUS & PENCARIAN) -->
-        <div class="bg-white p-2.5 sm:p-3 rounded-2xl border border-slate-200 shadow-xs flex items-center gap-2 w-full">
+        <!-- 2. UNIFIED WORK REQUEST CONTROL BAR (DROPDOWN STATUS, KATEGORI, PENERIMA & PENCARIAN) -->
+        <div class="bg-white p-2.5 sm:p-3 rounded-2xl border border-slate-200 shadow-xs flex flex-wrap lg:flex-nowrap items-center gap-2 w-full">
             <!-- Kolom 1: Dropdown Filter Status Kaya (Icon + Badge + Chevron) -->
             <div class="relative w-48 sm:w-60 lg:w-64 shrink-0" 
                  x-data="{ open: false }" 
@@ -346,6 +346,34 @@
                     </button>
                 </form>
             </div>
+
+            <!-- Kolom 3: Filter Kategori Komponen -->
+            <div class="w-40 sm:w-44 shrink-0">
+                <select x-model="selectedCategory"
+                        @change="applySearchNow()"
+                        class="w-full py-2 px-3 bg-slate-50 hover:bg-slate-100 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:ring-2 focus:ring-amber-500 focus:outline-none transition shadow-2xs cursor-pointer"
+                        title="Filter Kategori Komponen">
+                    <option value="all">Semua Kategori</option>
+                    @foreach($componentCategories ?? [] as $cat)
+                        <option value="{{ $cat->code }}">{{ $cat->name }}</option>
+                    @endforeach
+                </select>
+            </div>
+
+            <!-- Kolom 4: Filter Penerima (Khusus Bagian Gudang & Admin/Supervisor) -->
+            @if($canFilterReceiver ?? false)
+                <div class="w-44 sm:w-52 shrink-0">
+                    <select x-model="selectedReceiver"
+                            @change="applySearchNow()"
+                            class="w-full py-2 px-3 bg-slate-50 hover:bg-slate-100 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:ring-2 focus:ring-amber-500 focus:outline-none transition shadow-2xs cursor-pointer"
+                            title="Filter Departemen Penerima">
+                        <option value="all">Semua Penerima</option>
+                        @foreach($fabricationDepartments ?? [] as $dept)
+                            <option value="{{ $dept->name }}">{{ $dept->name }}</option>
+                        @endforeach
+                    </select>
+                </div>
+            @endif
         </div>
 
         <!-- 2.5. PERINGATAN TERLAMBAT (> 3 HARI) BANNER (LAMPIRAN 1 STYLE) -->
@@ -409,6 +437,7 @@
         @include('work_requests.partials.reject_modal')
         @include('work_requests.partials.qr_zoom_modal')
         @include('work_requests.partials.edit_routing_modal')
+        @include('work_requests.partials.edit_quantity_modal')
 
     </div>
 
@@ -424,6 +453,8 @@
                 gunScanHandler: null,
                 activeTab: '{{ request()->boolean('overdue_sla') ? 'overdue' : (request('status') ?: 'all') }}',
                 searchQuery: @js(request('search', '')),
+                selectedCategory: @js(request('category', 'all')),
+                selectedReceiver: @js(request('receiver', 'all')),
                 searchDebounceTimer: null,
                 activeFetchController: null,
                 isSearching: false,
@@ -466,12 +497,14 @@
                         if (e.state && e.state.tab) {
                             const params = new URLSearchParams(window.location.search);
                             this.searchQuery = params.get('search') || '';
+                            this.selectedCategory = params.get('category') || 'all';
+                            this.selectedReceiver = params.get('receiver') || 'all';
                             this.switchTab(e.state.tab, window.location.href, false);
                         }
                     });
                 },
                 getCacheKey(tabKey) {
-                    return `${tabKey}|${(this.searchQuery || '').trim()}`;
+                    return `${tabKey}|${(this.searchQuery || '').trim()}|${this.selectedCategory || 'all'}|${this.selectedReceiver || 'all'}`;
                 },
                 buildTabUrl(tabKey) {
                     const url = new URL(@js(route('work-requests.index')), window.location.origin);
@@ -484,6 +517,12 @@
                     const q = (this.searchQuery || '').trim();
                     if (q !== '') {
                         url.searchParams.set('search', q);
+                    }
+                    if (this.selectedCategory && this.selectedCategory !== 'all') {
+                        url.searchParams.set('category', this.selectedCategory);
+                    }
+                    if (this.selectedReceiver && this.selectedReceiver !== 'all') {
+                        url.searchParams.set('receiver', this.selectedReceiver);
                     }
                     const activePerPage = new URLSearchParams(window.location.search).get('per_page');
                     if (activePerPage) {
@@ -589,6 +628,19 @@
                 qrZoomModal: false,
                 editRoutingModalOpen: false,
                 isSubmittingRouting: false,
+                editQuantityModalOpen: false,
+                isSubmittingQuantity: false,
+                editQuantityData: {
+                    id: null,
+                    wriNumber: '',
+                    componentName: '',
+                    partNumber: '',
+                    currentQty: 0,
+                    newQty: '',
+                    uom: 'PCS',
+                    reason: '',
+                    actionUrl: ''
+                },
                 isDeptDropdownOpen: false,
                 selectedDepts: [],
                 deptSearch: '',
@@ -748,6 +800,24 @@
                 closeEditRoutingModal() {
                     this.editRoutingModalOpen = false;
                     this.isDeptDropdownOpen = false;
+                },
+                openEditQuantityModal(data) {
+                    this.editQuantityData = {
+                        id: data.id,
+                        wriNumber: data.wriNumber || '',
+                        componentName: data.componentName || '',
+                        partNumber: data.partNumber || '',
+                        currentQty: data.currentQty || 0,
+                        newQty: data.currentQty || '',
+                        uom: data.uom || 'PCS',
+                        reason: '',
+                        actionUrl: data.actionUrl || ''
+                    };
+                    this.isSubmittingQuantity = false;
+                    this.editQuantityModalOpen = true;
+                },
+                closeEditQuantityModal() {
+                    this.editQuantityModalOpen = false;
                 },
                 filteredDepartments() {
                     const q = (this.deptSearch || '').toLowerCase().trim();

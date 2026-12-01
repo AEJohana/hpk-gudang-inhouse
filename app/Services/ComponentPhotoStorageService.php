@@ -134,10 +134,23 @@ class ComponentPhotoStorageService
     }
 
     /**
+     * Get fallback local storage directory inside storage/app/public/uploads/components
+     * for environments where public/ is read-only.
+     */
+    public function getFallbackStorageDirectory(): string
+    {
+        if (function_exists('storage_path')) {
+            return storage_path('app' . DIRECTORY_SEPARATOR . 'public' . DIRECTORY_SEPARATOR . 'uploads' . DIRECTORY_SEPARATOR . 'components');
+        }
+
+        return dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'app' . DIRECTORY_SEPARATOR . 'public' . DIRECTORY_SEPARATOR . 'uploads' . DIRECTORY_SEPARATOR . 'components';
+    }
+
+    /**
      * Store an uploaded file (JPG, PNG, PDF, etc.) directly to Drive Z: (Master or NewKomponenWR)
      * with standard naming [part_number].[ext] and sync to mirror.
      */
-    public function storeUploadedFile(UploadedFile $file, string $partNumber, bool $isNewWr = false): string
+    public function storeUploadedFile(UploadedFile $file, string $partNumber, bool $isNewWr = false): ?string
     {
         $cleanPn = $this->sanitizePartNumber($partNumber);
         $ext = strtolower($file->getClientOriginalExtension() ?: $file->guessExtension() ?: 'jpg');
@@ -146,24 +159,63 @@ class ComponentPhotoStorageService
         $this->ensureDirectoriesExist();
         $this->cleanExistingFilesForPart($cleanPn, $ext, $isNewWr);
 
-        // 1. Simpan salinan ke cermin webroot public/uploads/components/
         $mirrorDir = $this->getMirrorDirectory();
-        $file->move($mirrorDir, $fileName);
-        $savedMirrorPath = $mirrorDir . DIRECTORY_SEPARATOR . $fileName;
-
-        // 2. Simpan fisik ke Drive Z: (Folder Utama Master atau Subfolder NewKomponenWR)
+        $fallbackDir = $this->getFallbackStorageDirectory();
         $targetNasDir = $isNewWr ? $this->getNewWrComponentDirectory() : $this->getExternalDirectory();
         $targetUncDir = $isNewWr ? $this->getNewWrUncDirectory() : $this->getUncDirectory();
+        $destDir = $this->isDirectoryWritable($targetNasDir)
+            ? $targetNasDir
+            : ($this->isDirectoryWritable($targetUncDir) ? $targetUncDir : null);
 
-        $destDir = $this->isDirectoryWritable($targetNasDir) ? $targetNasDir : ($this->isDirectoryWritable($targetUncDir) ? $targetUncDir : null);
+        $stored = false;
+        $savedLocalPath = null;
+
+        // 1. Simpan salinan ke cermin webroot public/uploads/components/ atau fallback storage/app/public/uploads/components/
+        $localTargetDir = null;
+        if ($this->isDirectoryWritable($mirrorDir)) {
+            $localTargetDir = $mirrorDir;
+        } else {
+            if (!file_exists($fallbackDir)) {
+                @mkdir($fallbackDir, 0775, true);
+            }
+            if ($this->isDirectoryWritable($fallbackDir)) {
+                $localTargetDir = $fallbackDir;
+            }
+        }
+
+        if ($localTargetDir) {
+            try {
+                $file->move($localTargetDir, $fileName);
+                $savedLocalPath = $localTargetDir . DIRECTORY_SEPARATOR . $fileName;
+                $stored = true;
+            } catch (\Throwable $e) {
+                Log::warning("ComponentPhotoStorageService: gagal move ke {$localTargetDir}: " . $e->getMessage());
+            }
+        }
+
+        // 2. Simpan fisik ke Drive Z: / UNC (Folder Utama Master atau Subfolder NewKomponenWR)
         if ($destDir) {
-            @copy($savedMirrorPath, rtrim($destDir, '\\/') . DIRECTORY_SEPARATOR . $fileName);
+            $nasTargetFile = rtrim($destDir, '\\/') . DIRECTORY_SEPARATOR . $fileName;
+            if ($savedLocalPath && @file_exists($savedLocalPath)) {
+                if (@copy($savedLocalPath, $nasTargetFile)) {
+                    $stored = true;
+                }
+            } elseif ($file->getRealPath() && @file_exists($file->getRealPath())) {
+                $raw = @file_get_contents($file->getRealPath());
+                if ($raw !== false && @file_put_contents($nasTargetFile, $raw) !== false) {
+                    $stored = true;
+                }
+            }
+        }
+
+        if (!$stored) {
+            Log::warning("ComponentPhotoStorageService: tidak ada direktori penyimpanan yang writable untuk {$fileName}.");
         }
 
         // 3. Reset cache memori dan Laravel
         $this->clearCache();
 
-        return "uploads/components/{$fileName}";
+        return $stored ? "uploads/components/{$fileName}" : null;
     }
 
     /**
@@ -199,9 +251,19 @@ class ComponentPhotoStorageService
         $this->ensureDirectoriesExist();
         $this->cleanExistingFilesForPart($cleanPn, $cleanExt, $isNewWr);
 
-        // 1. Simpan salinan cermin di public/uploads/components/
-        $mirrorPath = $this->getMirrorDirectory() . DIRECTORY_SEPARATOR . $fileName;
-        @file_put_contents($mirrorPath, $binaryData);
+        // 1. Simpan salinan cermin di public/uploads/components/ atau fallback storage/app/public/uploads/components/
+        $mirrorDir = $this->getMirrorDirectory();
+        if ($this->isDirectoryWritable($mirrorDir)) {
+            @file_put_contents($mirrorDir . DIRECTORY_SEPARATOR . $fileName, $binaryData);
+        } else {
+            $fallbackDir = $this->getFallbackStorageDirectory();
+            if (!file_exists($fallbackDir)) {
+                @mkdir($fallbackDir, 0775, true);
+            }
+            if ($this->isDirectoryWritable($fallbackDir)) {
+                @file_put_contents($fallbackDir . DIRECTORY_SEPARATOR . $fileName, $binaryData);
+            }
+        }
 
         // 2. Simpan fisik ke Drive Z: (Folder Utama Master atau Subfolder NewKomponenWR)
         $targetNasDir = $isNewWr ? $this->getNewWrComponentDirectory() : $this->getExternalDirectory();
@@ -566,12 +628,20 @@ class ComponentPhotoStorageService
         }
 
         // =========================================================================
-        // PRIORITAS 2: Folder Cermin Lokal (public/uploads/components/)
+        // PRIORITAS 2: Folder Cermin Lokal (public/uploads/components/ & storage fallback)
         // =========================================================================
         $mirrorDir = $this->getMirrorDirectory();
         $foundMirror = $this->matchFileInDirectory($mirrorDir, $keysToTry, $imagePath);
         if ($foundMirror) {
             return $foundMirror;
+        }
+
+        $fallbackDir = $this->getFallbackStorageDirectory();
+        if ($fallbackDir !== $mirrorDir && @file_exists($fallbackDir)) {
+            $foundFallback = $this->matchFileInDirectory($fallbackDir, $keysToTry, $imagePath);
+            if ($foundFallback) {
+                return $foundFallback;
+            }
         }
 
         // =========================================================================
@@ -647,6 +717,11 @@ class ComponentPhotoStorageService
         $newWrDir = $this->getNewWrComponentDirectory();
         if (!file_exists($newWrDir) && $this->isDirectoryWritable($this->getExternalDirectory())) {
             @mkdir($newWrDir, 0777, true);
+        }
+
+        $newWrUncDir = $this->getNewWrUncDirectory();
+        if (!file_exists($newWrUncDir) && $this->isDirectoryWritable($this->getUncDirectory())) {
+            @mkdir($newWrUncDir, 0777, true);
         }
     }
 
