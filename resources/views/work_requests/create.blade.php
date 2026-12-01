@@ -289,17 +289,18 @@
                             </div>
                         </div>
 
-                        <!-- Field 4: Foto Komponen -->
+                        <!-- Field 4: Foto / Gambar Teknik PDF Komponen -->
                         <div>
                             <label class="block text-xs font-bold text-slate-700 mb-1 flex items-center space-x-1.5">
-                                <i class="fa-solid fa-camera text-amber-600 text-[11px]"></i>
-                                <span>Foto Komponen (Opsional)</span>
+                                <i class="fa-solid fa-file-arrow-up text-amber-600 text-[11px]"></i>
+                                <span>Foto / Gambar Teknik PDF (Opsional)</span>
                             </label>
-                            <div data-drop-zone class="p-2 bg-white border border-slate-200 rounded-xl">
+                            <div data-drop-zone class="p-2 bg-white border border-slate-200 rounded-xl space-y-1">
                                 <input type="file" 
                                        @change="handleFileUpload($event)" 
-                                       accept="image/*" 
-                                       class="text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-amber-50 file:text-amber-800 hover:file:bg-amber-100 cursor-pointer">
+                                       accept="image/*,.pdf,application/pdf" 
+                                       class="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-amber-50 file:text-amber-800 hover:file:bg-amber-100 cursor-pointer">
+                                <p class="text-[10px] text-slate-400 px-1">Format: JPG, PNG, WEBP, SVG, atau PDF (Maks. 15 MB).</p>
                             </div>
                         </div>
 
@@ -331,15 +332,27 @@
                          class="p-4 bg-slate-50/80 rounded-2xl border border-slate-200/90 shadow-2xs">
                         
                         <div class="flex flex-col sm:flex-row gap-4 items-start">
-                            <!-- Thumbnail Foto Part (Klik untuk Perbesar) -->
+                            <!-- Thumbnail Foto Part / PDF CAD (Klik untuk Perbesar) -->
                             <button type="button"
                                     @click="openPreviewImageModal()"
-                                    title="Klik untuk perbesar gambar komponen"
+                                    title="Klik untuk perbesar gambar / dokumen komponen"
                                     class="group w-full sm:w-28 sm:h-28 rounded-xl overflow-hidden bg-white border border-slate-200 hover:border-blue-400 flex items-center justify-center shrink-0 shadow-2xs relative cursor-pointer transition">
-                                <img :src="selectedComponent?.image_url" 
-                                     :alt="selectedComponent?.name" 
-                                     class="w-full h-full object-cover group-hover:scale-105 transition duration-200" 
-                                     x-on:error="$el.src = '{{ asset('images/placeholder_part.svg') }}'">
+                                <template x-if="selectedComponent?.is_pdf_drawing">
+                                    <div class="w-full h-full relative bg-white overflow-hidden">
+                                        <iframe :src="(selectedComponent?.image_url || '') + '#toolbar=0&navpanes=0&scrollbar=0&view=Fit'"
+                                                class="w-full h-full border-0 pointer-events-none bg-white"
+                                                title="Preview Dokumen PDF"></iframe>
+                                        <span class="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-rose-600/90 text-white text-[9px] font-extrabold uppercase tracking-wider shadow-xs pointer-events-none">
+                                            PDF
+                                        </span>
+                                    </div>
+                                </template>
+                                <template x-if="!selectedComponent?.is_pdf_drawing">
+                                    <img :src="selectedComponent?.image_url" 
+                                         :alt="selectedComponent?.name" 
+                                         class="w-full h-full object-cover group-hover:scale-105 transition duration-200" 
+                                         x-on:error="$el.src = '{{ asset('images/placeholder_part.svg') }}'">
+                                </template>
                                 <span class="absolute inset-0 bg-slate-900/0 group-hover:bg-slate-900/35 transition flex items-center justify-center">
                                     <span class="opacity-0 group-hover:opacity-100 transition px-2 py-1 rounded-lg bg-white/95 text-slate-900 text-[10px] font-bold shadow-sm flex items-center gap-1">
                                         <i class="fa-solid fa-magnifying-glass-plus text-blue-600"></i>
@@ -777,12 +790,15 @@
                 </div>
                 <div class="p-4 sm:p-6 bg-slate-50/60 flex items-center justify-center">
                     <template x-if="previewImageModal.isPdf">
-                        <iframe :src="previewImageModal.imageUrl" class="w-full h-[70vh] rounded-xl border border-slate-200 bg-white"></iframe>
+                        <div class="w-full rounded-xl border border-slate-300 bg-white shadow-inner overflow-hidden" style="height: 75vh; min-height: 480px;">
+                            <iframe :src="previewImageModal.imageUrl" class="w-full h-full border-0 bg-white" title="Drawing PDF Viewer"></iframe>
+                        </div>
                     </template>
                     <template x-if="!previewImageModal.isPdf">
                         <img :src="previewImageModal.imageUrl"
                              :alt="previewImageModal.name"
-                             class="max-h-[72vh] w-auto max-w-full rounded-xl shadow-sm border border-slate-200 bg-white object-contain"
+                             style="max-height: 75vh;"
+                             class="w-auto max-w-full rounded-xl shadow-sm border border-slate-200 bg-white object-contain"
                              x-on:error="$el.src = '{{ asset('images/placeholder_part.svg') }}'">
                     </template>
                 </div>
@@ -986,7 +1002,29 @@
                 },
 
                 handleFileUpload(event) {
-                    this.newComp.file = event.target.files[0] || null;
+                    const file = event.target.files[0] || null;
+                    if (!file) {
+                        this.newComp.file = null;
+                        return;
+                    }
+
+                    const allowedExts = ['jpg', 'jpeg', 'png', 'webp', 'svg', 'pdf'];
+                    const ext = (file.name.split('.').pop() || '').toLowerCase();
+                    if (!allowedExts.includes(ext)) {
+                        this.showAlert('Format File Tidak Didukung', 'Silakan pilih file gambar (JPG, PNG, WEBP, SVG) atau dokumen PDF.', 'warning');
+                        event.target.value = '';
+                        this.newComp.file = null;
+                        return;
+                    }
+
+                    if (file.size > 15 * 1024 * 1024) {
+                        this.showAlert('Ukuran File Terlalu Besar', 'Ukuran maksimal file yang diperbolehkan adalah 15 MB.', 'warning');
+                        event.target.value = '';
+                        this.newComp.file = null;
+                        return;
+                    }
+
+                    this.newComp.file = file;
                 },
 
                 async saveAndPreviewNewComponent() {
@@ -1045,6 +1083,7 @@
                                 uom: comp.uom || 'PCS',
                                 specs: comp.specification || '',
                                 image_url: comp.image_url || '{{ asset('images/placeholder_part.svg') }}',
+                                is_pdf_drawing: Boolean(comp.is_pdf_drawing),
                                 dimensions: dimStr,
                                 routing: this.itemDepartment || '-',
                                 stock: 0,
