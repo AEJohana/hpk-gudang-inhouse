@@ -229,19 +229,20 @@
                     </div>
                     <div class="flex items-center space-x-2">
                         <button type="button" 
-                                @click="if (itemQty > 1) itemQty--" 
+                                @click="itemQty = Math.max(1, (parseInt(itemQty, 10) || 1) - 1)" 
                                 class="w-10 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm flex items-center justify-center border border-slate-200 transition active:scale-95 cursor-pointer">
                             -
                         </button>
                         <input type="number" 
                                step="1" 
                                min="1" 
-                               x-model.number="itemQty" 
-                               @input="itemQty = (itemQty ? Math.max(1, Math.floor(itemQty)) : 1)"
+                               placeholder="0"
+                               x-model="itemQty" 
+                               @input="if (itemQty !== '' && itemQty !== null) { const n = Math.floor(Number(itemQty)); itemQty = (!isNaN(n) && n >= 1) ? n : ''; }"
                                inputmode="numeric" 
                                class="w-full px-3 py-2 text-sm font-semibold text-center border border-slate-300 rounded-xl focus:ring-1 focus:ring-slate-900 focus:outline-none text-slate-900">
                         <button type="button" 
-                                @click="itemQty++" 
+                                @click="itemQty = (parseInt(itemQty, 10) || 0) + 1" 
                                 class="w-10 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm flex items-center justify-center border border-slate-200 transition active:scale-95 cursor-pointer">
                             +
                         </button>
@@ -348,7 +349,7 @@
                 txType: '{{ $defaultType }}',
                 searchQuery: '',
                 selectedComp: null,
-                itemQty: 1,
+                itemQty: '',
                 fromLocId: '',
                 toLocId: '',
                 items: [],
@@ -416,7 +417,7 @@
                         image_url: comp.image_url || ('/components/' + comp.id + '/photo-stream')
                     };
                     this.searchQuery = comp.part_number + ' - ' + comp.name;
-                    this.itemQty = 1;
+                    this.itemQty = '';
                     const resolvedLoc = this.resolveComponentLocation(comp);
 
                     // Contextual location defaults based on transaction type:
@@ -600,7 +601,7 @@
 
                     // Reset staging box for next item
                     this.clearSelection();
-                    this.itemQty = 1;
+                    this.itemQty = '';
                 },
 
                 removeItem(idx) {
