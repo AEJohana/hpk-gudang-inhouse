@@ -81,6 +81,10 @@
                        class="px-3 py-1.5 text-xs font-semibold rounded-lg transition {{ request()->routeIs('admin.audit-logs.*') ? 'bg-white/15 text-amber-300 font-bold' : 'text-slate-300 hover:bg-white/10 hover:text-white' }}">
                         <i class="fa-solid fa-clipboard-list me-1.5 text-[11px]"></i>Audit Log
                     </a>
+                    <a href="{{ route('admin.activity-control.index') }}" 
+                       class="px-3 py-1.5 text-xs font-semibold rounded-lg transition {{ request()->routeIs('admin.activity-control.*') ? 'bg-white/15 text-amber-300 font-bold' : 'text-slate-300 hover:bg-white/10 hover:text-white' }}">
+                        <i class="fa-solid fa-screwdriver-wrench me-1.5 text-[11px]"></i>Kontrol Aktivitas
+                    </a>
                 </div>
             </div>
 

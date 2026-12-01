@@ -583,6 +583,95 @@ class ComponentController extends Controller
     }
 
     /**
+     * Export Master Komponen (Kode Komponen, Nama Komponen, Saldo Komponen) ke file Excel (.xlsx).
+     */
+    public function exportExcel(Request $request)
+    {
+        $scope = $request->get('scope', 'all');
+        $query = Component::masterCatalog()
+            ->withSum('stockBalances as total_stock_sum', 'quantity');
+
+        if ($scope === 'current_filter') {
+            if ($request->filled('search')) {
+                $s = $request->search;
+                $query->where(function ($q) use ($s) {
+                    $q->where('part_number', 'like', "%{$s}%")
+                      ->orWhere('name', 'like', "%{$s}%")
+                      ->orWhere('specification', 'like', "%{$s}%");
+                });
+            }
+            if ($request->filled('category')) {
+                $query->where('category', $request->category);
+            }
+            if ($request->filled('uncategorized')) {
+                $query->whereNull('category');
+            }
+            if ($request->filled('unallocated')) {
+                $query->whereNull('default_location_id');
+            }
+            if ($request->filled('low_stock')) {
+                $query->lowStock();
+            }
+        } elseif ($scope === 'custom') {
+            if ($request->filled('category') && $request->category !== 'all') {
+                $query->where('category', $request->category);
+            }
+
+            $stockCond = $request->get('stock_condition', 'all');
+            if ($stockCond === 'positive') {
+                $query->whereRaw('(SELECT COALESCE(SUM(quantity), 0) FROM stock_balances WHERE stock_balances.component_id = components.id) > 0');
+            } elseif ($stockCond === 'zero') {
+                $query->whereRaw('(SELECT COALESCE(SUM(quantity), 0) FROM stock_balances WHERE stock_balances.component_id = components.id) <= 0');
+            } elseif ($stockCond === 'low_stock') {
+                $query->lowStock();
+            }
+
+            $rackStatus = $request->get('rack_status', 'all');
+            if ($rackStatus === 'allocated') {
+                $query->whereNotNull('default_location_id');
+            } elseif ($rackStatus === 'unallocated') {
+                $query->whereNull('default_location_id');
+            }
+        }
+
+        $components = $query->orderBy('part_number')->get(['id', 'part_number', 'name']);
+
+        $fileName = 'Master_Komponen_Saldo_' . date('Ymd_His') . '.xlsx';
+        $tempPath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'export_comp_' . uniqid() . '.xlsx';
+
+        $writer = new \OpenSpout\Writer\XLSX\Writer();
+        $writer->openToFile($tempPath);
+
+        $headerStyle = (new \OpenSpout\Common\Entity\Style\Style())->setFontBold();
+        $writer->addRow(\OpenSpout\Common\Entity\Row::fromValues([
+            'Kode Komponen',
+            'Nama Komponen',
+            'Saldo Komponen',
+        ], $headerStyle));
+
+        foreach ($components as $comp) {
+            $writer->addRow(\OpenSpout\Common\Entity\Row::fromValues([
+                (string) ($comp->part_number ?? '-'),
+                (string) $comp->name,
+                (float) ($comp->total_stock_sum ?? 0),
+            ]));
+        }
+
+        $writer->close();
+
+        ActivityLogger::component(
+            'exported',
+            "Mengekspor {$components->count()} data Master Komponen ke Excel (scope: {$scope}).",
+            null,
+            ['scope' => $scope, 'count' => $components->count()]
+        );
+
+        return response()->download($tempPath, $fileName, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ])->deleteFileAfterSend(true);
+    }
+
+    /**
      * Ambil seluruh daftar rak fisik resmi dari Master Gudang & Lokasi Rak untuk pemilih alamat komponen.
      */
     protected function loadAssignableLocations()

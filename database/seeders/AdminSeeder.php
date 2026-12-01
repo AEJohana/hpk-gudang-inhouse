@@ -41,11 +41,12 @@ class AdminSeeder extends Seeder
             'lokasi-rak.edit',          // Edit Konfigurasi Rak (Gedung, Zona, Lantai & Slot)
             'lokasi-rak.delete',        // Hapus Titik Rak (Hanya jika kosong / tanpa riwayat)
 
-            // Master Komponen (4)
+            // Master Komponen (5)
             'master-komponen.view',     // Lihat Katalog & Detail Komponen
             'master-komponen.create',   // Tambah Komponen & Import Data Excel/CSV
             'master-komponen.edit',     // Edit Spesifikasi, Foto, & Safety Stock
             'master-komponen.delete',   // Hapus Data Master Komponen
+            'master-komponen.export',   // Export Excel Data Saldo Komponen
 
             // Transaksi Komponen (2)
             'transaksi-komponen.view',   // Lihat Riwayat Kartu Stok & Mutasi Barang

@@ -610,6 +610,7 @@
                                                 'master-komponen.create' => 'Sub: Tambah Komponen & Import',
                                                 'master-komponen.edit' => 'Sub: Edit Komponen & Foto',
                                                 'master-komponen.delete' => 'Sub: Hapus Master Komponen',
+                                                'master-komponen.export' => 'Sub: Export Excel Saldo Komponen',
 
                                                 // Transaksi Komponen
                                                 'transaksi-komponen.view' => 'Lihat Kartu Stok & Mutasi',

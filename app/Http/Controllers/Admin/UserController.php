@@ -354,7 +354,7 @@ class UserController extends Controller
             'admin_gudang' => $allPermissions,
             'staff' => [
                 'gudang' => [
-                    'master-komponen.view', 'master-komponen.create', 'master-komponen.edit',
+                    'master-komponen.view', 'master-komponen.create', 'master-komponen.edit', 'master-komponen.export',
                     'transaksi-komponen.view', 'transaksi-komponen.create',
                     'lokasi-rak.view', 'lokasi-rak.create', 'lokasi-rak.edit', 'lokasi-rak.delete',
                     'label-qr.view', 'label-qr.create', 'label-qr.print',

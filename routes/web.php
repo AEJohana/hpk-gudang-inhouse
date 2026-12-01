@@ -34,6 +34,9 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     Route::middleware(['can:master-komponen.view'])->group(function () {
         Route::get('/components', [ComponentController::class, 'index'])->name('components.index');
+        Route::get('/components/export', [ComponentController::class, 'exportExcel'])
+            ->middleware('can:master-komponen.export')
+            ->name('components.export');
         Route::get('/components/import/template', [ComponentImportController::class, 'downloadTemplate'])
             ->middleware('can:master-komponen.create')
             ->name('components.import.template');
@@ -231,6 +234,19 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::post('operational-settings', [\App\Http\Controllers\Admin\OperationalSettingController::class, 'update'])->name('operational-settings.update');
 
         Route::get('audit-logs', [\App\Http\Controllers\Admin\AuditLogController::class, 'index'])->name('audit-logs.index');
+
+        // Pusat Kontrol Aktivitas (Edit / Hapus Aman WRI, Transaksi, ECR & Disposal)
+        Route::get('activity-control', [\App\Http\Controllers\Admin\ActivityControlController::class, 'index'])->name('activity-control.index');
+        Route::put('activity-control/work-requests/{workRequest}', [\App\Http\Controllers\Admin\ActivityControlController::class, 'updateWorkRequest'])->name('activity-control.work-requests.update');
+        Route::delete('activity-control/work-requests/{workRequest}', [\App\Http\Controllers\Admin\ActivityControlController::class, 'destroyWorkRequest'])->name('activity-control.work-requests.destroy');
+        Route::post('activity-control/work-requests/bulk-destroy', [\App\Http\Controllers\Admin\ActivityControlController::class, 'bulkDestroyWorkRequests'])->name('activity-control.work-requests.bulk-destroy');
+        Route::put('activity-control/transactions/{transaction}', [\App\Http\Controllers\Admin\ActivityControlController::class, 'updateTransaction'])->name('activity-control.transactions.update');
+        Route::delete('activity-control/transactions/{transaction}', [\App\Http\Controllers\Admin\ActivityControlController::class, 'destroyTransaction'])->name('activity-control.transactions.destroy');
+        Route::post('activity-control/transactions/bulk-destroy', [\App\Http\Controllers\Admin\ActivityControlController::class, 'bulkDestroyTransactions'])->name('activity-control.transactions.bulk-destroy');
+        Route::put('activity-control/ecrs/{ecr}', [\App\Http\Controllers\Admin\ActivityControlController::class, 'updateEcr'])->name('activity-control.ecrs.update');
+        Route::delete('activity-control/ecrs/{ecr}', [\App\Http\Controllers\Admin\ActivityControlController::class, 'destroyEcr'])->name('activity-control.ecrs.destroy');
+        Route::put('activity-control/disposals/{disposal}', [\App\Http\Controllers\Admin\ActivityControlController::class, 'updateDisposal'])->name('activity-control.disposals.update');
+        Route::delete('activity-control/disposals/{disposal}', [\App\Http\Controllers\Admin\ActivityControlController::class, 'destroyDisposal'])->name('activity-control.disposals.destroy');
     });
 });
 

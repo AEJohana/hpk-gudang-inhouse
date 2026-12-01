@@ -100,6 +100,10 @@
                     <i class="fa-solid fa-clipboard-list"></i>
                     <span>Audit Log</span>
                 </a>
+                <a href="{{ route('admin.activity-control.index') }}" class="hpk-sidebar-item {{ request()->routeIs('admin.activity-control.*') ? 'active' : '' }}">
+                    <i class="fa-solid fa-screwdriver-wrench"></i>
+                    <span>Kontrol Aktivitas</span>
+                </a>
 
                 <div class="my-3 border-t border-slate-200/60"></div>
                 <a href="{{ route('dashboard') }}" class="hpk-sidebar-item text-blue-700 hover:text-blue-900 hover:bg-blue-50/80 font-bold">

@@ -387,6 +387,15 @@
                             <h4 class="text-sm font-bold text-slate-900 group-hover:text-amber-700 transition">Pengaturan Operasional</h4>
                             <p class="text-[11px] text-slate-500 mt-0.5">Kontrol alur scan QR Work Request & MH</p>
                         </a>
+
+                        <!-- Kontrol Aktivitas (Super-Admin) -->
+                        <a href="{{ route('admin.activity-control.index') }}" class="p-4 bg-slate-50 hover:bg-rose-50/70 border border-slate-200/80 hover:border-rose-300 rounded-xl transition group">
+                            <div class="w-8 h-8 rounded-lg bg-rose-100 text-rose-700 flex items-center justify-center font-bold text-xs mb-2">
+                                <i class="fa-solid fa-screwdriver-wrench"></i>
+                            </div>
+                            <h4 class="text-sm font-bold text-slate-900 group-hover:text-rose-700 transition">Kontrol Aktivitas</h4>
+                            <p class="text-[11px] text-slate-500 mt-0.5">Edit, koreksi & hapus aman WRI, Transaksi, ECR/Disposal</p>
+                        </a>
                     </div>
                 </div>
 

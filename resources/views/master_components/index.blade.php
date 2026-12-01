@@ -18,6 +18,15 @@
 
             <!-- Right: Action Buttons (Anchored to Far Right) -->
             <div class="flex items-center space-x-1.5 sm:space-x-2 shrink-0 ml-auto">
+                @can('master-komponen.export')
+                <button type="button"
+                        @click="$dispatch('open-export-modal')"
+                        style="background-color: #1d4ed8; color: #ffffff;"
+                        class="px-3 py-2 sm:px-3.5 hover:opacity-90 text-white font-bold text-xs rounded-xl shadow-xs transition touch-target cursor-pointer flex items-center justify-center space-x-1.5">
+                    <i class="fa-solid fa-file-export text-blue-200 text-xs"></i>
+                    <span class="hidden md:inline">Export Excel</span>
+                </button>
+                @endcan
                 @can('master-komponen.create')
                 <button type="button" 
                         @click="$dispatch('open-import-modal')" 
@@ -346,4 +355,7 @@
 
     {{-- Modal Import Massal Excel --}}
     @include('master_components.partials.import_modal')
+
+    {{-- Modal Export Excel Saldo Komponen --}}
+    @include('master_components.partials.export_modal')
 </x-app-layout>
