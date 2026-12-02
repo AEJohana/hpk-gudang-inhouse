@@ -15,6 +15,9 @@ use OpenSpout\Reader\CSV\Reader as CSVReader;
 
 class ComponentBulkImportService
 {
+    public const MAX_ROWS_PER_IMPORT = 200;
+    public const MAX_PHOTO_URLS_PER_IMPORT = 30;
+
     /**
      * Parse the uploaded file (XLSX or CSV) and generate an in-memory preview with row statuses.
      */
@@ -213,6 +216,20 @@ class ComponentBulkImportService
 
         $reader->close();
 
+        $totalRows = count($rows);
+        if ($totalRows > self::MAX_ROWS_PER_IMPORT) {
+            throw new \RuntimeException(
+                "Jumlah baris data ({$totalRows}) melebihi batas maksimal " . self::MAX_ROWS_PER_IMPORT . " baris per sekali impor. Silakan pecah file Excel Anda menjadi beberapa batch."
+            );
+        }
+
+        $photoUrlCount = count(array_filter($rows, fn($r) => !empty($r['image_url']) && filter_var($r['image_url'], FILTER_VALIDATE_URL)));
+        if ($photoUrlCount > self::MAX_PHOTO_URLS_PER_IMPORT) {
+            throw new \RuntimeException(
+                "Jumlah baris dengan tautan foto/GDrive ({$photoUrlCount}) melebihi batas maksimal " . self::MAX_PHOTO_URLS_PER_IMPORT . " tautan per sekali impor untuk mencegah timeout. Silakan pecah file Excel Anda menjadi beberapa batch."
+            );
+        }
+
         // Calculate summary
         $newCount = count(array_filter($rows, fn($r) => $r['status'] === 'new'));
         $skipCount = count(array_filter($rows, fn($r) => $r['status'] === 'duplicate_skip'));
@@ -229,7 +246,8 @@ class ComponentBulkImportService
         return [
             'cache_token' => $cacheToken,
             'preview_token' => $cacheToken,
-            'total_rows' => count($rows),
+            'total_rows' => $totalRows,
+            'photo_url_count' => $photoUrlCount,
             'new_count' => $newCount,
             'duplicate_skip_count' => $skipCount,
             'duplicate_update_count' => $updateCount,
@@ -248,20 +266,45 @@ class ComponentBulkImportService
     }
 
     /**
-     * Execute the confirmed import into MySQL database within a clean DB transaction.
+     * Execute the confirmed import into database within a clean DB transaction.
+     *
+     * @param array{identity_spec?: bool, location_min_stock?: bool, photo?: bool, photo_mode?: string} $updateOptions
      */
-    public function confirmAndStore(string $cacheToken, string $duplicateAction = 'skip'): array
+    public function confirmAndStore(string $cacheToken, string $duplicateAction = 'skip', array $updateOptions = []): array
     {
         $cachedData = Cache::get($cacheToken);
         if (!$cachedData || empty($cachedData['rows'])) {
             throw new \RuntimeException('Sesi data pratinjau impor telah kedaluwarsa atau tidak ditemukan. Silakan upload ulang file Excel Anda.');
         }
 
+        $options = [
+            'identity_spec' => array_key_exists('identity_spec', $updateOptions) ? (bool) $updateOptions['identity_spec'] : true,
+            'location_min_stock' => array_key_exists('location_min_stock', $updateOptions) ? (bool) $updateOptions['location_min_stock'] : true,
+            'photo' => array_key_exists('photo', $updateOptions) ? (bool) $updateOptions['photo'] : true,
+            'photo_mode' => in_array(($updateOptions['photo_mode'] ?? 'if_empty'), ['if_empty', 'overwrite'], true)
+                ? ($updateOptions['photo_mode'] ?? 'if_empty')
+                : 'if_empty',
+        ];
+
         $rows = $cachedData['rows'];
         $insertedCount = 0;
         $updatedCount = 0;
         $skippedCount = 0;
         $photosAttached = 0;
+        $writtenFiles = [];
+
+        /** @var ComponentPhotoStorageService $storageService */
+        $storageService = app(ComponentPhotoStorageService::class);
+
+        // Pre-flight check: verify NAS is connected & writable if any active row needs photo download
+        if ($this->rowsRequireNasPhotoWrite($rows, $options)) {
+            if (!$storageService->isNasWritable()) {
+                throw new \RuntimeException(
+                    'Koneksi ke folder NAS gagal atau tidak memiliki izin tulis. Proses impor dibatalkan agar data dan foto tidak tersimpan setengah-setengah.'
+                );
+            }
+            @set_time_limit(180);
+        }
 
         DB::beginTransaction();
         try {
@@ -278,41 +321,56 @@ class ComponentBulkImportService
                     continue;
                 }
 
-                // Download photo if Google Drive / Web URL provided
-                $imagePath = null;
-                if (!empty($row['image_url'])) {
-                    $imagePath = $this->downloadPhotoIfUrl($row['image_url'], $pn);
-                    if ($imagePath) {
-                        $photosAttached++;
-                    }
-                }
-
                 if ($row['status'] === 'duplicate_update') {
                     $component = Component::where('part_number', $pn)->first();
                     if ($component) {
-                        $updateData = [
-                            'name' => $row['name'],
-                            'category' => $row['category'] ?: $component->category,
-                            'uom' => $row['uom'] ?: $component->uom,
-                            'length_mm' => $row['length_mm'] ?? $component->length_mm,
-                            'width_or_diameter_mm' => $row['width_or_diameter_mm'] ?? $component->width_or_diameter_mm,
-                            'thickness_or_height_mm' => $row['thickness_or_height_mm'] ?? $component->thickness_or_height_mm,
-                            'specification' => $row['specification'] ?? $component->specification,
-                            'minimum_stock' => $row['minimum_stock'] ?? $component->minimum_stock,
-                            'default_location_id' => $row['location_id'] ?: $component->default_location_id,
-                        ];
+                        $updateData = [];
 
-                        if ($imagePath && empty($component->image_path)) {
-                            $updateData['image_path'] = $imagePath;
+                        if ($options['identity_spec']) {
+                            $updateData['name'] = $row['name'];
+                            $updateData['category'] = $row['category'] ?: $component->category;
+                            $updateData['uom'] = $row['uom'] ?: $component->uom;
+                            $updateData['length_mm'] = $row['length_mm'] ?? $component->length_mm;
+                            $updateData['width_or_diameter_mm'] = $row['width_or_diameter_mm'] ?? $component->width_or_diameter_mm;
+                            $updateData['thickness_or_height_mm'] = $row['thickness_or_height_mm'] ?? $component->thickness_or_height_mm;
+                            $updateData['specification'] = $row['specification'] ?? $component->specification;
                         }
 
-                        $component->update($updateData);
+                        if ($options['location_min_stock']) {
+                            $updateData['minimum_stock'] = $row['minimum_stock'] ?? $component->minimum_stock;
+                            $updateData['default_location_id'] = $row['location_id'] ?: $component->default_location_id;
+                        }
+
+                        if ($options['photo'] && !empty($row['image_url'])) {
+                            $shouldDownload = ($options['photo_mode'] === 'overwrite') || empty($component->image_path);
+                            if ($shouldDownload) {
+                                $imagePath = $this->downloadPhotoIfUrl($row['image_url'], $pn, true);
+                                if ($imagePath) {
+                                    $writtenFiles[] = $imagePath;
+                                    $photosAttached++;
+                                    $updateData['image_path'] = $imagePath;
+                                }
+                            }
+                        }
+
+                        if (!empty($updateData)) {
+                            $component->update($updateData);
+                        }
                         $updatedCount++;
                     }
                     continue;
                 }
 
                 // Create NEW Component
+                $imagePath = null;
+                if (!empty($row['image_url'])) {
+                    $imagePath = $this->downloadPhotoIfUrl($row['image_url'], $pn, true);
+                    if ($imagePath) {
+                        $writtenFiles[] = $imagePath;
+                        $photosAttached++;
+                    }
+                }
+
                 $component = Component::create([
                     'part_number' => $pn,
                     'name' => $row['name'],
@@ -367,9 +425,47 @@ class ComponentBulkImportService
             ];
         } catch (\Throwable $e) {
             DB::rollBack();
+            foreach ($writtenFiles as $writtenPath) {
+                $storageService->deleteStoredFileByRelativePath($writtenPath);
+            }
             Log::error('Bulk import component failed: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
             throw $e;
         }
+    }
+
+    /**
+     * Determine whether any active row in this import batch requires downloading and writing a photo to NAS.
+     */
+    protected function rowsRequireNasPhotoWrite(array $rows, array $options): bool
+    {
+        $updatePnsWithUrl = [];
+
+        foreach ($rows as $row) {
+            if (empty($row['image_url']) || !filter_var($row['image_url'], FILTER_VALIDATE_URL)) {
+                continue;
+            }
+
+            if ($row['status'] === 'new') {
+                return true;
+            }
+
+            if ($row['status'] === 'duplicate_update' && !empty($options['photo'])) {
+                if (($options['photo_mode'] ?? 'if_empty') === 'overwrite') {
+                    return true;
+                }
+                $updatePnsWithUrl[] = $row['part_number'];
+            }
+        }
+
+        if (!empty($updatePnsWithUrl)) {
+            return Component::whereIn('part_number', $updatePnsWithUrl)
+                ->where(function ($q) {
+                    $q->whereNull('image_path')->orWhere('image_path', '');
+                })
+                ->exists();
+        }
+
+        return false;
     }
 
     /**
@@ -426,12 +522,17 @@ class ComponentBulkImportService
 
     /**
      * Helper to download Google Drive shared image or web image safely.
+     *
+     * @throws \RuntimeException When $requireNas is true and NAS write fails.
      */
-    protected function downloadPhotoIfUrl(?string $url, string $partNumber): ?string
+    protected function downloadPhotoIfUrl(?string $url, string $partNumber, bool $requireNas = false): ?string
     {
         if (empty($url) || !filter_var($url, FILTER_VALIDATE_URL)) {
             return null;
         }
+
+        $binaryBody = null;
+        $ext = 'jpg';
 
         try {
             $targetUrl = $url;
@@ -443,23 +544,25 @@ class ComponentBulkImportService
                 $targetUrl = "https://lh3.googleusercontent.com/d/{$fileId}";
             }
 
-            $response = Http::timeout(6)->withHeaders([
+            $response = Http::connectTimeout(3)->timeout(5)->withHeaders([
                 'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) HPK-Gudang/1.0',
             ])->get($targetUrl);
 
             if ($response->successful() && strlen($response->body()) > 100) {
-                $ext = 'jpg';
+                $binaryBody = $response->body();
                 $contentType = strtolower($response->header('Content-Type') ?? '');
                 if (str_contains($contentType, 'png')) $ext = 'png';
                 elseif (str_contains($contentType, 'webp')) $ext = 'webp';
                 elseif (str_contains($contentType, 'pdf')) $ext = 'pdf';
-
-                /** @var \App\Services\ComponentPhotoStorageService $storageService */
-                $storageService = app(\App\Services\ComponentPhotoStorageService::class);
-                return $storageService->storeBinary($response->body(), $partNumber, $ext);
             }
         } catch (\Throwable $e) {
             Log::warning("Failed to download image from URL [{$url}] for part [{$partNumber}]: " . $e->getMessage());
+        }
+
+        if ($binaryBody !== null) {
+            /** @var \App\Services\ComponentPhotoStorageService $storageService */
+            $storageService = app(\App\Services\ComponentPhotoStorageService::class);
+            return $storageService->storeBinary($binaryBody, $partNumber, $ext, false, $requireNas);
         }
 
         return null;

@@ -69,6 +69,11 @@ class ComponentImportController extends Controller
             'cache_token' => 'required_without:preview_token|nullable|string',
             'preview_token' => 'required_without:cache_token|nullable|string',
             'duplicate_action' => 'nullable|string|in:skip,update',
+            'update_options' => 'nullable|array',
+            'update_options.identity_spec' => 'nullable|boolean',
+            'update_options.location_min_stock' => 'nullable|boolean',
+            'update_options.photo' => 'nullable|boolean',
+            'update_options.photo_mode' => 'nullable|string|in:if_empty,overwrite',
         ], [
             'cache_token.required_without' => 'Token sesi impor tidak ditemukan.',
             'preview_token.required_without' => 'Token sesi impor tidak ditemukan.',
@@ -76,9 +81,10 @@ class ComponentImportController extends Controller
 
         $cacheToken = $request->input('cache_token') ?: $request->input('preview_token');
         $duplicateAction = $request->input('duplicate_action', 'skip');
+        $updateOptions = $request->input('update_options', []);
 
         try {
-            $result = $importService->confirmAndStore($cacheToken, $duplicateAction);
+            $result = $importService->confirmAndStore($cacheToken, $duplicateAction, $updateOptions);
 
             return response()->json([
                 'success' => true,

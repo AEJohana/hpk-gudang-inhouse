@@ -237,9 +237,65 @@ class ComponentPhotoStorageService
     }
 
     /**
-     * Store raw binary data directly to Drive Z: (Master or NewKomponenWR) and mirror.
+     * Resolve the writable NAS/UNC directory for component photos, or null if unreachable.
      */
-    public function storeBinary(string $binaryData, string $partNumber, string $ext = 'jpg', bool $isNewWr = false): string
+    public function resolveWritableNasDirectory(bool $isNewWr = false): ?string
+    {
+        $targetNasDir = $isNewWr ? $this->getNewWrComponentDirectory() : $this->getExternalDirectory();
+        if ($this->isDirectoryWritable($targetNasDir)) {
+            return $targetNasDir;
+        }
+
+        $targetUncDir = $isNewWr ? $this->getNewWrUncDirectory() : $this->getUncDirectory();
+        if ($this->isDirectoryWritable($targetUncDir)) {
+            return $targetUncDir;
+        }
+
+        return null;
+    }
+
+    /**
+     * Check whether NAS storage (primary or UNC fallback) is currently connected and writable.
+     */
+    public function isNasWritable(bool $isNewWr = false): bool
+    {
+        return $this->resolveWritableNasDirectory($isNewWr) !== null;
+    }
+
+    /**
+     * Delete a stored component photo by its relative path (e.g. uploads/components/PART.jpg)
+     * across NAS, UNC, mirror, and fallback directories. Used for batch rollback.
+     */
+    public function deleteStoredFileByRelativePath(string $relativePath, bool $isNewWr = false): void
+    {
+        $fileName = basename(str_replace(['\\', '/'], DIRECTORY_SEPARATOR, trim($relativePath)));
+        if ($fileName === '' || $fileName === '.' || $fileName === '..') {
+            return;
+        }
+
+        $candidateDirs = array_filter([
+            $this->getMirrorDirectory(),
+            $this->getFallbackStorageDirectory(),
+            $isNewWr ? $this->getNewWrComponentDirectory() : $this->getExternalDirectory(),
+            $isNewWr ? $this->getNewWrUncDirectory() : $this->getUncDirectory(),
+        ]);
+
+        foreach ($candidateDirs as $dir) {
+            $fullPath = rtrim($dir, '\\/') . DIRECTORY_SEPARATOR . $fileName;
+            if (@file_exists($fullPath) && @is_file($fullPath)) {
+                @unlink($fullPath);
+            }
+        }
+
+        $this->clearCache();
+    }
+
+    /**
+     * Store raw binary data directly to Drive Z: (Master or NewKomponenWR) and mirror.
+     *
+     * @throws \RuntimeException When $requireNas is true and NAS directory is unreachable/unwritable.
+     */
+    public function storeBinary(string $binaryData, string $partNumber, string $ext = 'jpg', bool $isNewWr = false, bool $requireNas = false): string
     {
         $cleanPn = $this->sanitizePartNumber($partNumber);
         $cleanExt = strtolower(trim($ext, '. '));
@@ -249,9 +305,23 @@ class ComponentPhotoStorageService
         $fileName = "{$cleanPn}.{$cleanExt}";
 
         $this->ensureDirectoriesExist();
+
+        $destDir = $this->resolveWritableNasDirectory($isNewWr);
+        if ($requireNas && !$destDir) {
+            throw new \RuntimeException("Direktori NAS tidak terhubung atau tidak memiliki izin tulis saat menyimpan foto [{$partNumber}].");
+        }
+
         $this->cleanExistingFilesForPart($cleanPn, $cleanExt, $isNewWr);
 
-        // 1. Simpan salinan cermin di public/uploads/components/ atau fallback storage/app/public/uploads/components/
+        // 1. Simpan fisik ke Drive Z: / UNC (Folder Utama Master atau Subfolder NewKomponenWR)
+        if ($destDir) {
+            $nasWritten = @file_put_contents(rtrim($destDir, '\\/') . DIRECTORY_SEPARATOR . $fileName, $binaryData);
+            if ($requireNas && $nasWritten === false) {
+                throw new \RuntimeException("Gagal menulis file foto [{$fileName}] ke folder NAS ({$destDir}).");
+            }
+        }
+
+        // 2. Simpan salinan cermin di public/uploads/components/ atau fallback storage/app/public/uploads/components/
         $mirrorDir = $this->getMirrorDirectory();
         if ($this->isDirectoryWritable($mirrorDir)) {
             @file_put_contents($mirrorDir . DIRECTORY_SEPARATOR . $fileName, $binaryData);
@@ -263,15 +333,6 @@ class ComponentPhotoStorageService
             if ($this->isDirectoryWritable($fallbackDir)) {
                 @file_put_contents($fallbackDir . DIRECTORY_SEPARATOR . $fileName, $binaryData);
             }
-        }
-
-        // 2. Simpan fisik ke Drive Z: (Folder Utama Master atau Subfolder NewKomponenWR)
-        $targetNasDir = $isNewWr ? $this->getNewWrComponentDirectory() : $this->getExternalDirectory();
-        $targetUncDir = $isNewWr ? $this->getNewWrUncDirectory() : $this->getUncDirectory();
-
-        $destDir = $this->isDirectoryWritable($targetNasDir) ? $targetNasDir : ($this->isDirectoryWritable($targetUncDir) ? $targetUncDir : null);
-        if ($destDir) {
-            @file_put_contents(rtrim($destDir, '\\/') . DIRECTORY_SEPARATOR . $fileName, $binaryData);
         }
 
         // 3. Reset cache memori dan Laravel

@@ -11,6 +11,7 @@ use App\Services\ComponentBulkImportService;
 use App\Services\ComponentExcelTemplateService;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 use OpenSpout\Reader\XLSX\Reader as XLSXReader;
 use Tests\TestCase;
@@ -347,5 +348,155 @@ class ComponentBulkImportTest extends TestCase
 
         // Assert INVALID-01 was NOT created in database
         $this->assertNull(Component::where('part_number', 'INVALID-01')->first());
+    }
+
+    public function test_rejects_csv_exceeding_max_photo_urls_limit(): void
+    {
+        $tempPath = sys_get_temp_dir() . '/test_import_max_photos_' . uniqid() . '.csv';
+        $lines = ["Kode Komponen,Nama Komponen,Kategori,Satuan,Foto Komponen (Link GDrive)"];
+        for ($i = 1; $i <= 31; $i++) {
+            $lines[] = "PART-P{$i},Komponen {$i},assy,PCS,https://drive.google.com/file/d/abc{$i}/view";
+        }
+        file_put_contents($tempPath, implode("\n", $lines));
+
+        try {
+            $service = new ComponentBulkImportService();
+            $this->expectException(\RuntimeException::class);
+            $this->expectExceptionMessage('melebihi batas maksimal 30 tautan');
+            $service->parseAndPreview($tempPath, 'csv', 'skip');
+        } finally {
+            @unlink($tempPath);
+        }
+    }
+
+    public function test_rejects_csv_exceeding_max_rows_limit(): void
+    {
+        $tempPath = sys_get_temp_dir() . '/test_import_max_rows_' . uniqid() . '.csv';
+        $lines = ["Kode Komponen,Nama Komponen,Kategori,Satuan"];
+        for ($i = 1; $i <= 201; $i++) {
+            $lines[] = "PART-R{$i},Komponen {$i},assy,PCS";
+        }
+        file_put_contents($tempPath, implode("\n", $lines));
+
+        try {
+            $service = new ComponentBulkImportService();
+            $this->expectException(\RuntimeException::class);
+            $this->expectExceptionMessage('melebihi batas maksimal 200 baris');
+            $service->parseAndPreview($tempPath, 'csv', 'skip');
+        } finally {
+            @unlink($tempPath);
+        }
+    }
+
+    public function test_fails_fast_when_nas_unwritable_for_photo_import(): void
+    {
+        $mockStorage = $this->createMock(\App\Services\ComponentPhotoStorageService::class);
+        $mockStorage->expects($this->once())->method('isNasWritable')->willReturn(false);
+        $this->app->instance(\App\Services\ComponentPhotoStorageService::class, $mockStorage);
+
+        $cacheToken = 'test_nas_fail_' . uniqid();
+        Cache::put($cacheToken, [
+            'rows' => [
+                [
+                    'row_number' => 1,
+                    'part_number' => 'NAS-FAIL-01',
+                    'name' => 'Komponen Gagal NAS',
+                    'category' => 'assy',
+                    'uom' => 'PCS',
+                    'length_mm' => null,
+                    'width_or_diameter_mm' => null,
+                    'thickness_or_height_mm' => null,
+                    'specification' => null,
+                    'minimum_stock' => 0,
+                    'initial_stock' => 0,
+                    'location_id' => null,
+                    'image_url' => 'https://drive.google.com/file/d/fake123/view',
+                    'status' => 'new',
+                ],
+            ],
+            'duplicate_action' => 'skip',
+        ], now()->addMinutes(30));
+
+        $service = new ComponentBulkImportService();
+        try {
+            $service->confirmAndStore($cacheToken, 'skip');
+            $this->fail('Expected RuntimeException when NAS is not writable.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('NAS', $e->getMessage());
+            $this->assertNull(Component::where('part_number', 'NAS-FAIL-01')->first());
+        }
+    }
+
+    public function test_custom_update_options_and_if_empty_photo_skips_http_when_photo_exists(): void
+    {
+        Http::fake();
+
+        $loc = Location::create([
+            'rack_code' => 'R-01',
+            'storage_type' => 'rack',
+        ]);
+
+        $comp = Component::create([
+            'part_number' => 'EXIST-PHOTO',
+            'name' => 'Nama Asli',
+            'category' => 'assy',
+            'uom' => 'PCS',
+            'minimum_stock' => 2,
+            'image_path' => 'uploads/components/EXIST-PHOTO.jpg',
+        ]);
+
+        StockBalance::create([
+            'component_id' => $comp->id,
+            'location_id' => $loc->id,
+            'quantity' => 50,
+            'batch_lot_number' => 'LOT-INIT',
+        ]);
+
+        $cacheToken = 'test_custom_upd_' . uniqid();
+        Cache::put($cacheToken, [
+            'rows' => [
+                [
+                    'row_number' => 1,
+                    'part_number' => 'EXIST-PHOTO',
+                    'name' => 'Nama Baru Yang Harusnya Diabaikan',
+                    'category' => 'subframe',
+                    'uom' => 'BOX',
+                    'length_mm' => null,
+                    'width_or_diameter_mm' => null,
+                    'thickness_or_height_mm' => null,
+                    'specification' => 'Spec Baru',
+                    'minimum_stock' => 15,
+                    'initial_stock' => 999,
+                    'location_id' => $loc->id,
+                    'image_url' => 'https://drive.google.com/file/d/shouldnotdownload/view',
+                    'status' => 'duplicate_update',
+                ],
+            ],
+            'duplicate_action' => 'update',
+        ], now()->addMinutes(30));
+
+        $service = new ComponentBulkImportService();
+        $result = $service->confirmAndStore($cacheToken, 'update', [
+            'identity_spec' => false,
+            'location_min_stock' => true,
+            'photo' => true,
+            'photo_mode' => 'if_empty',
+        ]);
+
+        $this->assertTrue($result['success']);
+        $this->assertEquals(1, $result['updated_count']);
+        $this->assertEquals(0, $result['photos_attached']);
+
+        $fresh = $comp->fresh();
+        $this->assertEquals('Nama Asli', $fresh->name);
+        $this->assertEquals(15, $fresh->minimum_stock);
+        $this->assertEquals($loc->id, $fresh->default_location_id);
+        $this->assertEquals('uploads/components/EXIST-PHOTO.jpg', $fresh->image_path);
+
+        // StockBalance remains untouched at 50
+        $this->assertEquals(50, (float) StockBalance::where('component_id', $comp->id)->value('quantity'));
+
+        // No HTTP request was sent because photo already existed and mode is if_empty
+        Http::assertNothingSent();
     }
 }

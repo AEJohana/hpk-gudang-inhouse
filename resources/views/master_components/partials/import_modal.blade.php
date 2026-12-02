@@ -190,9 +190,49 @@
                                 <input type="radio" name="duplicate_action" value="update" x-model="duplicateAction" class="mt-0.5 text-teal-600 focus:ring-teal-500">
                                 <div class="ms-3 text-left">
                                     <span class="block text-xs font-extrabold text-slate-900">Perbarui (Update) Duplikat</span>
-                                    <span class="block text-[11px] text-slate-500 mt-0.5">Timpa spesifikasi, kategori, rak & stok dengan data Excel terbaru.</span>
+                                    <span class="block text-[11px] text-slate-500 mt-0.5">Perbarui data master (spesifikasi, kategori, rak, batas minimum &amp; foto) sesuai pilihan — jumlah stok gudang tidak diubah.</span>
                                 </div>
                             </label>
+                        </div>
+
+                        {{-- Custom Update Field Options --}}
+                        <div x-show="duplicateAction === 'update'" x-transition class="mt-3 pt-3 border-t border-slate-200/80 space-y-2.5">
+                            <p class="text-[11px] font-bold text-slate-700">Pilih Kelompok Data yang Akan Diperbarui:</p>
+                            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                                <label class="flex items-start space-x-2 p-2.5 bg-white rounded-xl border border-slate-200 cursor-pointer hover:border-teal-400">
+                                    <input type="checkbox" x-model="updateOptions.identity_spec" class="mt-0.5 rounded text-teal-600 focus:ring-teal-500">
+                                    <div>
+                                        <span class="block font-bold text-slate-800">Identitas &amp; Spesifikasi</span>
+                                        <span class="block text-[10px] text-slate-500">Nama, kategori, UOM, dimensi, spesifikasi</span>
+                                    </div>
+                                </label>
+                                <label class="flex items-start space-x-2 p-2.5 bg-white rounded-xl border border-slate-200 cursor-pointer hover:border-teal-400">
+                                    <input type="checkbox" x-model="updateOptions.location_min_stock" class="mt-0.5 rounded text-teal-600 focus:ring-teal-500">
+                                    <div>
+                                        <span class="block font-bold text-slate-800">Rak &amp; Batas Minimum</span>
+                                        <span class="block text-[10px] text-slate-500">Lokasi rak default &amp; min. stok</span>
+                                    </div>
+                                </label>
+                                <div class="p-2.5 bg-white rounded-xl border border-slate-200 space-y-1.5">
+                                    <label class="flex items-start space-x-2 cursor-pointer">
+                                        <input type="checkbox" x-model="updateOptions.photo" class="mt-0.5 rounded text-teal-600 focus:ring-teal-500">
+                                        <div>
+                                            <span class="block font-bold text-slate-800">Foto Komponen</span>
+                                            <span class="block text-[10px] text-slate-500">Dari tautan GDrive/Web Excel</span>
+                                        </div>
+                                    </label>
+                                    <div x-show="updateOptions.photo" class="ps-5 pt-1 space-y-1 border-t border-slate-100 text-[10px] text-slate-600">
+                                        <label class="flex items-center space-x-1.5 cursor-pointer">
+                                            <input type="radio" name="photo_update_mode" value="if_empty" x-model="updateOptions.photo_mode" class="text-teal-600 focus:ring-teal-500">
+                                            <span>Hanya isi jika foto masih kosong</span>
+                                        </label>
+                                        <label class="flex items-center space-x-1.5 cursor-pointer">
+                                            <input type="radio" name="photo_update_mode" value="overwrite" x-model="updateOptions.photo_mode" class="text-teal-600 focus:ring-teal-500">
+                                            <span>Timpa foto lama dengan link baru</span>
+                                        </label>
+                                    </div>
+                                </div>
+                            </div>
                         </div>
                     </div>
 
@@ -200,7 +240,7 @@
                     <div class="p-3.5 bg-amber-50/80 rounded-2xl border border-amber-200 text-amber-900 text-xs flex items-start space-x-2.5">
                         <i class="fa-solid fa-lightbulb text-amber-600 text-sm shrink-0 mt-0.5"></i>
                         <div class="leading-relaxed text-[11px]">
-                            <strong>Tips Cepat:</strong> Kolom wajib hanya <strong>Kode Part</strong> dan <strong>Nama Komponen</strong>. Kolom lain (kategori, dimensi, foto) boleh dikosongkan. Foto komponen bisa diisi tautan Google Drive / Web, atau dikosongkan terlebih dahulu.
+                            <strong>Tips Cepat:</strong> Kolom wajib hanya <strong>Kode Part</strong> dan <strong>Nama Komponen</strong>. Maksimal <strong>200 baris</strong> per file dan maksimal <strong>30 tautan foto/GDrive</strong> per sekali impor untuk mencegah timeout. Jika file foto sudah ditaruh manual di folder NAS (<code>[kode_part].[ext]</code>), kosongkan kolom link.
                         </div>
                     </div>
                 </div>
@@ -441,6 +481,34 @@
 </div>
 </div>
 
+{{-- POP-UP ERROR MODAL (Fail-Fast NAS / Batas Impor / Validasi Kritis) --}}
+<div x-show="errorPopup.show"
+     x-cloak
+     class="fixed inset-0 z-[10050] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs"
+     x-transition:enter="ease-out duration-200"
+     x-transition:enter-start="opacity-0"
+     x-transition:enter-end="opacity-100"
+     x-transition:leave="ease-in duration-150"
+     x-transition:leave-start="opacity-100"
+     x-transition:leave-end="opacity-0">
+    <div class="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-rose-200 overflow-hidden" @click.stop>
+        <div class="p-6 text-center space-y-3">
+            <div class="w-14 h-14 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center mx-auto text-2xl">
+                <i class="fa-solid fa-triangle-exclamation"></i>
+            </div>
+            <h4 class="text-lg font-extrabold text-slate-900" x-text="errorPopup.title || 'Proses Impor Dibatalkan'"></h4>
+            <p class="text-xs text-slate-600 leading-relaxed" x-text="errorPopup.message"></p>
+        </div>
+        <div class="px-6 py-4 bg-slate-50 border-t border-slate-100 flex justify-center">
+            <button type="button"
+                    @click="errorPopup.show = false"
+                    class="px-5 py-2.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl shadow-xs transition">
+                Tutup &amp; Periksa Kembali
+            </button>
+        </div>
+    </div>
+</div>
+
 <script>
 function componentImportModal() {
     return {
@@ -449,20 +517,47 @@ function componentImportModal() {
         isProcessing: false,
         file: null,
         duplicateAction: 'skip',
+        updateOptions: {
+            identity_spec: true,
+            location_min_stock: true,
+            photo: true,
+            photo_mode: 'if_empty'
+        },
         previewData: null,
         resultData: null,
         errorMessage: '',
         successMessage: '',
+        errorPopup: {
+            show: false,
+            title: '',
+            message: ''
+        },
+
+        showErrorPopup(title, message) {
+            this.errorMessage = message;
+            this.errorPopup = {
+                show: true,
+                title: title,
+                message: message
+            };
+        },
 
         openModal() {
             this.isOpen = true;
             this.step = 1;
             this.file = null;
             this.duplicateAction = 'skip';
+            this.updateOptions = {
+                identity_spec: true,
+                location_min_stock: true,
+                photo: true,
+                photo_mode: 'if_empty'
+            };
             this.previewData = null;
             this.resultData = null;
             this.errorMessage = '';
             this.successMessage = '';
+            this.errorPopup = { show: false, title: '', message: '' };
             const fileInput = document.getElementById('bulkImportFileInput');
             if (fileInput) fileInput.value = '';
         },
@@ -528,7 +623,7 @@ function componentImportModal() {
                 this.previewData = result.data;
                 this.step = 2;
             } catch (err) {
-                this.errorMessage = err.message || 'Terjadi kesalahan saat memproses file Excel.';
+                this.showErrorPopup('Gagal Memproses File Excel', err.message || 'Terjadi kesalahan saat memproses file Excel.');
             } finally {
                 this.isProcessing = false;
             }
@@ -554,7 +649,8 @@ function componentImportModal() {
                     },
                     body: JSON.stringify({
                         preview_token: this.previewData.preview_token,
-                        duplicate_action: this.duplicateAction
+                        duplicate_action: this.duplicateAction,
+                        update_options: this.duplicateAction === 'update' ? this.updateOptions : {}
                     })
                 });
 
@@ -568,7 +664,7 @@ function componentImportModal() {
                 this.successMessage = result.message;
                 this.step = 3;
             } catch (err) {
-                this.errorMessage = err.message || 'Terjadi kesalahan saat menyimpan data.';
+                this.showErrorPopup('Proses Impor Dibatalkan', err.message || 'Terjadi kesalahan saat menyimpan data.');
             } finally {
                 this.isProcessing = false;
             }
