@@ -60,7 +60,7 @@
                 </div>
                 <div>
                     <h3 class="text-sm font-extrabold text-slate-900">Export Excel Saldo Komponen</h3>
-                    <p class="text-[11px] text-slate-500">Kolom: Kode Komponen, Nama Komponen, Saldo Komponen</p>
+                    <p class="text-[11px] text-slate-500">Kolom: Kode Komponen, Nama Komponen, Kategori, Lokasi Rak, Saldo Komponen</p>
                 </div>
             </div>
             <button type="button" @click="open = false" class="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center cursor-pointer text-xs">

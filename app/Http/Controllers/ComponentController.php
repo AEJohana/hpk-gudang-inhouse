@@ -634,7 +634,9 @@ class ComponentController extends Controller
             }
         }
 
-        $components = $query->orderBy('part_number')->get(['id', 'part_number', 'name']);
+        $components = $query->with('defaultLocation')
+            ->orderBy('part_number')
+            ->get(['id', 'part_number', 'name', 'category', 'default_location_id']);
 
         $fileName = 'Master_Komponen_Saldo_' . date('Ymd_His') . '.xlsx';
         $tempPath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'export_comp_' . uniqid() . '.xlsx';
@@ -646,6 +648,8 @@ class ComponentController extends Controller
         $writer->addRow(\OpenSpout\Common\Entity\Row::fromValues([
             'Kode Komponen',
             'Nama Komponen',
+            'Kategori',
+            'Lokasi Rak',
             'Saldo Komponen',
         ], $headerStyle));
 
@@ -653,6 +657,8 @@ class ComponentController extends Controller
             $writer->addRow(\OpenSpout\Common\Entity\Row::fromValues([
                 (string) ($comp->part_number ?? '-'),
                 (string) $comp->name,
+                $comp->category ? strtoupper(str_replace('_', ' ', $comp->category)) : '-',
+                (string) ($comp->defaultLocation?->rack_code ?: '-'),
                 (float) ($comp->total_stock_sum ?? 0),
             ]));
         }

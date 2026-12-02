@@ -18,6 +18,15 @@
 
             <!-- Right: Action Buttons (Anchored to Far Right) -->
             <div class="flex items-center space-x-1.5 sm:space-x-2 shrink-0 ml-auto">
+                @can('transaksi-komponen.view')
+                <button type="button"
+                        @click="$dispatch('open-transaction-export-modal')"
+                        class="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-xs transition flex items-center space-x-1.5 cursor-pointer whitespace-nowrap">
+                    <i class="fa-solid fa-file-excel text-xs"></i>
+                    <span>Export Excel</span>
+                </button>
+                @endcan
+
                 @can('transaksi-komponen.create')
                 <a href="{{ route('transactions.create') }}" class="px-3.5 py-2 bg-[#0a2342] hover:bg-slate-800 text-white font-bold text-xs rounded-xl shadow-xs transition flex items-center space-x-1.5 cursor-pointer whitespace-nowrap">
                     <i class="fa-solid fa-plus text-teal-400 text-xs"></i>
@@ -312,4 +321,6 @@
         </div>
 
     </div>
+
+    @include('transactions.partials.export_modal')
 </x-app-layout>

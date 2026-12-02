@@ -19,35 +19,11 @@ class TransactionController extends Controller
         $query = Transaction::with(['user', 'items.component', 'items.fromLocation', 'items.toLocation', 'workRequest']);
 
         if ($request->filled('type')) {
-            $type = $request->type;
-            if ($type === 'inbound_wr') {
-                $query->where('type', 'inbound')
-                      ->where(function ($q) {
-                          $q->whereNotNull('work_request_id')
-                            ->orWhere('reference_document', 'like', 'WRI%')
-                            ->orWhere('transaction_number', 'like', '%IN-WRI%');
-                      });
-            } elseif ($type === 'inbound_manual') {
-                $query->where('type', 'inbound')
-                      ->whereNull('work_request_id')
-                      ->where(function ($q) {
-                          $q->where('reference_document', 'not like', 'WRI%')
-                            ->orWhereNull('reference_document');
-                      })
-                      ->where('transaction_number', 'not like', '%IN-WRI%');
-            } else {
-                $query->where('type', $type);
-            }
+            $this->applyTypeFilter($query, $request->type);
         }
 
         if ($request->filled('search')) {
-            $s = $request->search;
-            $query->where(function ($q) use ($s) {
-                $q->where('transaction_number', 'like', "%{$s}%")
-                  ->orWhere('spk_number', 'like', "%{$s}%")
-                  ->orWhere('reference_document', 'like', "%{$s}%")
-                  ->orWhere('notes', 'like', "%{$s}%");
-            });
+            $this->applySearchFilter($query, $request->search);
         }
 
         $transactions = $query->latest('transaction_date')->latest('id')->paginate($this->resolvePerPage($request, 15))->withQueryString();
@@ -121,20 +97,25 @@ class TransactionController extends Controller
                 'return' => 'TRX-RET',
                 default => 'TRX',
             };
-            $txNumber = $prefix . '-' . date('Ym') . '-' . strtoupper(Str::random(4));
 
-            $transaction = Transaction::create([
-                'transaction_number' => $txNumber,
-                'type' => $type,
-                'spk_number' => $validated['spk_number'] ?? null,
-                'reference_document' => $validated['reference_document'] ?? null,
-                'transaction_date' => now()->toDateString(),
-                'notes' => $validated['notes'] ?? null,
-                'user_id' => auth()->id(),
-                'status' => 'completed',
-            ]);
+            $createdTransactions = [];
 
             foreach ($validated['items'] as $itemData) {
+                do {
+                    $txNumber = $prefix . '-' . date('Ym') . '-' . strtoupper(Str::random(4));
+                } while (Transaction::where('transaction_number', $txNumber)->exists());
+
+                $transaction = Transaction::create([
+                    'transaction_number' => $txNumber,
+                    'type' => $type,
+                    'spk_number' => $validated['spk_number'] ?? null,
+                    'reference_document' => $validated['reference_document'] ?? null,
+                    'transaction_date' => now()->toDateString(),
+                    'notes' => $validated['notes'] ?? null,
+                    'user_id' => auth()->id(),
+                    'status' => 'completed',
+                ]);
+
                 $componentId = (int) $itemData['component_id'];
                 $qty = (float) $itemData['quantity'];
 
@@ -168,17 +149,26 @@ class TransactionController extends Controller
                 if ($toLocId !== null) {
                     $this->addStockToLocation($componentId, $toLocId, $qty);
                 }
+
+                ActivityLogger::transaction(
+                    $type,
+                    "Mencatat transaksi {$type} {$transaction->transaction_number} (SPK: " . ($transaction->spk_number ?: '-') . ") untuk 1 komponen.",
+                    $transaction,
+                    ['type' => $type, 'spk_number' => $transaction->spk_number, 'component_id' => $componentId, 'quantity' => $qty]
+                );
+
+                $createdTransactions[] = $transaction;
             }
 
-            ActivityLogger::transaction(
-                $type,
-                "Mencatat transaksi {$type} {$transaction->transaction_number} (SPK: " . ($transaction->spk_number ?: '-') . ") sejumlah " . count($validated['items']) . " item.",
-                $transaction,
-                ['type' => $type, 'spk_number' => $transaction->spk_number, 'item_count' => count($validated['items'])]
-            );
+            if (count($createdTransactions) === 1) {
+                $single = $createdTransactions[0];
+                return redirect()->route('transactions.show', $single)
+                    ->with('success', "Transaksi {$single->transaction_number} berhasil diproses!");
+            }
 
-            return redirect()->route('transactions.show', $transaction)
-                ->with('success', "Transaksi {$transaction->transaction_number} berhasil diproses!");
+            $numbers = collect($createdTransactions)->pluck('transaction_number')->implode(', ');
+            return redirect()->route('transactions.index')
+                ->with('success', count($createdTransactions) . " transaksi berhasil diproses (1 komponen per kode transaksi): {$numbers}");
         });
     }
 
@@ -312,5 +302,173 @@ class TransactionController extends Controller
         );
 
         return view('transactions.print_sheet', compact('transactions'));
+    }
+
+    /**
+     * Export Riwayat Transaksi Komponen ke file Excel (.xlsx) dengan breakdown per item komponen.
+     */
+    public function exportExcel(Request $request)
+    {
+        $scope = $request->get('scope', 'all');
+        $query = Transaction::with(['user', 'items.component', 'items.fromLocation', 'items.toLocation', 'workRequest']);
+
+        if ($scope === 'current_filter') {
+            if ($request->filled('type')) {
+                $this->applyTypeFilter($query, $request->type);
+            }
+            if ($request->filled('search')) {
+                $this->applySearchFilter($query, $request->search);
+            }
+        } elseif ($scope === 'custom') {
+            if ($request->filled('type') && $request->type !== 'all') {
+                $this->applyTypeFilter($query, $request->type);
+            }
+            if ($request->filled('start_date')) {
+                $query->whereDate('transaction_date', '>=', $request->start_date);
+            }
+            if ($request->filled('end_date')) {
+                $query->whereDate('transaction_date', '<=', $request->end_date);
+            }
+        }
+
+        $transactions = $query->latest('transaction_date')->latest('id')->get();
+
+        $fileName = 'Transaksi_Komponen_' . date('Ymd_His') . '.xlsx';
+        $tempPath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'export_trx_' . uniqid() . '.xlsx';
+
+        $writer = new \OpenSpout\Writer\XLSX\Writer();
+        $writer->openToFile($tempPath);
+
+        $headerStyle = (new \OpenSpout\Common\Entity\Style\Style())->setFontBold();
+        $writer->addRow(\OpenSpout\Common\Entity\Row::fromValues([
+            'No. Transaksi & Tgl',
+            'Tipe Mutasi',
+            'No. SPK / Referensi',
+            'Item Komponen',
+            'Petugas / Operator',
+        ], $headerStyle));
+
+        $rowCount = 0;
+        foreach ($transactions as $tx) {
+            $dateFormatted = $tx->transaction_date ? \Carbon\Carbon::parse($tx->transaction_date)->format('d/m/Y') : '-';
+            $txAndDate = "{$tx->transaction_number} ({$dateFormatted})";
+            $typeLabel = $this->formatMutationTypeLabel($tx);
+            $refParts = array_filter([$tx->spk_number, $tx->reference_document]);
+            $refText = !empty($refParts) ? implode(' / ', $refParts) : '-';
+            $operator = $tx->user?->name ?? '-';
+
+            if ($tx->items->isEmpty()) {
+                $writer->addRow(\OpenSpout\Common\Entity\Row::fromValues([
+                    $txAndDate,
+                    $typeLabel,
+                    $refText,
+                    '-',
+                    $operator,
+                ]));
+                $rowCount++;
+                continue;
+            }
+
+            foreach ($tx->items as $item) {
+                $pn = $item->component?->part_number ?: '-';
+                $compName = $item->component?->name ?: 'Komponen Terhapus';
+                $uom = $item->component?->uom ?: 'PCS';
+                $qty = (float) $item->quantity;
+
+                $fromCode = $item->fromLocation?->rack_code;
+                $toCode = $item->toLocation?->rack_code;
+                if ($fromCode && $toCode) {
+                    $rackInfo = "Rak: {$fromCode} -> {$toCode}";
+                } elseif ($toCode) {
+                    $rackInfo = "Rak Tujuan: {$toCode}";
+                } elseif ($fromCode) {
+                    $rackInfo = "Rak Asal: {$fromCode}";
+                } else {
+                    $rackInfo = 'Rak: -';
+                }
+
+                $itemText = "[{$pn}] {$compName} - {$qty} {$uom} ({$rackInfo})";
+
+                $writer->addRow(\OpenSpout\Common\Entity\Row::fromValues([
+                    $txAndDate,
+                    $typeLabel,
+                    $refText,
+                    $itemText,
+                    $operator,
+                ]));
+                $rowCount++;
+            }
+        }
+
+        $writer->close();
+
+        ActivityLogger::transaction(
+            'exported',
+            "Mengekspor {$rowCount} baris data Transaksi Komponen ke Excel (scope: {$scope}).",
+            null,
+            ['scope' => $scope, 'transaction_count' => $transactions->count(), 'row_count' => $rowCount]
+        );
+
+        return response()->download($tempPath, $fileName, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ])->deleteFileAfterSend(true);
+    }
+
+    /**
+     * Apply mutation type filter consistently across index and export.
+     */
+    protected function applyTypeFilter($query, string $type): void
+    {
+        if ($type === 'inbound_wr') {
+            $query->where('type', 'inbound')
+                  ->where(function ($q) {
+                      $q->whereNotNull('work_request_id')
+                        ->orWhere('reference_document', 'like', 'WRI%')
+                        ->orWhere('transaction_number', 'like', '%IN-WRI%');
+                  });
+        } elseif ($type === 'inbound_manual') {
+            $query->where('type', 'inbound')
+                  ->whereNull('work_request_id')
+                  ->where(function ($q) {
+                      $q->where('reference_document', 'not like', 'WRI%')
+                        ->orWhereNull('reference_document');
+                  })
+                  ->where('transaction_number', 'not like', '%IN-WRI%');
+        } else {
+            $query->where('type', $type);
+        }
+    }
+
+    /**
+     * Apply keyword search filter consistently across index and export.
+     */
+    protected function applySearchFilter($query, string $search): void
+    {
+        $query->where(function ($q) use ($search) {
+            $q->where('transaction_number', 'like', "%{$search}%")
+              ->orWhere('spk_number', 'like', "%{$search}%")
+              ->orWhere('reference_document', 'like', "%{$search}%")
+              ->orWhere('notes', 'like', "%{$search}%");
+        });
+    }
+
+    /**
+     * Format human-readable mutation type label for Excel export.
+     */
+    protected function formatMutationTypeLabel(Transaction $tx): string
+    {
+        if ($tx->type === 'inbound') {
+            $isWri = $tx->work_request_id !== null
+                || str_starts_with((string) $tx->reference_document, 'WRI')
+                || str_contains((string) $tx->transaction_number, 'IN-WRI');
+            return $isWri ? 'Penerimaan WRI (Inbound)' : 'Penerimaan (Inbound)';
+        }
+
+        return match ($tx->type) {
+            'outbound' => 'Pengeluaran (Outbound)',
+            'transfer' => 'Transfer Antar Rak',
+            'return' => 'Retur Material',
+            default => strtoupper((string) $tx->type),
+        };
     }
 }

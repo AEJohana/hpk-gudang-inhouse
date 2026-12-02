@@ -59,6 +59,9 @@ Route::middleware(['auth', 'verified'])->group(function () {
     // 3. Transaksi Komponen (Inbound, Outbound, Transfer, Return)
     Route::middleware(['can:transaksi-komponen.view'])->group(function () {
         Route::get('/transactions', [TransactionController::class, 'index'])->name('transactions.index');
+        Route::get('/transactions/export', [TransactionController::class, 'exportExcel'])
+            ->middleware('can:transaksi-komponen.view')
+            ->name('transactions.export');
         Route::match(['get', 'post'], '/transactions/bulk-print', [TransactionController::class, 'bulkPrint'])->name('transactions.bulk-print');
         Route::get('/transactions/create', [TransactionController::class, 'create'])->middleware('can:transaksi-komponen.create')->name('transactions.create');
         Route::post('/transactions', [TransactionController::class, 'store'])->middleware('can:transaksi-komponen.create')->name('transactions.store');
