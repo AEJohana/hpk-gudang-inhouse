@@ -20,52 +20,17 @@ class LocationMasterController extends Controller
         $isAdminRoute = $request->routeIs('admin.*');
         $routePrefix = $isAdminRoute ? 'admin.locations-master' : 'locations-master';
 
-        $warehouses = Warehouse::with(['zones' => function ($q) {
-            $q->orderBy('code');
-        }])->orderBy('id')->get();
-
-        $allLocationsForCounts = Location::select('id', 'warehouse_id', 'zone_id', 'zone_code')->get();
-        foreach ($warehouses as $wh) {
-            foreach ($wh->zones as $zone) {
-                $zone->computed_locations_count = $allLocationsForCounts->filter(function ($loc) use ($wh, $zone) {
-                    if ((int) $loc->zone_id === (int) $zone->id) {
-                        return true;
-                    }
-                    return $loc->zone_id === null
-                        && (int) $loc->warehouse_id === (int) $wh->id
-                        && (string) $loc->zone_code === (string) $zone->code;
-                })->count();
-            }
-        }
-
-        $query = Location::with(['warehouse', 'zone'])
-            ->withCount(['components', 'stockBalances'])
+        $query = Location::withCount(['components', 'stockBalances'])
             ->withSum('stockBalances as total_stored_qty', 'quantity');
-
-        if ($request->filled('warehouse_id')) {
-            $query->where('warehouse_id', $request->warehouse_id);
-        }
-
-        if ($request->filled('zone_id')) {
-            $selectedZone = Zone::find($request->zone_id);
-            if ($selectedZone) {
-                $query->where(function ($q) use ($selectedZone) {
-                    $q->where('zone_id', $selectedZone->id)
-                        ->orWhere(function ($sub) use ($selectedZone) {
-                            $sub->whereNull('zone_id')
-                                ->where('warehouse_id', $selectedZone->warehouse_id)
-                                ->where('zone_code', $selectedZone->code);
-                        });
-                });
-            }
-        }
 
         if ($request->filled('storage_type')) {
             $type = $request->get('storage_type');
             if ($type === 'holding') {
                 $query->where('rack_code', 'HOLDING');
-            } elseif (in_array($type, ['rack', 'pallet'], true)) {
-                $query->where('storage_type', $type)->where('rack_code', '!=', 'HOLDING');
+            } elseif ($type === 'floor') {
+                $query->whereIn('storage_type', ['floor', 'pallet'])->where('rack_code', '!=', 'HOLDING');
+            } elseif ($type === 'rack') {
+                $query->where('storage_type', 'rack')->where('rack_code', '!=', 'HOLDING');
             }
         }
 
@@ -74,36 +39,24 @@ class LocationMasterController extends Controller
             $query->where(function ($q) use ($term) {
                 $q->where('rack_code', 'like', $term)
                     ->orWhere('rack_number', 'like', $term)
-                    ->orWhere('zone_code', 'like', $term)
-                    ->orWhere('zone_name', 'like', $term)
-                    ->orWhere('aisle', 'like', $term)
                     ->orWhere('description', 'like', $term);
             });
         }
 
         $locations = $query
             ->orderByRaw("CASE WHEN rack_code = 'HOLDING' THEN 1 ELSE 0 END ASC")
-            ->orderBy('warehouse_id')
-            ->orderBy('zone_code')
+            ->orderByRaw("CASE WHEN storage_type IN ('floor', 'pallet') THEN 1 ELSE 0 END ASC")
             ->orderByRaw('LENGTH(rack_code) ASC, rack_code ASC')
             ->paginate($this->resolvePerPage($request, 50))
             ->withQueryString();
 
-        $zonesFlat = Zone::with('warehouse')->orderBy('warehouse_id')->orderBy('code')->get()
-            ->map(fn ($z) => [
-                'id' => $z->id,
-                'warehouse_id' => $z->warehouse_id,
-                'code' => $z->code,
-                'name' => $z->name,
-            ])->values();
-
-        $nextRackNumber = $this->resolveNextRackSequence();
+        $nextRackNumber = $this->resolveNextRackSequence('rack');
+        $nextFloorNumber = $this->resolveNextRackSequence('floor');
 
         return view('admin.locations.index', compact(
-            'warehouses',
             'locations',
-            'zonesFlat',
             'nextRackNumber',
+            'nextFloorNumber',
             'isAdminRoute',
             'routePrefix'
         ));
@@ -112,69 +65,55 @@ class LocationMasterController extends Controller
     public function store(Request $request)
     {
         $validated = $this->validateLocationPayload($request);
-
-        $warehouse = Warehouse::findOrFail((int) $validated['warehouse_id']);
-        $zone = Zone::where('id', (int) $validated['zone_id'])
-            ->where('warehouse_id', $warehouse->id)
-            ->first();
-
-        if (!$zone) {
-            throw ValidationException::withMessages([
-                'zone_id' => 'Zona/Area yang dipilih tidak termasuk dalam gedung tersebut.',
-            ]);
-        }
+        $warehouse = Warehouse::ensureDefaultWarehouseExists();
+        $zone = Zone::where('warehouse_id', $warehouse->id)->first();
 
         [$rackCode, $rackNumber, $storageType] = $this->resolveRackIdentity($validated);
 
-        $duplicateExists = Location::where('warehouse_id', $warehouse->id)
-            ->where('zone_code', $zone->code)
-            ->whereRaw('UPPER(rack_code) = ?', [strtoupper($rackCode)])
-            ->exists();
-
+        $duplicateExists = Location::whereRaw('UPPER(rack_code) = ?', [strtoupper($rackCode)])->exists();
         if ($duplicateExists) {
             throw ValidationException::withMessages([
-                'rack_number_seq' => "Kode rak {$zone->code}-{$rackCode} sudah terdaftar di {$warehouse->name}.",
+                'rack_number_seq' => "Kode lokasi {$rackCode} sudah terdaftar.",
             ]);
         }
 
-        $levels = (int) $validated['total_levels'];
-        $slots = (int) $validated['slots_per_level'];
+        $levels = $storageType === 'floor' ? 1 : (int) $validated['total_levels'];
+        $slots = $storageType === 'floor' ? 1 : (int) $validated['slots_per_level'];
 
         $location = Location::create([
             'warehouse_id' => $warehouse->id,
-            'zone_id' => $zone->id,
-            'zone_code' => $zone->code,
-            'zone_name' => $zone->name,
-            'aisle' => !empty($validated['aisle']) ? trim($validated['aisle']) : null,
+            'zone_id' => $zone?->id,
+            'zone_code' => $zone?->code ?: '1',
+            'zone_name' => $zone?->name ?: 'Area 1',
+            'aisle' => null,
             'rack_number' => $rackNumber,
             'storage_type' => $storageType,
             'rack_code' => $rackCode,
-            'bin_level' => $storageType === 'pallet'
-                ? 'Floor Pallet'
+            'bin_level' => $storageType === 'floor'
+                ? 'Floor'
                 : ($levels > 1 ? "Lantai 1-{$levels}" : 'Lantai 1'),
             'total_levels' => $levels,
             'slots_per_level' => $slots,
-            'description' => !empty($validated['description'])
-                ? trim($validated['description'])
-                : "{$rackNumber} Area {$zone->code} ({$warehouse->name})",
+            'description' => $storageType === 'floor'
+                ? $rackNumber
+                : "{$rackNumber} ({$levels} Lantai × {$slots} Slot)",
             'max_capacity' => max(20, $levels * $slots * 2),
             'grid_x' => 1,
             'grid_y' => 1,
             'grid_w' => 1,
             'grid_h' => 1,
-            'color' => $storageType === 'pallet' ? 'amber' : 'blue',
+            'color' => $storageType === 'floor' ? 'amber' : 'blue',
         ]);
 
         Cache::forget('dashboard_kpi_metrics');
 
         ActivityLogger::system(
             'created',
-            "Menambahkan lokasi penyimpanan baru: {$location->full_rack_code} ({$location->rack_number}) di {$warehouse->name} dengan {$levels} lantai × {$slots} slot.",
+            "Menambahkan lokasi penyimpanan baru: {$location->full_rack_code} ({$location->rack_number}).",
             $location,
             [
                 'rack_code' => $location->rack_code,
-                'zone_code' => $zone->code,
-                'warehouse_id' => $warehouse->id,
+                'storage_type' => $storageType,
                 'total_levels' => $levels,
                 'slots_per_level' => $slots,
             ]
@@ -231,49 +170,34 @@ class LocationMasterController extends Controller
         }
 
         $validated = $this->validateLocationPayload($request);
-        $warehouse = Warehouse::findOrFail((int) $validated['warehouse_id']);
-        $zone = Zone::where('id', (int) $validated['zone_id'])
-            ->where('warehouse_id', $warehouse->id)
-            ->first();
-
-        if (!$zone) {
-            throw ValidationException::withMessages([
-                'zone_id' => 'Zona/Area yang dipilih tidak termasuk dalam gedung tersebut.',
-            ]);
-        }
-
         [$rackCode, $rackNumber, $storageType] = $this->resolveRackIdentity($validated);
 
         $duplicateExists = Location::where('id', '!=', $location->id)
-            ->where('warehouse_id', $warehouse->id)
-            ->where('zone_code', $zone->code)
             ->whereRaw('UPPER(rack_code) = ?', [strtoupper($rackCode)])
             ->exists();
 
         if ($duplicateExists) {
             throw ValidationException::withMessages([
-                'rack_number_seq' => "Kode rak {$zone->code}-{$rackCode} sudah terdaftar pada lokasi lain di {$warehouse->name}.",
+                'rack_number_seq' => "Kode lokasi {$rackCode} sudah terdaftar pada lokasi lain.",
             ]);
         }
 
-        $levels = (int) $validated['total_levels'];
-        $slots = (int) $validated['slots_per_level'];
+        $levels = $storageType === 'floor' ? 1 : (int) $validated['total_levels'];
+        $slots = $storageType === 'floor' ? 1 : (int) $validated['slots_per_level'];
 
         $location->update([
-            'warehouse_id' => $warehouse->id,
-            'zone_id' => $zone->id,
-            'zone_code' => $zone->code,
-            'zone_name' => $zone->name,
-            'aisle' => !empty($validated['aisle']) ? trim($validated['aisle']) : null,
+            'aisle' => null,
             'rack_number' => $rackNumber,
             'storage_type' => $storageType,
             'rack_code' => $rackCode,
-            'bin_level' => $storageType === 'pallet'
-                ? 'Floor Pallet'
+            'bin_level' => $storageType === 'floor'
+                ? 'Floor'
                 : ($levels > 1 ? "Lantai 1-{$levels}" : 'Lantai 1'),
             'total_levels' => $levels,
             'slots_per_level' => $slots,
-            'description' => !empty($validated['description']) ? trim($validated['description']) : $location->description,
+            'description' => $storageType === 'floor'
+                ? $rackNumber
+                : "{$rackNumber} ({$levels} Lantai × {$slots} Slot)",
             'max_capacity' => max(20, $levels * $slots * 2),
         ]);
 
@@ -281,12 +205,11 @@ class LocationMasterController extends Controller
 
         ActivityLogger::system(
             'updated',
-            "Memperbarui konfigurasi lokasi {$location->full_rack_code} ({$location->rack_number}) menjadi {$levels} lantai × {$slots} slot.",
+            "Memperbarui konfigurasi lokasi {$location->full_rack_code} ({$location->rack_number}).",
             $location,
             [
                 'rack_code' => $location->rack_code,
-                'zone_code' => $zone->code,
-                'warehouse_id' => $warehouse->id,
+                'storage_type' => $storageType,
                 'total_levels' => $levels,
                 'slots_per_level' => $slots,
             ]
@@ -337,50 +260,18 @@ class LocationMasterController extends Controller
 
     private function validateLocationPayload(Request $request): array
     {
-        $validated = $request->validate([
-            'warehouse_id' => 'required|integer|exists:warehouses,id',
-            'zone_id' => 'required|integer|exists:zones,id',
-            'mode' => 'required|in:numbered,custom',
-            'storage_type' => 'required|in:rack,pallet',
-            'rack_number_seq' => 'nullable|integer|min:1',
-            'custom_rack_code' => 'nullable|string|max:30',
-            'custom_rack_name' => 'nullable|string|max:60',
-            'total_levels' => 'required|integer|min:1',
-            'slots_per_level' => 'required|integer|min:1',
-            'aisle' => 'nullable|string|max:60',
-            'description' => 'nullable|string|max:255',
+        return $request->validate([
+            'storage_type' => 'required|in:rack,floor',
+            'rack_number_seq' => 'required|integer|min:1',
+            'total_levels' => 'required_if:storage_type,rack|nullable|integer|min:1',
+            'slots_per_level' => 'required_if:storage_type,rack|nullable|integer|min:1',
         ], [
-            'warehouse_id.required' => 'Gedung penyimpanan wajib dipilih.',
-            'zone_id.required' => 'Area / Zona wajib dipilih.',
+            'storage_type.required' => 'Jenis penyimpanan wajib dipilih.',
+            'rack_number_seq.required' => 'Nomor urut Rak / Floor wajib diisi.',
+            'rack_number_seq.min' => 'Nomor urut Rak / Floor minimal 1.',
             'total_levels.min' => 'Jumlah lantai minimal 1.',
             'slots_per_level.min' => 'Jumlah slot per lantai minimal 1.',
         ]);
-
-        if ($validated['mode'] === 'numbered' && empty($validated['rack_number_seq'])) {
-            throw ValidationException::withMessages([
-                'rack_number_seq' => 'Nomor urut rak/pallet wajib diisi.',
-            ]);
-        }
-
-        if ($validated['mode'] === 'custom') {
-            if (empty(trim((string) ($validated['custom_rack_code'] ?? '')))) {
-                throw ValidationException::withMessages([
-                    'custom_rack_code' => 'Kode khusus lokasi wajib diisi (misal: BOX-BIRU).',
-                ]);
-            }
-            if (empty(trim((string) ($validated['custom_rack_name'] ?? '')))) {
-                throw ValidationException::withMessages([
-                    'custom_rack_name' => 'Nama lokasi wajib diisi.',
-                ]);
-            }
-            if (strtoupper(trim((string) $validated['custom_rack_code'])) === 'HOLDING') {
-                throw ValidationException::withMessages([
-                    'custom_rack_code' => 'Kode HOLDING dicadangkan khusus untuk sistem.',
-                ]);
-            }
-        }
-
-        return $validated;
     }
 
     /**
@@ -389,28 +280,22 @@ class LocationMasterController extends Controller
     private function resolveRackIdentity(array $validated): array
     {
         $storageType = $validated['storage_type'];
-
-        if ($validated['mode'] === 'custom') {
-            $rackCode = strtoupper(trim((string) preg_replace('/\s+/', '-', (string) $validated['custom_rack_code'])));
-            $rackNumber = trim((string) $validated['custom_rack_name']);
-
-            return [$rackCode, $rackNumber, $storageType];
-        }
-
         $seq = (int) $validated['rack_number_seq'];
-        if ($storageType === 'pallet') {
-            return ["PLT{$seq}", "Pallet {$seq}", 'pallet'];
+
+        if ($storageType === 'floor') {
+            return ["Floor {$seq}", "Floor {$seq}", 'floor'];
         }
 
         return ["R{$seq}", "Rak {$seq}", 'rack'];
     }
 
-    private function resolveNextRackSequence(): int
+    private function resolveNextRackSequence(string $type = 'rack'): int
     {
         $maxNum = 0;
+        $pattern = $type === 'floor' ? '/^(?:Floor\s*|PLT)(\d+)$/i' : '/^R(\d+)$/i';
         $codes = Location::pluck('rack_code');
         foreach ($codes as $code) {
-            if (preg_match('/^R(\d+)$/i', (string) $code, $m)) {
+            if (preg_match($pattern, (string) $code, $m)) {
                 $maxNum = max($maxNum, (int) $m[1]);
             }
         }

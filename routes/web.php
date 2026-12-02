@@ -66,6 +66,17 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('/transactions/create', [TransactionController::class, 'create'])->middleware('can:transaksi-komponen.create')->name('transactions.create');
         Route::post('/transactions', [TransactionController::class, 'store'])->middleware('can:transaksi-komponen.create')->name('transactions.store');
         Route::get('/transactions/{transaction}', [TransactionController::class, 'show'])->name('transactions.show');
+
+        // Komponen Titipan (Terisolasi dari Master Komponen)
+        Route::get('/komponen-titipan', [\App\Http\Controllers\ConsignedComponentController::class, 'index'])
+            ->middleware('can:transaksi-komponen.view')
+            ->name('consigned-components.index');
+        Route::post('/komponen-titipan', [\App\Http\Controllers\ConsignedComponentController::class, 'store'])
+            ->middleware('can:transaksi-komponen.create')
+            ->name('consigned-components.store');
+        Route::post('/komponen-titipan/{consignedComponent}/pickup', [\App\Http\Controllers\ConsignedComponentController::class, 'pickup'])
+            ->middleware('can:transaksi-komponen.create')
+            ->name('consigned-components.pickup');
     });
 
     // 4. ECR (Engineering Change Request) - Revisi Komponen

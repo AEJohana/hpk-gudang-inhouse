@@ -157,13 +157,20 @@ class Component extends Model
             return '-';
         }
         $loc = $this->defaultLocation;
-        if (!$loc) return '-';
-        $area = $loc->zone_code ?: '1';
+        if (!$loc) {
+            return '-';
+        }
+        if (strtoupper((string) $loc->rack_code) === 'HOLDING') {
+            return 'HOLDING';
+        }
         $rackCode = $loc->clean_rack_code ?: 'R1';
+        if ($loc->is_pallet) {
+            return $rackCode;
+        }
         $level = $this->default_shelf_level ?: 'L1';
         $levelNum = preg_replace('/[^0-9]/', '', $level) ?: '1';
         $slotNum = str_pad(preg_replace('/[^0-9]/', '', $this->default_slot_number ?: '01') ?: '01', 2, '0', STR_PAD_LEFT);
-        return "{$area}-{$rackCode}-L{$levelNum}-{$slotNum}";
+        return "{$rackCode}-L{$levelNum}-{$slotNum}";
     }
 
     public function getCategoryLabelAttribute(): string

@@ -225,6 +225,22 @@
                         <p class="text-[11px] text-slate-400 font-medium truncate mt-0.5">Inbound & outbound fisik</p>
                     </div>
                 </a>
+
+                <!-- 4B. Komponen Titipan -->
+                <a href="{{ route('consigned-components.index') }}" class="dash-card group">
+                    <i class="fa-solid fa-arrow-right arrow-action"></i>
+                    <i class="fa-solid fa-box-archive card-icon-bg"></i>
+                    <div class="icon-box bg-amber-50 text-amber-600">
+                        <i class="fa-solid fa-box-archive"></i>
+                    </div>
+                    <div class="relative z-10 flex-1 min-w-0 pr-5">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                            <h4 class="font-extrabold text-slate-900 text-sm sm:text-base group-hover:text-slate-950 transition truncate">Komponen Titipan</h4>
+                            <span class="text-[10px] font-bold text-amber-700 bg-amber-100/80 px-2 py-0.5 rounded-full">Sementara</span>
+                        </div>
+                        <p class="text-[11px] text-slate-400 font-medium truncate mt-0.5">Barang titipan &amp; TTD digital</p>
+                    </div>
+                </a>
                 @endcan
 
                 <!-- 5. ECR Revisi Komponen -->

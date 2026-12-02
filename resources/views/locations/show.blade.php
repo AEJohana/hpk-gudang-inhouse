@@ -18,7 +18,7 @@
                         {{ $location->rack_code === 'HOLDING' ? 'HOLDING' : $location->full_rack_code }}
                     </span>
                     <span class="text-xs text-slate-600 font-semibold">
-                        {{ $location->warehouse?->name ?? 'Gedung 1' }} &bull; Area {{ $location->zone_code }} ({{ $location->zone_name }})
+                        {{ $location->rack_code === 'HOLDING' ? 'Area Penampungan Sistem' : $location->display_type_label }}
                     </span>
                 </div>
                 <h2 class="font-bold text-xl text-slate-900 leading-tight mt-1">
@@ -28,27 +28,36 @@
         </div>
     </x-slot>
 
-    <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+    <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6"
+         x-data="{ photoModal: { open: false, url: '', title: '' } }">
 
-        <!-- Rack Overview Card dengan Pembeda Visual Rak, Lantai, Slot -->
+        <!-- Rack Overview Card -->
         <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
-                <div class="p-3 rounded-xl bg-blue-50/70 border border-blue-200">
-                    <span class="text-blue-700 text-[10px] uppercase font-black block">Kode Rak</span>
-                    <span class="font-mono font-black text-blue-950 text-sm mt-0.5 block">
+                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <span class="text-slate-500 text-[10px] uppercase font-black block">Kode Lokasi</span>
+                    <span class="font-mono font-black text-slate-900 text-sm mt-0.5 block">
                         {{ $location->rack_code === 'HOLDING' ? 'HOLDING' : $location->full_rack_code }}
                     </span>
                 </div>
-                <div class="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200">
-                    <span class="text-indigo-700 text-[10px] uppercase font-black block">Tingkat Lantai</span>
-                    <span class="font-black text-indigo-950 text-sm mt-0.5 block">
-                        {{ max(1, (int) ($location->total_levels ?? 1)) }} Lantai (L1–L{{ max(1, (int) ($location->total_levels ?? 1)) }})
+                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <span class="text-slate-500 text-[10px] uppercase font-black block">Tingkat Lantai</span>
+                    <span class="font-black text-slate-900 text-sm mt-0.5 block">
+                        @if($location->is_pallet)
+                            Floor
+                        @else
+                            {{ max(1, (int) ($location->total_levels ?? 1)) }} Lantai (L1–L{{ max(1, (int) ($location->total_levels ?? 1)) }})
+                        @endif
                     </span>
                 </div>
-                <div class="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200">
-                    <span class="text-emerald-700 text-[10px] uppercase font-black block">Slot per Lantai</span>
-                    <span class="font-black text-emerald-950 text-sm mt-0.5 block">
-                        {{ max(1, (int) ($location->slots_per_level ?? 1)) }} Slot (01–{{ str_pad((string) max(1, (int) ($location->slots_per_level ?? 1)), 2, '0', STR_PAD_LEFT) }})
+                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <span class="text-slate-500 text-[10px] uppercase font-black block">Slot per Lantai</span>
+                    <span class="font-black text-slate-900 text-sm mt-0.5 block">
+                        @if($location->is_pallet)
+                            -
+                        @else
+                            {{ max(1, (int) ($location->slots_per_level ?? 1)) }} Slot (01–{{ str_pad((string) max(1, (int) ($location->slots_per_level ?? 1)), 2, '0', STR_PAD_LEFT) }})
+                        @endif
                     </span>
                 </div>
                 <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
@@ -58,17 +67,6 @@
                     </span>
                 </div>
             </div>
-
-            @if ($location->description || $location->aisle)
-                <div class="mt-4 pt-3 border-t border-slate-100 text-xs text-slate-600 flex flex-wrap items-center gap-4">
-                    @if($location->aisle)
-                        <span><strong>Lorong:</strong> {{ $location->aisle }}</span>
-                    @endif
-                    @if($location->description)
-                        <span><strong>Deskripsi Area:</strong> {{ $location->description }}</span>
-                    @endif
-                </div>
-            @endif
         </div>
 
         <!-- Stored Components Table -->
@@ -101,7 +99,12 @@
                                 <td class="py-3 px-4">
                                     <div class="flex items-center space-x-2.5">
                                         @if($sb->component)
-                                            <img src="{{ $sb->component->image_url }}" class="w-10 h-10 rounded-lg object-cover border border-slate-200 bg-white">
+                                            <button type="button"
+                                                    @click="photoModal = { open: true, url: @js($sb->component->image_url), title: @js($sb->component->name) }"
+                                                    class="w-10 h-10 rounded-lg overflow-hidden border border-slate-200 bg-white shrink-0 cursor-pointer hover:ring-2 hover:ring-blue-500 transition"
+                                                    title="Klik untuk memperbesar foto">
+                                                <img src="{{ $sb->component->image_url }}" alt="{{ $sb->component->name }}" class="w-full h-full object-cover">
+                                            </button>
                                             <span class="font-mono font-bold text-slate-900 block">{{ $sb->component->part_number }}</span>
                                         @else
                                             <span class="text-slate-400 italic">Komponen terhapus</span>
@@ -111,7 +114,7 @@
 
                                 <td class="py-3 px-4">
                                     @if($sb->component)
-                                        <a href="{{ route('components.show', $sb->component) }}" class="font-bold text-slate-900 hover:text-blue-600 block">
+                                        <a href="{{ route('components.show', ['component' => $sb->component, 'back_url' => url()->current()]) }}" class="font-bold text-slate-900 hover:text-blue-600 block">
                                             {{ $sb->component->name }}
                                         </a>
                                     @else
@@ -149,13 +152,13 @@
                                     @if($sb->component)
                                         <div class="inline-flex items-center gap-1.5">
                                             @can('master-komponen.edit')
-                                                <a href="{{ route('components.edit', $sb->component) }}" class="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-lg transition">
+                                                <a href="{{ route('components.edit', ['component' => $sb->component, 'back_url' => url()->current()]) }}" class="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-lg transition">
                                                     Atur Rak
                                                 </a>
                                             @endcan
                                             @can('transaksi-komponen.create')
                                                 <a href="{{ route('transactions.create', ['component_id' => $sb->component->id]) }}" class="px-2.5 py-1.5 bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs rounded-lg transition inline-flex items-center">
-                                                    Keluarkan (Pick)
+                                                    Transaksi
                                                 </a>
                                             @endcan
                                         </div>
@@ -184,7 +187,7 @@
                     @foreach($assignedWithoutStockHere as $comp)
                         <div class="px-4 py-3 flex items-center justify-between text-xs">
                             <div>
-                                <a href="{{ route('components.show', $comp) }}" class="font-bold text-slate-900 hover:text-blue-600">
+                                <a href="{{ route('components.show', ['component' => $comp, 'back_url' => url()->current()]) }}" class="font-bold text-slate-900 hover:text-blue-600">
                                     {{ $comp->name }}
                                 </a>
                                 <span class="font-mono text-slate-500 ms-2">[{{ $comp->part_number }}]</span>
@@ -199,5 +202,21 @@
             </div>
         @endif
 
+        <!-- Modal Lightbox Perbesar Foto Komponen -->
+        <div x-show="photoModal.open"
+             style="display: none;"
+             @keydown.escape.window="photoModal.open = false"
+             @click="photoModal.open = false"
+             class="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4">
+            <div class="max-w-lg w-full bg-white rounded-2xl p-3 space-y-2 shadow-2xl" @click.stop>
+                <div class="flex items-center justify-between gap-2">
+                    <h4 class="text-xs font-bold text-slate-900 truncate" x-text="photoModal.title"></h4>
+                    <button type="button" @click="photoModal.open = false" class="text-slate-400 hover:text-slate-700 p-1 cursor-pointer">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                </div>
+                <img :src="photoModal.url" :alt="photoModal.title" class="w-full max-h-[75vh] object-contain rounded-xl bg-slate-100">
+            </div>
+        </div>
     </div>
 </x-app-layout>

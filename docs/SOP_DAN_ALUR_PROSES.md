@@ -715,10 +715,10 @@ Guna memastikan riwayat serah terima Material Handling tetap lengkap, mudah dite
 Menggantikan Peta Gudang 2D (`/warehouse-map` yang telah dihapus permanen), pengelolaan rak fisik dan penempatan komponen kini menerapkan sistem satu pintu:
 1. **Master Rak Terpusat (`/locations-master` & `/admin/locations-master`):**
    - Dapat diakses oleh Admin, Supervisor, dan Staf Gudang yang memiliki hak akses **`lokasi-rak.*`** (`view`, `create`, `edit`, `delete`).
-   - Menyediakan aksi **Tambah Rak / Pallet / Container**, **Edit Rak** (termasuk penyesuaian jumlah Lantai dan Slot per lantai tanpa batas), **Hapus Rak** (dilindungi agar `HOLDING` dan rak yang masih menyimpan stok/komponen tidak terhapus), serta tombol **`[Lihat Isi]`** (`locations-master.show`) untuk meninjau daftar barang dan jumlah stok di tiap lantai/slot rak.
+   - Menyediakan aksi **Tambah Rak / Floor**, **Edit Rak**, **Hapus Rak** (dilindungi agar `HOLDING` dan rak yang masih menyimpan stok/komponen tidak terhapus), serta tombol **`[Lihat Isi]`** (`locations-master.show`) untuk meninjau daftar barang, memperbesar foto komponen (*lightbox*), mengakses tombol **Atur Rak** & **Transaksi**, dan kembali langsung ke Detail Isi Rak dari halaman Identitas/Edit Komponen.
 2. **Penempatan Komponen via Stepper Rak/Lantai/Slot (`_rack_slot_picker.blade.php`):**
-   - Pada form **Tambah / Edit Master Komponen**, petugas memilih Rak dengan kontrol naik/turun + pencarian cepat (**Biru**), kemudian menentukan **Lantai** (**Indigo**) dan **Slot** (**Hijau**) yang otomatis membaca kapasitas rak terpilih (serta tetap fleksibel diperluas bila perlu).
-   - Sistem membentuk kode alamat lengkap standar (`[Zona]-[Kode Rak]-L[Lantai]-[Slot]`, misal `1-R5-L4-07`) untuk Label QR, Detail Komponen, dan saldo `stock_balances`.
+   - Pada form **Tambah / Edit Master Komponen**, petugas memilih Rak dengan kontrol naik/turun atau mengetik pada kolom pencarian *dropdown autocomplete* (hanya muncul saat mengetik), kemudian menentukan **Lantai** (**Indigo**) dan **Slot** (**Hijau**) yang otomatis membaca kapasitas rak terpilih (atau otomatis tersembunyi jika jenisnya **Floor**).
+   - Sistem membentuk kode alamat lengkap standar 3 variabel tanpa zona (`[Kode Rak]-L[Lantai]-[Slot]`, misal `R5-L4-07`) untuk jenis **Rak**, atau `Floor 1`, `Floor 2`, dst. untuk jenis **Floor**, guna keperluan Label QR, Detail Komponen, dan saldo `stock_balances`.
    - Jika komponen sebelumnya tertahan di `HOLDING-TRANSIT` lalu ditetapkan ke rak baru, baris saldo tersebut otomatis dipindahkan ke rak/lantai/slot baru dan label `HOLDING-TRANSIT` dibersihkan.
 3. **Stok Opname (Cycle Count) Dinamis:**
    - Form jadwal Cycle Count memuat zona secara dinamis berdasarkan data lokasi aktif (Area 1 / Gedung 1 & Area 2 / Gedung 2) tanpa hardcode zona A–F lama.
@@ -734,6 +734,36 @@ Menggantikan Peta Gudang 2D (`/warehouse-map` yang telah dihapus permanen), peng
    - Komponen master yang belum memiliki kategori dan komponen *non-master* (`wr_adhoc`) ditampilkan sebagai `-`.
 3. **Penyembunyian Tombol Tanpa Hak Akses (`@can`):**
    - Seluruh tombol lintas modul dan aksi tulis/approval/cetak (termasuk tombol `Material Handling` pada Work Request serta `Import Excel`, `+ Komponen Baru`, dan `Edit` pada Master Komponen) wajib dibungkus direktif `@can(...)` sehingga hanya tampil bagi pengguna berwenang.
+
+---
+
+## 29. Pewarnaan Tab Transaksi Komponen, Pop-up Konfirmasi & Badge Pengeluaran Merah
+
+1. **Form Transaksi Komponen (`/transactions/create`):**
+   - Tab **Barang Masuk** ditandai warna **Hijau**, **Barang Keluar** warna **Merah**, dan **Transfer Rak** warna **Biru**.
+   - Saat menekan tombol **Konfirmasi Transaksi**, sistem menampilkan **pop-up keyakinan** berisi ringkasan jenis transaksi dan item sebelum transaksi benar-benar diproses ke saldo stok.
+2. **Badge `Pengeluaran (Outbound)`:**
+   - Pada tabel riwayat transaksi (`/transactions`) dan detail transaksi, label **Pengeluaran (Outbound)** ditampilkan dengan badge warna **Merah**.
+
+---
+
+## 30. SOP Perbaikan Kamera, Area TTD & Validasi Modal Komponen Titipan
+
+1. **Kamera Langsung (`Buka Kamera`), Drag & Drop & Lampiran PDF:**
+   - Sistem memprioritaskan kamera WebRTC (`environment` lalu fallback ke webcam default). Jika browser/koneksi tidak mendukung kamera langsung (misalnya akses HTTP non-localhost), modal menampilkan pemberitahuan agar menggunakan tombol **Pilih File** atau *Drag & Drop* tanpa membuka dialog folder secara paksa.
+   - Area lampiran mendukung **Drag & Drop** maupun pilih file berformat gambar (`JPG/PNG/WEBP/GIF`) dan dokumen **PDF** (maks. 10 MB), lengkap dengan pratinjau PDF di daftar & detail titipan.
+2. **Area TTD Digital (`h-44`) & Validasi Tahan Pop-up:**
+   - Kanvas **TTD Digital Penitip** dan **TTD Digital Pengambil** diperbesar (`480x180` px) dan langsung menyinkronkan data tanda tangan saat goresan selesai.
+   - Jika ada isian wajib atau TTD yang terlewat, pop-up **tidak menutup**, menampilkan pesan kesalahan spesifik, dan otomatis mengarahkan (*scroll* + fokus) ke bagian yang belum diisi.
+
+---
+
+## 31. SOP Rincian Transaksi & History Perpindahan Rak pada Identitas Komponen
+
+1. **Rincian Transaksi Keluar / Masuk (`components.show`):**
+   - Menampilkan riwayat transaksi masuk, keluar, dan transfer komponen beserta sumber asalnya (dari **Work Request / WRI** atau **Transaksi Komponen** reguler), jumlah, dan petugas pencatat, dilengkapi filter jumlah baris (`10/25/50/Semua`), area *scroll* di tempat, dan tautan **Riwayat Lengkap** ke menu Transaksi Komponen.
+2. **History Perpindahan Rak:**
+   - Setiap perpindahan rak (baik melalui **Transaksi Transfer Rak** maupun **Edit Komponen**) tercatat otomatis lengkap dengan **Tanggal & Waktu**, **Lokasi Asal → Lokasi Tujuan**, **Sumber Aksi**, dan **Nama User Pelaku**. Jika perpindahan via Edit Komponen disertai stok fisik (`> 0`) antar rak berbeda, sistem juga mencatatnya sebagai transaksi `Transfer Lokasi` (`EDIT-KOMPONEN`).
 
 
 

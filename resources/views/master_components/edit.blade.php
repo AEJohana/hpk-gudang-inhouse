@@ -1,13 +1,22 @@
 @php
     $componentItem = $componentItem ?? $masterComponent ?? ($component ?? null);
+    $rawBackUrl = request('back_url');
+    $safeBackUrl = null;
+    if (is_string($rawBackUrl) && $rawBackUrl !== '') {
+        $parsedHost = parse_url($rawBackUrl, PHP_URL_HOST);
+        if (str_starts_with($rawBackUrl, '/') || $parsedHost === request()->getHost()) {
+            $safeBackUrl = $rawBackUrl;
+        }
+    }
+    $backHref = $safeBackUrl ?: route('components.show', $componentItem);
 @endphp
 <x-app-layout>
     <x-slot name="header">
         <div class="flex flex-col items-start gap-1 sm:gap-1.5">
             <div>
-                <a href="{{ route('components.show', $componentItem) }}" 
+                <a href="{{ $backHref }}" 
                    class="inline-flex items-center space-x-1.5 px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg text-xs font-bold transition shadow-2xs cursor-pointer shrink-0" 
-                   title="Kembali ke Detail Komponen">
+                   title="{{ $safeBackUrl ? 'Kembali ke Halaman Sebelumnya' : 'Kembali ke Detail Komponen' }}">
                     <i class="fa-solid fa-arrow-left text-[11px] text-slate-500"></i>
                     <span>Kembali</span>
                 </a>

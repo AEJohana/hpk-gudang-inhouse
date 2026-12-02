@@ -65,13 +65,20 @@ class Location extends Model
     }
 
     /**
-     * Determine if this storage spot is a non-rack floor pallet.
+     * Determine if this storage spot is a non-rack floor area.
      */
     public function getIsPalletAttribute(): bool
     {
-        return ($this->storage_type === 'pallet' || 
-                str_contains(strtolower($this->rack_number ?? ''), 'pallet') || 
-                str_contains(strtolower($this->rack_code ?? ''), 'plt'));
+        return in_array($this->storage_type, ['floor', 'pallet'], true)
+            || str_contains(strtolower($this->rack_number ?? ''), 'pallet')
+            || str_contains(strtolower($this->rack_number ?? ''), 'floor')
+            || str_contains(strtolower($this->rack_code ?? ''), 'plt')
+            || str_starts_with(strtolower($this->rack_code ?? ''), 'floor');
+    }
+
+    public function getIsFloorAttribute(): bool
+    {
+        return $this->is_pallet;
     }
 
     /**
@@ -79,19 +86,23 @@ class Location extends Model
      */
     public function getDisplayTypeLabelAttribute(): string
     {
-        return $this->is_pallet ? 'Penyimpanan Lantai Pallet (Non-Rak)' : 'Rak Bertingkat';
+        return $this->is_pallet ? 'Floor' : 'Rak';
     }
 
     public function getCleanRackCodeAttribute(): string
     {
         if ($this->rack_code) {
+            if ($this->is_pallet && preg_match('/^PLT(\d+)$/i', $this->rack_code, $m)) {
+                return "Floor {$m[1]}";
+            }
+
             return $this->rack_code;
         }
 
         $digits = preg_replace('/[^0-9]/', '', $this->rack_number ?? '');
 
         if ($this->is_pallet) {
-            return $digits ? "PLT{$digits}" : 'PLT1';
+            return $digits ? "Floor {$digits}" : 'Floor 1';
         }
 
         return $digits ? "R{$digits}" : ($this->rack_number ?? 'R1');
@@ -102,8 +113,9 @@ class Location extends Model
         $cleanCode = strtoupper($this->clean_rack_code);
         $num = preg_replace('/[^0-9]/', '', $this->rack_number ?? '');
 
-        if ($this->is_pallet && str_starts_with($cleanCode, 'PLT')) {
-            return $num ? "Pallet {$num}" : ($this->rack_number ?: 'Pallet 1');
+        if ($this->is_pallet && (str_starts_with($cleanCode, 'FLOOR') || str_starts_with($cleanCode, 'PLT'))) {
+            $floorNum = $num ?: preg_replace('/[^0-9]/', '', $cleanCode);
+            return $floorNum ? "Floor {$floorNum}" : ($this->rack_number ?: 'Floor 1');
         }
 
         if (str_starts_with($cleanCode, 'R') && preg_match('/^R\d+$/', $cleanCode)) {
@@ -115,16 +127,44 @@ class Location extends Model
 
     public function getFullRackCodeAttribute(): string
     {
-        $area = $this->zone_code ?: '1';
-        return "{$area}-{$this->clean_rack_code}";
+        return $this->clean_rack_code;
     }
 
     public function getFullLocationCodeAttribute(): string
     {
-        $parts = ["Area " . $this->zone_code];
-        if ($this->display_rack_name) $parts[] = $this->display_rack_name;
-        if ($this->bin_level) $parts[] = $this->bin_level;
-        return implode(' - ', $parts);
+        if ($this->is_pallet) {
+            return $this->clean_rack_code;
+        }
+
+        $parts = [];
+        if ($this->display_rack_name) {
+            $parts[] = $this->display_rack_name;
+        }
+        if ($this->bin_level) {
+            $parts[] = $this->bin_level;
+        }
+
+        return implode(' - ', $parts) ?: $this->clean_rack_code;
+    }
+
+    /**
+     * Format standard 3-part location address (e.g. R1-L1-01) or Floor/HOLDING code.
+     */
+    public function formatSpecificCode(?string $shelfLevel = 'L1', ?string $slotNumber = '01'): string
+    {
+        if (strtoupper((string) $this->rack_code) === 'HOLDING') {
+            return 'HOLDING-TRANSIT';
+        }
+
+        $rackCode = $this->clean_rack_code ?: 'R1';
+        if ($this->is_pallet) {
+            return $rackCode;
+        }
+
+        $levelNum = preg_replace('/[^0-9]/', '', (string) ($shelfLevel ?: '1')) ?: '1';
+        $slotNum = str_pad(preg_replace('/[^0-9]/', '', (string) ($slotNumber ?: '01')) ?: '01', 2, '0', STR_PAD_LEFT);
+
+        return "{$rackCode}-L{$levelNum}-{$slotNum}";
     }
 
     public function getTotalStoredQuantityAttribute(): float
@@ -164,24 +204,32 @@ class Location extends Model
      */
     public function getSlotMatrixAttribute(): array
     {
-        $totalLevels = $this->total_levels ?: ($this->is_pallet ? 1 : 4);
+        $isFloor = $this->is_pallet;
+        $totalLevels = $isFloor ? 1 : ($this->total_levels ?: 4);
         $balances = $this->stockBalances->loadMissing('component');
 
         $matrix = [];
         // Levels top to bottom: L4, L3, L2, L1
         for ($lvl = $totalLevels; $lvl >= 1; $lvl--) {
             $levelCode = "L{$lvl}";
-            $slotsPerThisLevel = $this->getSlotsForLevel($lvl);
+            $slotsPerThisLevel = $isFloor ? 1 : $this->getSlotsForLevel($lvl);
             $slots = [];
 
             for ($s = 1; $s <= $slotsPerThisLevel; $s++) {
                 $slotCode = str_pad($s, 2, '0', STR_PAD_LEFT);
-                $fullCode = "{$this->zone_code}-{$this->clean_rack_code}-{$levelCode}-{$slotCode}";
+                $fullCode = $isFloor
+                    ? $this->clean_rack_code
+                    : "{$this->clean_rack_code}-{$levelCode}-{$slotCode}";
 
-                // Find if any stock balance occupies this level and slot
-                $matchingBalance = $balances->first(function ($sb) use ($lvl, $slotCode, $fullCode) {
-                    if ($sb->specific_location_code && $sb->specific_location_code === $fullCode) {
-                        return true;
+                // Find if any stock balance occupies this level and slot (supports legacy zone-prefixed codes too)
+                $matchingBalance = $balances->first(function ($sb) use ($lvl, $slotCode, $fullCode, $isFloor) {
+                    if ($sb->specific_location_code) {
+                        if ($sb->specific_location_code === $fullCode) {
+                            return true;
+                        }
+                        if (!$isFloor && preg_match('/^[^-]+-' . preg_quote($fullCode, '/') . '$/i', $sb->specific_location_code)) {
+                            return true;
+                        }
                     }
                     $sbLvlNum = preg_replace('/[^0-9]/', '', $sb->shelf_level ?? '');
                     $sbSlotNum = str_pad(preg_replace('/[^0-9]/', '', $sb->slot_number ?? ''), 2, '0', STR_PAD_LEFT);

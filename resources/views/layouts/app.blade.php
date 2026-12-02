@@ -79,6 +79,10 @@
                     <i class="fa-solid fa-arrow-right-arrow-left"></i>
                     <span>Transaksi Barang</span>
                 </a>
+                <a href="{{ route('consigned-components.index') }}" class="hpk-sidebar-item {{ request()->routeIs('consigned-components.*') ? 'active' : '' }}">
+                    <i class="fa-solid fa-box-archive"></i>
+                    <span>Komponen Titipan</span>
+                </a>
                 @endcan
                 @can('work-request.view')
                 <a href="{{ route('work-requests.index') }}" class="hpk-sidebar-item {{ request()->routeIs('work-requests.*') ? 'active' : '' }}">

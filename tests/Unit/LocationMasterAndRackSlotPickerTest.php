@@ -314,17 +314,12 @@ class LocationMasterAndRackSlotPickerTest extends TestCase
         $this->actingAs($this->staffGudang)->get('/locations-master')->assertStatus(200);
         $this->actingAs($this->operatorMesin)->get('/locations-master')->assertStatus(403);
 
-        // 3. Staff Gudang CAN create rack with unlimited sequence, levels & slots (e.g. R25, 12 levels x 30 slots)
+        // 3. Staff Gudang CAN create rack with simplified payload (no warehouse, zone, mode, aisle, description)
         $resCreate = $this->actingAs($this->staffGudang)->post('/locations-master', [
-            'warehouse_id' => $this->wh1->id,
-            'zone_id' => $this->zone1->id,
-            'mode' => 'numbered',
             'storage_type' => 'rack',
             'rack_number_seq' => 25,
             'total_levels' => 12,
             'slots_per_level' => 30,
-            'aisle' => 'Lorong Baru',
-            'description' => 'Rak besar bebas batas',
         ]);
         $resCreate->assertRedirect('/locations-master');
         $this->assertDatabaseHas('locations', [
@@ -334,20 +329,30 @@ class LocationMasterAndRackSlotPickerTest extends TestCase
             'slots_per_level' => 30,
         ]);
 
+        // 3b. Staff Gudang CAN create Floor location (Floor 1, automatically 1x1)
+        $resFloor = $this->actingAs($this->staffGudang)->post('/locations-master', [
+            'storage_type' => 'floor',
+            'rack_number_seq' => 1,
+        ]);
+        $resFloor->assertRedirect('/locations-master');
+        $this->assertDatabaseHas('locations', [
+            'rack_code' => 'Floor 1',
+            'rack_number' => 'Floor 1',
+            'storage_type' => 'floor',
+            'total_levels' => 1,
+            'slots_per_level' => 1,
+        ]);
+
         $newLoc = Location::where('rack_code', 'R25')->firstOrFail();
 
         // 4. Staff Gudang can view rack contents page & edit rack
         $this->actingAs($this->staffGudang)->get("/locations-master/{$newLoc->id}")->assertStatus(200);
 
         $this->actingAs($this->staffGudang)->put("/locations-master/{$newLoc->id}", [
-            'warehouse_id' => $this->wh1->id,
-            'zone_id' => $this->zone1->id,
-            'mode' => 'numbered',
             'storage_type' => 'rack',
             'rack_number_seq' => 25,
             'total_levels' => 15,
             'slots_per_level' => 32,
-            'description' => 'Rak diperluas',
         ])->assertRedirect('/locations-master');
 
         $newLoc->refresh();
@@ -459,22 +464,37 @@ class LocationMasterAndRackSlotPickerTest extends TestCase
         $this->assertSame($rak5->id, $comp->default_location_id);
         $this->assertSame('L7', $comp->default_shelf_level);
         $this->assertSame('15', $comp->default_slot_number);
-        $this->assertSame('1-R5-L7-15', $comp->default_full_location_code);
+        $this->assertSame('R5-L7-15', $comp->default_full_location_code);
 
         $sb = StockBalance::where('component_id', $comp->id)->firstOrFail();
         $this->assertSame($rak5->id, $sb->location_id);
         $this->assertSame('L7', $sb->shelf_level);
         $this->assertSame('15', $sb->slot_number);
-        $this->assertSame('1-R5-L7-15', $sb->specific_location_code);
+        $this->assertSame('R5-L7-15', $sb->specific_location_code);
 
-        // 3. BOX-BIRU computed location code must NOT become 1-RBOX-BIRU
+        // 2b. Rack movement via Edit Komponen must log 'rack_moved' with user identity (causer_id)
+        $this->assertDatabaseHas('activity_log', [
+            'subject_type' => Component::class,
+            'subject_id' => $comp->id,
+            'event' => 'rack_moved',
+            'causer_id' => $this->admin->id,
+        ]);
+
+        // 2c. Component show page renders Rincian Transaksi & History Perpindahan Rak cleanly
+        $this->actingAs($this->admin)->get("/components/{$comp->id}")
+            ->assertStatus(200)
+            ->assertSee('Rincian Transaksi Keluar / Masuk')
+            ->assertSee('History Perpindahan Rak')
+            ->assertSee($this->admin->name);
+
+        // 3. BOX-BIRU computed location code must NOT have zone prefix
         $boxSb = new StockBalance([
             'location_id' => $boxBiru->id,
             'shelf_level' => 'L1',
             'slot_number' => '01',
         ]);
         $boxSb->setRelation('location', $boxBiru);
-        $this->assertSame('1-BOX-BIRU-L1-01', $boxSb->computed_location_code);
+        $this->assertSame('BOX-BIRU-L1-01', $boxSb->computed_location_code);
     }
 
     public function test_migration_moves_area2_racks_to_warehouse2_and_syncs_levels(): void

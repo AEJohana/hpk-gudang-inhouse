@@ -1819,7 +1819,7 @@ class WorkRequestController extends Controller
                 ? str_pad(preg_replace('/[^0-9]/', '', $validated['target_slot_number']), 2, '0', STR_PAD_LEFT)
                 : ($workRequest->target_slot_number ?: '01');
 
-            $specificCode = "{$location->zone_code}-{$location->clean_rack_code}-{$shelfLevel}-{$slotNumber}";
+            $specificCode = $location->formatSpecificCode($shelfLevel, $slotNumber);
             $batchLot = !empty($validated['batch_lot_number']) 
                 ? $validated['batch_lot_number'] 
                 : 'LOT-' . date('Ym') . '-WRI' . $workRequest->id;

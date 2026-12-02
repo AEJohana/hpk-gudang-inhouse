@@ -328,7 +328,7 @@ class ImportCsvStockOnlyTest extends TestCase
         $this->assertNotNull($revRow);
         $this->assertEquals(12.0, (float) $revRow->quantity);
         $this->assertEquals($loc['rack']->id, $revRow->location_id);
-        $this->assertSame('1-R10-L4-09', $revRow->specific_location_code);
+        $this->assertSame('R10-L4-09', $revRow->specific_location_code);
 
         // New master added as source=master with 0 stock balances
         $newMaster = Component::where('part_number', 'CRBPI0330140060')->first();

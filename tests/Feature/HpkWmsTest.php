@@ -253,7 +253,7 @@ class HpkWmsTest extends TestCase
             ->first();
         $this->assertNotNull($updatedBalance);
         $this->assertEquals($initialQty + 25, (float) $updatedBalance->quantity);
-        $this->assertStringContainsString('1-R3-L3-05', $updatedBalance->specific_location_code);
+        $this->assertStringContainsString('R3-L3-05', $updatedBalance->specific_location_code);
 
         // Assert Transaction Inbound is recorded
         $this->assertDatabaseHas('transactions', [

@@ -16,7 +16,7 @@
     </x-slot>
 
     <div class="max-w-xl mx-auto px-3 sm:px-4 py-4 sm:py-6" x-data="transactionForm()">
-        <form method="POST" action="{{ route('transactions.store') }}" @submit="validateSubmit($event)" class="space-y-4">
+        <form x-ref="txForm" method="POST" action="{{ route('transactions.store') }}" @submit="validateSubmit($event)" class="space-y-4">
             @csrf
 
             @if ($components->isEmpty())
@@ -51,21 +51,21 @@
                     <div class="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-xl">
                         <button type="button" 
                                 @click="setTxType('inbound')" 
-                                :class="txType === 'inbound' ? 'bg-white text-slate-900 shadow-2xs font-semibold' : 'text-slate-600 hover:text-slate-800 font-medium'"
+                                :class="txType === 'inbound' ? 'bg-emerald-600 text-white shadow-xs font-bold' : 'text-slate-600 hover:text-emerald-700 font-medium'"
                                 class="py-2 px-2 text-xs rounded-lg transition text-center cursor-pointer">
                             Barang Masuk
                             <span class="sr-only">Inbound (Barang Masuk / Penerimaan)</span>
                         </button>
                         <button type="button" 
                                 @click="setTxType('outbound')" 
-                                :class="txType === 'outbound' ? 'bg-white text-slate-900 shadow-2xs font-semibold' : 'text-slate-600 hover:text-slate-800 font-medium'"
+                                :class="txType === 'outbound' ? 'bg-rose-600 text-white shadow-xs font-bold' : 'text-slate-600 hover:text-rose-700 font-medium'"
                                 class="py-2 px-2 text-xs rounded-lg transition text-center cursor-pointer">
                             Barang Keluar
                             <span class="sr-only">Outbound (Barang Keluar / Perakitan)</span>
                         </button>
                         <button type="button" 
                                 @click="setTxType('transfer')" 
-                                :class="txType === 'transfer' ? 'bg-white text-slate-900 shadow-2xs font-semibold' : 'text-slate-600 hover:text-slate-800 font-medium'"
+                                :class="txType === 'transfer' ? 'bg-blue-600 text-white shadow-xs font-bold' : 'text-slate-600 hover:text-blue-700 font-medium'"
                                 class="py-2 px-2 text-xs rounded-lg transition text-center cursor-pointer">
                             Transfer Rak
                             <span class="sr-only">Transfer Antar Rak / Zona</span>
@@ -340,6 +340,78 @@
 
             </div>
         </form>
+
+        <!-- POP-UP KEYAKINAN KONFIRMASI TRANSAKSI -->
+        <div x-show="confirmModalOpen"
+             style="display: none;"
+             class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs"
+             :class="{ 'pointer-events-none': !confirmModalOpen }">
+            <div @click.away="confirmModalOpen = false"
+                 class="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden">
+                <div class="px-5 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                    <div class="flex items-center gap-2.5">
+                        <div class="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center">
+                            <i class="fa-solid fa-circle-question text-base"></i>
+                        </div>
+                        <div>
+                            <h4 class="font-extrabold text-sm text-slate-900">Konfirmasi Transaksi</h4>
+                            <p class="text-[11px] text-slate-500">Pastikan data transaksi sudah benar sebelum diproses.</p>
+                        </div>
+                    </div>
+                    <button type="button" @click="confirmModalOpen = false" class="text-slate-400 hover:text-slate-700 p-1 rounded-lg cursor-pointer">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                </div>
+
+                <div class="p-5 space-y-3 text-xs">
+                    <p class="text-slate-700 font-medium leading-relaxed">
+                        Apakah Anda sudah yakin ingin melakukan transaksi ini? Perubahan stok akan langsung tercatat ke sistem.
+                    </p>
+
+                    <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                        <div class="flex items-center justify-between">
+                            <span class="text-slate-500 font-medium">Jenis Transaksi</span>
+                            <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold border"
+                                  :class="txTypeBadgeClass()"
+                                  x-text="txTypeLabel()"></span>
+                        </div>
+
+                        <template x-if="items.length === 0 && selectedComp">
+                            <div class="pt-2 border-t border-slate-200/80 space-y-1">
+                                <div class="flex items-center justify-between gap-2">
+                                    <span class="text-slate-500">Komponen</span>
+                                    <span class="font-bold text-slate-900 text-right" x-text="selectedComp.part_number + ' — ' + selectedComp.name"></span>
+                                </div>
+                                <div class="flex items-center justify-between">
+                                    <span class="text-slate-500">Jumlah</span>
+                                    <span class="font-mono font-bold text-slate-900" x-text="itemQty + ' ' + (selectedComp.uom || 'PCS')"></span>
+                                </div>
+                            </div>
+                        </template>
+
+                        <template x-if="items.length > 0">
+                            <div class="pt-2 border-t border-slate-200/80 flex items-center justify-between">
+                                <span class="text-slate-500">Total Item</span>
+                                <span class="font-bold text-slate-900" x-text="items.length + ' Komponen'"></span>
+                            </div>
+                        </template>
+                    </div>
+                </div>
+
+                <div class="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+                    <button type="button"
+                            @click="confirmModalOpen = false"
+                            class="px-4 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-semibold rounded-xl cursor-pointer">
+                        Batal
+                    </button>
+                    <button type="button"
+                            @click="proceedSubmit()"
+                            class="px-4 py-2 bg-[#0a2342] hover:bg-slate-800 text-white text-xs font-bold rounded-xl shadow-xs cursor-pointer">
+                        Ya, Yakin &amp; Proses
+                    </button>
+                </div>
+            </div>
+        </div>
     </div>
 
     <!-- Script for Transaction Flow and HTML5 QR Scanner -->
@@ -357,6 +429,8 @@
                 scannerActive: false,
                 html5QrCode: null,
                 dropdownOpen: false,
+                confirmModalOpen: false,
+                confirmedSubmit: false,
 
                 allComponents: {!! json_encode($components->map(function($c) {
                     return [
@@ -621,7 +695,32 @@
                             return false;
                         }
                     }
+                    if (!this.confirmedSubmit) {
+                        e.preventDefault();
+                        this.confirmModalOpen = true;
+                        return false;
+                    }
                     return true;
+                },
+
+                txTypeLabel() {
+                    if (this.txType === 'inbound') return 'Barang Masuk';
+                    if (this.txType === 'outbound') return 'Barang Keluar';
+                    return 'Transfer Rak';
+                },
+
+                txTypeBadgeClass() {
+                    if (this.txType === 'inbound') return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+                    if (this.txType === 'outbound') return 'bg-rose-50 text-rose-700 border-rose-200';
+                    return 'bg-blue-50 text-blue-700 border-blue-200';
+                },
+
+                proceedSubmit() {
+                    this.confirmedSubmit = true;
+                    this.confirmModalOpen = false;
+                    this.$nextTick(() => {
+                        this.$refs.txForm.submit();
+                    });
                 }
             };
         }

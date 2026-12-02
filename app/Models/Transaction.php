@@ -79,7 +79,7 @@ class Transaction extends Model
             'outbound' => [
                 'label' => 'Pengeluaran (Outbound)',
                 'channel' => 'outbound',
-                'class' => 'bg-blue-50 text-blue-700 border-blue-200',
+                'class' => 'bg-rose-50 text-rose-700 border-rose-200',
                 'icon' => 'fa-arrow-up-right-from-square',
             ],
             'transfer' => [

@@ -45,33 +45,26 @@ class StockBalance extends Model
 
         $loc = $this->location;
         if (!$loc) {
-            return '1-R1-L1-01';
+            return 'R1-L1-01';
         }
 
-        $area = $loc->zone_code ?: '1';
-        $rackCode = $loc->clean_rack_code;
-
-        $level = $this->shelf_level ?: 'L1';
-        $levelNum = preg_replace('/[^0-9]/', '', $level) ?: '1';
-        $levelCode = 'L' . $levelNum;
-
-        $slot = $this->slot_number ?: '01';
-        $slotNum = str_pad(preg_replace('/[^0-9]/', '', $slot) ?: '1', 2, '0', STR_PAD_LEFT);
-
-        return "{$area}-{$rackCode}-{$levelCode}-{$slotNum}";
+        return $loc->formatSpecificCode($this->shelf_level, $this->slot_number);
     }
 
     /**
-     * Human-readable detail location text: e.g. "Area 1, Rak 3, Lantai 3 di slot No. 5"
+     * Human-readable detail location text: e.g. "Rak 3, Lantai 3 di slot No. 5" or "Floor 1"
      */
     public function getDetailLocationLabelAttribute(): string
     {
         $loc = $this->location;
-        $areaName = $loc->zone_name ?? ('Area ' . ($loc->zone_code ?? '1'));
+        if ($loc && $loc->is_pallet) {
+            return $loc->clean_rack_code;
+        }
+
         $rackName = $loc->rack_number ?? 'Rak 1';
         $levelNum = preg_replace('/[^0-9]/', '', $this->shelf_level ?? '1') ?: '1';
         $slotNum = preg_replace('/[^0-9]/', '', $this->slot_number ?? '1') ?: '1';
 
-        return "{$areaName}, {$rackName}, Lantai {$levelNum} di slot No. {$slotNum}";
+        return "{$rackName}, Lantai {$levelNum} di slot No. {$slotNum}";
     }
 }

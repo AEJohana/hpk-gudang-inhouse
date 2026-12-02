@@ -540,9 +540,7 @@ class ImportCsvKomponen extends Command
         $shelf = $component->default_shelf_level ?: 'L1';
         $slot = $component->default_slot_number ?: '01';
         $isHolding = ($locModel->rack_code === 'HOLDING');
-        $specCode = $isHolding
-            ? 'HOLDING-TRANSIT'
-            : trim("{$locModel->zone_code}-{$locModel->clean_rack_code}-{$shelf}-{$slot}", '-');
+        $specCode = $locModel->formatSpecificCode($shelf, $slot);
 
         StockBalance::create([
             'component_id' => $component->id,

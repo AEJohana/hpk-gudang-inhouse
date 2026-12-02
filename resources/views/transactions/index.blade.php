@@ -168,9 +168,12 @@
                     </div>
                 </div>
             @empty
-                <div class="py-10 text-center text-slate-400 bg-white rounded-2xl border border-slate-200/80 shadow-xs">
-                    <i class="fa-solid fa-folder-open text-3xl mb-2 text-slate-300 block"></i>
-                    Belum ada catatan transaksi yang sesuai dengan filter pencarian.
+                <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs">
+                    <x-empty-state
+                        icon="fa-solid fa-right-left"
+                        title="Belum ada catatan transaksi"
+                        description="Tidak ditemukan transaksi yang sesuai dengan filter pencarian Anda."
+                    />
                 </div>
             @endforelse
         </div>
@@ -266,9 +269,12 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="7" class="py-12 text-center text-slate-400 bg-white rounded-2xl shadow-sm">
-                                <i class="fa-solid fa-folder-open text-3xl mb-2 text-slate-300 block"></i>
-                                Belum ada catatan transaksi yang sesuai dengan filter pencarian.
+                            <td colspan="7" class="bg-white rounded-2xl shadow-sm p-0">
+                                <x-empty-state
+                                    icon="fa-solid fa-right-left"
+                                    title="Belum ada catatan transaksi"
+                                    description="Tidak ditemukan transaksi yang sesuai dengan filter pencarian Anda."
+                                />
                             </td>
                         </tr>
                     @endforelse

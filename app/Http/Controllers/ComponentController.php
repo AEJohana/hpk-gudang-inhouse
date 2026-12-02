@@ -5,12 +5,16 @@ namespace App\Http\Controllers;
 use App\Models\Component;
 use App\Models\Location;
 use App\Models\StockBalance;
+use App\Models\Transaction;
+use App\Models\TransactionItem;
 use App\Services\ActivityLogger;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Spatie\Activitylog\Models\Activity;
 
 class ComponentController extends Controller
 {
@@ -147,7 +151,7 @@ class ComponentController extends Controller
                     'shelf_level' => $shelfLevel,
                     'slot_number' => $slotNumber,
                     'specific_location_code' => $targetLoc
-                        ? "{$targetLoc->zone_code}-{$targetLoc->clean_rack_code}-{$shelfLevel}-{$slotNumber}"
+                        ? $targetLoc->formatSpecificCode($shelfLevel, $slotNumber)
                         : null,
                     'batch_lot_number' => 'LOT-' . date('Ym') . '-INIT',
                 ]);
@@ -177,11 +181,78 @@ class ComponentController extends Controller
 
     public function show(Component $component)
     {
-        $component->load(['defaultLocation', 'stockBalances.location', 'ecrs.requestedBy']);
+        $relations = ['defaultLocation', 'stockBalances.location'];
+        if (Schema::hasTable('ecrs')) {
+            $relations[] = 'ecrs.requestedBy';
+        }
+        $component->load($relations);
+
+        $transactionItems = collect();
+        if (Schema::hasTable('transaction_items') && Schema::hasTable('transactions')) {
+            $transactionItems = TransactionItem::with([
+                'transaction.user',
+                'transaction.workRequest',
+                'fromLocation',
+                'toLocation',
+            ])
+                ->where('component_id', $component->id)
+                ->latest('id')
+                ->limit(100)
+                ->get();
+        }
+
+        $rackMovements = collect();
+        if (Schema::hasTable('activity_log')) {
+            $rackLogs = Activity::with('causer')
+                ->where('subject_type', Component::class)
+                ->where('subject_id', $component->id)
+                ->where('event', 'rack_moved')
+                ->latest('id')
+                ->limit(100)
+                ->get()
+                ->map(function ($act) {
+                    $props = $act->properties?->toArray() ?? [];
+                    return [
+                        'timestamp' => $act->created_at?->timestamp ?? 0,
+                        'date_label' => $act->created_at?->format('d M Y H:i') ?? '-',
+                        'from_location' => $props['from_location'] ?? '-',
+                        'to_location' => $props['to_location'] ?? '-',
+                        'moved_qty' => (float) ($props['moved_qty'] ?? 0),
+                        'source' => $props['source'] ?? 'Edit Komponen',
+                        'user_name' => $act->causer?->name ?? 'Sistem',
+                        'user_role' => $act->causer?->role ?? null,
+                    ];
+                });
+            $rackMovements = $rackMovements->concat($rackLogs);
+        }
+
+        if ($transactionItems->isNotEmpty()) {
+            $transferMoves = $transactionItems
+                ->filter(fn ($ti) => $ti->transaction && $ti->transaction->type === 'transfer' && $ti->transaction->reference_document !== 'EDIT-KOMPONEN')
+                ->map(function ($ti) {
+                    $tx = $ti->transaction;
+                    return [
+                        'timestamp' => $tx->created_at?->timestamp ?? 0,
+                        'date_label' => ($tx->transaction_date?->format('d M Y') ?? '-') . ' ' . ($tx->created_at?->format('H:i') ?? ''),
+                        'from_location' => $ti->fromLocation?->full_rack_code ?? '-',
+                        'to_location' => $ti->toLocation?->full_rack_code ?? '-',
+                        'moved_qty' => (float) $ti->quantity,
+                        'source' => 'Transaksi Transfer Rak (' . $tx->transaction_number . ')',
+                        'user_name' => $tx->user?->name ?? 'Sistem',
+                        'user_role' => $tx->user?->role ?? null,
+                    ];
+                });
+            $rackMovements = $rackMovements->concat($transferMoves);
+        }
+
+        $rackMovements = $rackMovements->sortByDesc('timestamp')->values();
+
         return view('master_components.show', [
             'component' => $component,
             'componentItem' => $component,
             'masterComponent' => $component,
+            'transactionItems' => $transactionItems,
+            'rackMovements' => $rackMovements,
         ]);
     }
 
@@ -246,6 +317,8 @@ class ComponentController extends Controller
         }
 
         $oldLocationId = $component->default_location_id;
+        $oldShelfLevel = $component->default_shelf_level;
+        $oldSlotNumber = $component->default_slot_number;
         $newLocationId = !empty($validated['default_location_id']) ? (int) $validated['default_location_id'] : null;
         [$shelfLevel, $slotNumber] = $newLocationId
             ? $this->normalizeShelfAndSlot($validated['default_shelf_level'] ?? null, $validated['default_slot_number'] ?? null)
@@ -271,15 +344,30 @@ class ComponentController extends Controller
             $component->touch();
         }
 
+        $oldLoc = $oldLocationId ? Location::find($oldLocationId) : null;
         $newLoc = $newLocationId ? Location::find($newLocationId) : null;
         $specificCode = $newLoc
-            ? "{$newLoc->zone_code}-{$newLoc->clean_rack_code}-{$shelfLevel}-{$slotNumber}"
+            ? $newLoc->formatSpecificCode($shelfLevel, $slotNumber)
             : null;
+
+        $oldFullCode = $oldLoc
+            ? $oldLoc->formatSpecificCode($oldShelfLevel ?: 'L1', $oldSlotNumber ?: '01')
+            : 'HOLDING (Belum Ditempatkan)';
+        $newFullCode = $newLoc
+            ? $newLoc->formatSpecificCode($shelfLevel, $slotNumber)
+            : 'HOLDING (Belum Ditempatkan)';
+
+        $movedQty = 0.0;
+        $fromLocForTx = null;
 
         // Pindahkan saldo dari HOLDING ke rak/lantai/slot baru & bersihkan label HOLDING-TRANSIT
         if (!$oldLocationId && $newLoc) {
             $holdingLoc = Location::where('rack_code', 'HOLDING')->first();
             if ($holdingLoc) {
+                $movedQty = (float) StockBalance::where('component_id', $component->id)
+                    ->where('location_id', $holdingLoc->id)
+                    ->sum('quantity');
+                $fromLocForTx = $holdingLoc->id;
                 StockBalance::where('component_id', $component->id)
                     ->where('location_id', $holdingLoc->id)
                     ->update([
@@ -295,6 +383,8 @@ class ComponentController extends Controller
                 ->where('location_id', $oldLocationId)
                 ->get();
             if ($oldBalances->count() === 1) {
+                $movedQty = (float) $oldBalances->first()->quantity;
+                $fromLocForTx = $oldLocationId;
                 $oldBalances->first()->update([
                     'location_id' => $newLocationId,
                     'shelf_level' => $shelfLevel,
@@ -302,6 +392,41 @@ class ComponentController extends Controller
                     'specific_location_code' => $specificCode,
                 ]);
             }
+        }
+
+        $rackChanged = ((int) $oldLocationId !== (int) $newLocationId) || ($oldFullCode !== $newFullCode);
+        if ($rackChanged) {
+            if ($movedQty > 0 && $newLoc && $fromLocForTx && (int) $fromLocForTx !== (int) $newLocationId && Schema::hasTable('transactions') && Schema::hasTable('transaction_items')) {
+                $tx = Transaction::create([
+                    'transaction_number' => 'TRX-TRF-ED-' . date('YmdHis') . '-' . strtoupper(Str::random(4)),
+                    'type' => 'transfer',
+                    'reference_document' => 'EDIT-KOMPONEN',
+                    'notes' => "Pindah rak via Edit Komponen: {$oldFullCode} -> {$newFullCode}",
+                    'user_id' => auth()->id(),
+                    'transaction_date' => now()->toDateString(),
+                    'status' => 'completed',
+                ]);
+                TransactionItem::create([
+                    'transaction_id' => $tx->id,
+                    'component_id' => $component->id,
+                    'from_location_id' => $fromLocForTx,
+                    'to_location_id' => $newLocationId,
+                    'quantity' => $movedQty,
+                ]);
+            }
+
+            ActivityLogger::component(
+                'rack_moved',
+                "Memindahkan lokasi rak komponen {$component->name} [{$component->part_number}] dari {$oldFullCode} ke {$newFullCode}.",
+                $component,
+                [
+                    'part_number' => $component->part_number,
+                    'from_location' => $oldFullCode,
+                    'to_location' => $newFullCode,
+                    'moved_qty' => $movedQty,
+                    'source' => 'Edit Komponen',
+                ]
+            );
         }
 
         ActivityLogger::component(

@@ -1,14 +1,23 @@
 @php
     $componentItem = $componentItem ?? $masterComponent ?? ($component ?? null);
+    $rawBackUrl = request('back_url');
+    $safeBackUrl = null;
+    if (is_string($rawBackUrl) && $rawBackUrl !== '') {
+        $parsedHost = parse_url($rawBackUrl, PHP_URL_HOST);
+        if (str_starts_with($rawBackUrl, '/') || $parsedHost === request()->getHost()) {
+            $safeBackUrl = $rawBackUrl;
+        }
+    }
+    $backHref = $safeBackUrl ?: route('components.index');
 @endphp
 <x-app-layout>
     <x-slot name="header">
         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 w-full">
             <div class="flex flex-col items-start gap-1 sm:gap-1.5">
                 <div>
-                    <a href="{{ route('components.index') }}" 
+                    <a href="{{ $backHref }}" 
                        class="inline-flex items-center space-x-1.5 px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg text-xs font-bold transition shadow-2xs cursor-pointer shrink-0" 
-                       title="Kembali ke Master Komponen">
+                       title="{{ $safeBackUrl ? 'Kembali ke Halaman Sebelumnya' : 'Kembali ke Master Komponen' }}">
                         <i class="fa-solid fa-arrow-left text-[11px] text-slate-500"></i>
                         <span>Kembali</span>
                     </a>
@@ -311,16 +320,15 @@
                                     <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200">
                                         {{ $componentItem->defaultLocation->display_rack_name }}
                                     </span>
-                                    <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200">
-                                        {{ $componentItem->default_shelf_level ?: 'L1' }}
-                                    </span>
-                                    <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
-                                        Slot {{ $componentItem->default_slot_number ?: '01' }}
-                                    </span>
+                                    @if(!$componentItem->defaultLocation->is_pallet)
+                                        <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200">
+                                            {{ $componentItem->default_shelf_level ?: 'L1' }}
+                                        </span>
+                                        <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                            Slot {{ $componentItem->default_slot_number ?: '01' }}
+                                        </span>
+                                    @endif
                                 </div>
-                                <span class="text-[11px] text-slate-500 mt-1 block">
-                                    {{ $componentItem->defaultLocation->warehouse?->name ?? 'Gedung 1' }} &bull; {{ $componentItem->defaultLocation->zone_name }}
-                                </span>
                             @else
                                 <span class="inline-flex items-center gap-1 text-xs font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded-lg border border-amber-200 mt-1">
                                     <svg class="w-3.5 h-3.5 text-amber-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
@@ -337,54 +345,169 @@
                     </div>
                 </div>
 
-                <!-- Stock Balances Per Rack/Location -->
-                <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-                    <div class="p-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-                        <h3 class="text-xs font-bold uppercase tracking-wider text-slate-700">Rincian Stok Fisik Berdasarkan Rak / Zona HPK</h3>
-                        <span class="text-xs text-slate-500">{{ $componentItem->stockBalances->count() }} Lokasi Terdaftar</span>
+                <!-- Rincian Transaksi Keluar / Masuk (WR & Transaksi Biasa) -->
+                <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden" x-data="{ txLimit: '10' }">
+                    <div class="p-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-700">Rincian Transaksi Keluar / Masuk</h3>
+                            <p class="text-[11px] text-slate-400">Riwayat mutasi stok dari Work Request (WR) maupun Transaksi Komponen reguler</p>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <select x-model="txLimit" class="px-2 py-1 text-[11px] font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer" title="Jumlah baris ditampilkan">
+                                <option value="10">10 Baris</option>
+                                <option value="25">25 Baris</option>
+                                <option value="50">50 Baris</option>
+                                <option value="all">Semua ({{ ($transactionItems ?? collect())->count() }})</option>
+                            </select>
+                            <a href="{{ route('transactions.index', ['search' => $componentItem->part_number]) }}"
+                               class="px-2.5 py-1 bg-white hover:bg-slate-100 text-blue-700 border border-slate-300 rounded-lg text-[11px] font-bold transition inline-flex items-center gap-1">
+                                <span>Riwayat Lengkap</span>
+                                <i class="fa-solid fa-arrow-right text-[10px]"></i>
+                            </a>
+                        </div>
                     </div>
 
-                    <table class="w-full text-left text-xs text-slate-600">
-                        <thead class="bg-slate-50/50 text-[11px] uppercase tracking-wider text-slate-400 font-semibold border-b border-slate-200">
-                            <tr>
-                                <th class="py-3 px-4">Zona & Kode Rak</th>
-                                <th class="py-3 px-4">Deskripsi Area</th>
-                                <th class="py-3 px-4">No. Batch / Lot</th>
-                                <th class="py-3 px-4 text-right">Jumlah Stok</th>
-                            </tr>
-                        </thead>
-                        <tbody class="divide-y divide-slate-100">
-                            @forelse ($componentItem->stockBalances as $sb)
-                                <tr class="hover:bg-slate-50/60 transition">
-                                    <td class="py-3 px-4">
-                                        <span class="font-mono font-bold text-slate-900 block">
-                                            {{ $sb->computed_location_code }}
-                                        </span>
-                                        <div class="flex items-center gap-1 mt-1 text-[10px] font-bold">
-                                            <span class="px-1.5 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200">{{ $sb->location?->display_rack_name ?? '-' }}</span>
-                                            <span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200">{{ $sb->shelf_level ?: 'L1' }}</span>
-                                            <span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">Slot {{ $sb->slot_number ?: '01' }}</span>
-                                        </div>
-                                    </td>
-                                    <td class="py-3 px-4 text-slate-500">
-                                        {{ $sb->location->description ?: $sb->location->zone_name }}
-                                    </td>
-                                    <td class="py-3 px-4 font-mono text-[11px] text-slate-500">
-                                        {{ $sb->batch_lot_number ?: '-' }}
-                                    </td>
-                                    <td class="py-3 px-4 text-right font-bold text-slate-900 text-sm">
-                                        {{ number_format($sb->quantity, 0) }} {{ $componentItem->uom }}
-                                    </td>
-                                </tr>
-                            @empty
+                    <div class="overflow-x-auto max-h-[420px] overflow-y-auto">
+                        <table class="w-full text-left text-xs text-slate-600">
+                            <thead class="sticky top-0 z-10 bg-slate-50 text-[11px] uppercase tracking-wider text-slate-400 font-semibold border-b border-slate-200">
                                 <tr>
-                                    <td colspan="4" class="py-6 text-center text-slate-400">
-                                        Belum ada catatan saldo fisik di rak gudang.
-                                    </td>
+                                    <th class="py-3 px-4">Tanggal &amp; No. Transaksi</th>
+                                    <th class="py-3 px-4">Jenis &amp; Sumber</th>
+                                    <th class="py-3 px-4">Keterangan / Lokasi</th>
+                                    <th class="py-3 px-4">Petugas</th>
+                                    <th class="py-3 px-4 text-right">Jumlah</th>
                                 </tr>
-                            @endforelse
-                        </tbody>
-                    </table>
+                            </thead>
+                            <tbody class="divide-y divide-slate-100">
+                                @forelse ($transactionItems ?? collect() as $ti)
+                                    @php
+                                        $tx = $ti->transaction;
+                                        $channel = $tx?->type_badge ?? ['label' => '-', 'class' => 'bg-slate-100 text-slate-700 border-slate-200', 'icon' => 'fa-circle'];
+                                        $isInbound = $tx?->type === 'inbound';
+                                        $isOutbound = $tx?->type === 'outbound';
+                                    @endphp
+                                    <tr x-show="txLimit === 'all' || {{ $loop->index }} < Number(txLimit)" class="hover:bg-slate-50/60 transition">
+                                        <td class="py-3 px-4 whitespace-nowrap">
+                                            <div class="font-semibold text-slate-800">{{ $tx?->transaction_date?->format('d M Y') ?? '-' }}</div>
+                                            @if($tx)
+                                                <a href="{{ route('transactions.show', $tx) }}" class="font-mono text-[11px] text-blue-600 hover:underline">
+                                                    {{ $tx->transaction_number }}
+                                                </a>
+                                            @endif
+                                        </td>
+                                        <td class="py-3 px-4 whitespace-nowrap">
+                                            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border {{ $channel['class'] }}">
+                                                <i class="fa-solid {{ $channel['icon'] }}"></i>
+                                                <span>{{ $channel['label'] }}</span>
+                                            </span>
+                                            @if($tx?->workRequest)
+                                                <div class="mt-1">
+                                                    <a href="{{ route('work-requests.show', $tx->workRequest) }}" class="font-mono text-[10px] font-bold text-indigo-700 hover:underline">
+                                                        WRI: {{ $tx->workRequest->wri_number }}
+                                                    </a>
+                                                </div>
+                                            @elseif($tx?->reference_document)
+                                                <div class="text-[10px] text-slate-400 mt-0.5 font-mono">Ref: {{ $tx->reference_document }}</div>
+                                            @endif
+                                        </td>
+                                        <td class="py-3 px-4 text-[11px] text-slate-600">
+                                            @if($tx?->type === 'transfer')
+                                                <span>{{ $ti->fromLocation?->full_rack_code ?? '-' }} &rarr; {{ $ti->toLocation?->full_rack_code ?? '-' }}</span>
+                                            @elseif($isInbound)
+                                                <span>Masuk ke: <strong>{{ $ti->toLocation?->full_rack_code ?? 'Gudang' }}</strong></span>
+                                            @elseif($isOutbound)
+                                                <span>Dari: <strong>{{ $ti->fromLocation?->full_rack_code ?? 'Gudang' }}</strong></span>
+                                            @endif
+                                            @if($tx?->notes)
+                                                <div class="text-[10px] text-slate-400 truncate max-w-[220px]" title="{{ $tx->notes }}">{{ $tx->notes }}</div>
+                                            @endif
+                                        </td>
+                                        <td class="py-3 px-4 whitespace-nowrap font-medium text-slate-700">
+                                            {{ $tx?->user?->name ?? '-' }}
+                                        </td>
+                                        <td class="py-3 px-4 text-right font-bold whitespace-nowrap {{ $isInbound ? 'text-emerald-700' : ($isOutbound ? 'text-rose-600' : 'text-blue-700') }}">
+                                            {{ $isInbound ? '+' : ($isOutbound ? '-' : '') }}{{ rtrim(rtrim(number_format((float) $ti->quantity, 2, '.', ''), '0'), '.') }} {{ $componentItem->uom }}
+                                        </td>
+                                    </tr>
+                                @empty
+                                    <tr>
+                                        <td colspan="5" class="py-6 text-center text-slate-400">
+                                            Belum ada riwayat transaksi keluar / masuk untuk komponen ini.
+                                        </td>
+                                    </tr>
+                                @endforelse
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- History Perpindahan Rak -->
+                <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden" x-data="{ moveLimit: '10' }">
+                    <div class="p-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-700">History Perpindahan Rak</h3>
+                            <p class="text-[11px] text-slate-400">Catatan lengkap tanggal, lokasi asal/tujuan, dan user yang memindahkan rak</p>
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <select x-model="moveLimit" class="px-2 py-1 text-[11px] font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer" title="Jumlah baris ditampilkan">
+                                <option value="10">10 Baris</option>
+                                <option value="25">25 Baris</option>
+                                <option value="50">50 Baris</option>
+                                <option value="all">Semua ({{ ($rackMovements ?? collect())->count() }})</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="overflow-x-auto max-h-[420px] overflow-y-auto">
+                        <table class="w-full text-left text-xs text-slate-600">
+                            <thead class="sticky top-0 z-10 bg-slate-50 text-[11px] uppercase tracking-wider text-slate-400 font-semibold border-b border-slate-200">
+                                <tr>
+                                    <th class="py-3 px-4">Tanggal &amp; Waktu</th>
+                                    <th class="py-3 px-4">Dari Rak / Lokasi</th>
+                                    <th class="py-3 px-4">Ke Rak / Lokasi</th>
+                                    <th class="py-3 px-4">Sumber Aksi</th>
+                                    <th class="py-3 px-4">Dipindahkan Oleh (User)</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-slate-100">
+                                @forelse ($rackMovements ?? collect() as $move)
+                                    <tr x-show="moveLimit === 'all' || {{ $loop->index }} < Number(moveLimit)" class="hover:bg-slate-50/60 transition">
+                                        <td class="py-3 px-4 whitespace-nowrap font-medium text-slate-700">
+                                            {{ $move['date_label'] }}
+                                        </td>
+                                        <td class="py-3 px-4 whitespace-nowrap">
+                                            <span class="font-mono text-[11px] px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                                                {{ $move['from_location'] }}
+                                            </span>
+                                        </td>
+                                        <td class="py-3 px-4 whitespace-nowrap">
+                                            <span class="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200">
+                                                {{ $move['to_location'] }}
+                                            </span>
+                                        </td>
+                                        <td class="py-3 px-4 text-[11px] text-slate-600">
+                                            <span>{{ $move['source'] }}</span>
+                                            @if(($move['moved_qty'] ?? 0) > 0)
+                                                <span class="text-[10px] text-slate-400 block">Stok ikut pindah: {{ rtrim(rtrim(number_format((float) $move['moved_qty'], 2, '.', ''), '0'), '.') }} {{ $componentItem->uom }}</span>
+                                            @endif
+                                        </td>
+                                        <td class="py-3 px-4 whitespace-nowrap">
+                                            <span class="font-semibold text-slate-900">{{ $move['user_name'] }}</span>
+                                            @if(!empty($move['user_role']))
+                                                <span class="text-[10px] text-slate-400 uppercase block">{{ str_replace('_', ' ', $move['user_role']) }}</span>
+                                            @endif
+                                        </td>
+                                    </tr>
+                                @empty
+                                    <tr>
+                                        <td colspan="5" class="py-6 text-center text-slate-400">
+                                            Belum ada riwayat perpindahan rak untuk komponen ini.
+                                        </td>
+                                    </tr>
+                                @endforelse
+                            </tbody>
+                        </table>
+                    </div>
                 </div>
 
                 <!-- ECR (Engineering Change Request) History -->
@@ -401,13 +524,16 @@
                         @endcan
                     </div>
 
-                    @if ($componentItem->ecrs->isEmpty())
+                    @php
+                        $ecrsList = $componentItem->relationLoaded('ecrs') ? $componentItem->ecrs : collect();
+                    @endphp
+                    @if ($ecrsList->isEmpty())
                         <div class="p-6 text-center text-slate-400 text-xs">
                             Belum ada riwayat permohonan revisi komponen (ECR) untuk part ini.
                         </div>
                     @else
                         <div class="divide-y divide-slate-100 text-xs">
-                            @foreach ($componentItem->ecrs as $ecr)
+                            @foreach ($ecrsList as $ecr)
                                 <div class="p-4 hover:bg-slate-50/60 transition flex items-center justify-between">
                                     <div>
                                         <div class="flex items-center space-x-2">

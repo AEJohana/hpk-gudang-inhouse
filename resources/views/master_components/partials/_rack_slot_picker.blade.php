@@ -12,12 +12,9 @@
             'rack_code' => $loc->clean_rack_code,
             'full_rack_code' => $loc->full_rack_code,
             'rack_name' => $loc->rack_number ?: $loc->display_rack_name,
-            'zone_code' => $loc->zone_code ?: '1',
-            'zone_name' => $loc->zone_name ?: ('Area ' . ($loc->zone_code ?: '1')),
-            'warehouse_name' => $loc->warehouse?->name ?? 'Gedung 1',
             'total_levels' => max(1, (int) ($loc->total_levels ?: 1)),
             'slots_per_level' => max(1, (int) ($loc->slots_per_level ?: 1)),
-            'storage_type' => $loc->is_pallet ? 'pallet' : 'rack',
+            'storage_type' => $loc->is_pallet ? 'floor' : 'rack',
         ];
     })->values();
 @endphp
@@ -77,7 +74,7 @@
                     <i class="fa-solid fa-layer-group"></i> 1. Pilih Rak (Data Master Gudang)
                 </span>
                 <span class="text-[11px] font-bold text-blue-900" x-show="currentRack()">
-                    <span x-text="currentRack() ? (currentRack().warehouse_name + ' • Area ' + currentRack().zone_code) : ''"></span>
+                    <span x-text="currentRack() ? (currentRack().storage_type === 'floor' ? 'Jenis: Floor' : 'Jenis: Rak') : ''"></span>
                 </span>
             </div>
 
@@ -97,7 +94,7 @@
                         <div class="font-mono font-black text-sm text-blue-950 truncate"
                              x-text="currentRack() ? (currentRack().full_rack_code + ' — ' + currentRack().rack_name) : 'Belum ada rak terdaftar'"></div>
                         <div class="text-[10px] text-blue-700 font-semibold truncate"
-                             x-text="currentRack() ? ('Kapasitas Setting: ' + currentRack().total_levels + ' Lantai × ' + currentRack().slots_per_level + ' Slot (' + currentRack().zone_name + ')') : ''"></div>
+                             x-text="currentRack() ? (currentRack().storage_type === 'floor' ? 'Penyimpanan Area Floor' : ('Kapasitas Setting: ' + currentRack().total_levels + ' Lantai × ' + currentRack().slots_per_level + ' Slot')) : ''"></div>
                     </div>
                     <span class="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-blue-100 text-blue-800 shrink-0"
                           x-show="racks.length > 0"
@@ -114,28 +111,49 @@
                 </button>
             </div>
 
-            <!-- Pencarian & Pilih Cepat Semua Rak Terdaftar -->
-            <div>
-                <input type="text"
-                       x-model="rackSearch"
-                       placeholder="Atau ketik kode / nama rak (misal: R5, BOX-BIRU, Area 2) untuk langsung lompat..."
-                       class="w-full px-3 py-1.5 text-xs border border-blue-200 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none">
-                <div class="flex flex-wrap gap-1.5 mt-2 max-h-28 overflow-y-auto pr-1">
+            <!-- Pencarian Rak Terdaftar (Dropdown Autocomplete Saat Mengetik) -->
+            <div class="relative" @click.away="rackDropdownOpen = false">
+                <div class="relative">
+                    <i class="fa-solid fa-magnifying-glass text-[11px] text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+                    <input type="text"
+                           x-model="rackSearch"
+                           @focus="if (rackSearch.trim().length > 0) rackDropdownOpen = true"
+                           @input="rackDropdownOpen = rackSearch.trim().length > 0"
+                           placeholder="Ketik kode / nama rak (misal: R5, Floor 1)..."
+                           class="w-full pl-8 pr-8 py-1.5 text-xs border border-blue-200 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none">
+                    <button type="button"
+                            x-show="rackSearch.length > 0"
+                            @click="rackSearch = ''; rackDropdownOpen = false"
+                            class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer">
+                        <i class="fa-solid fa-xmark text-xs"></i>
+                    </button>
+                </div>
+
+                <div x-show="rackDropdownOpen && rackSearch.trim().length > 0"
+                     style="display: none;"
+                     class="absolute z-30 w-full mt-1 bg-white border border-slate-200 rounded-xl shadow-lg max-h-48 overflow-y-auto divide-y divide-slate-100">
                     <template x-for="r in filteredRacks()" :key="r.id">
                         <button type="button"
                                 @click="selectRack(r.id)"
-                                :class="String(selectedLocationId) === String(r.id) ? 'bg-blue-600 text-white border-blue-700 shadow-2xs' : 'bg-white text-slate-700 border-blue-200 hover:bg-blue-100'"
-                                class="px-2.5 py-1 rounded-lg border text-[11px] font-mono font-bold transition cursor-pointer">
-                            <span x-text="r.full_rack_code"></span>
-                            <span class="font-sans font-normal opacity-80" x-text="' (' + r.rack_name + ')'"></span>
+                                class="w-full px-3 py-2 text-left text-xs hover:bg-blue-50 transition flex items-center justify-between gap-2 cursor-pointer"
+                                :class="String(selectedLocationId) === String(r.id) ? 'bg-blue-50/80 font-bold text-blue-900' : 'text-slate-700'">
+                            <div class="flex items-center gap-2 min-w-0">
+                                <span class="font-mono font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-900 text-[11px] shrink-0" x-text="r.full_rack_code"></span>
+                                <span class="truncate" x-text="r.rack_name"></span>
+                            </div>
+                            <span class="text-[10px] text-slate-400 shrink-0"
+                                  x-text="r.storage_type === 'floor' ? 'Floor' : (r.total_levels + ' Lantai × ' + r.slots_per_level + ' Slot')"></span>
                         </button>
                     </template>
+                    <div x-show="filteredRacks().length === 0" class="px-3 py-3 text-center text-[11px] text-slate-400">
+                        Tidak ada rak yang cocok dengan pencarian.
+                    </div>
                 </div>
             </div>
         </div>
 
-        <!-- 2. LANTAI (UNGU) & 3. SLOT (HIJAU) — NAIK-TURUN BEBAS + PEMBEDA WARNA -->
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <!-- 2. LANTAI (UNGU) & 3. SLOT (HIJAU) — HANYA UNTUK JENIS RAK -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3" x-show="!currentRack() || currentRack().storage_type !== 'floor'">
             <!-- LANTAI -->
             <div class="p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-200">
                 <div class="flex items-center justify-between mb-2">
@@ -203,17 +221,19 @@
             </div>
         </div>
 
-        <!-- 4. LIVE PREVIEW ALAMAT LENGKAP DENGAN WARNA PEMBEDA -->
+        <!-- 4. LIVE PREVIEW ALAMAT LENGKAP -->
         <div class="p-3 rounded-xl bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2 text-xs">
             <span class="text-slate-300 font-semibold">Alamat Lengkap Terbentuk (Label QR &amp; Stok):</span>
             <div class="flex items-center gap-1.5 font-mono font-black">
-                <span class="px-2 py-0.5 rounded bg-slate-700 text-slate-100" x-text="currentRack() ? currentRack().zone_code : '1'"></span>
-                <span>-</span>
                 <span class="px-2 py-0.5 rounded bg-blue-600 text-white" x-text="currentRack() ? currentRack().rack_code : 'R1'"></span>
-                <span>-</span>
-                <span class="px-2 py-0.5 rounded bg-indigo-600 text-white" x-text="'L' + (levelNum || 1)"></span>
-                <span>-</span>
-                <span class="px-2 py-0.5 rounded bg-emerald-600 text-white" x-text="formatSlot(slotNum || 1)"></span>
+                <template x-if="!currentRack() || currentRack().storage_type !== 'floor'">
+                    <div class="inline-flex items-center gap-1.5">
+                        <span>-</span>
+                        <span class="px-2 py-0.5 rounded bg-indigo-600 text-white" x-text="'L' + (levelNum || 1)"></span>
+                        <span>-</span>
+                        <span class="px-2 py-0.5 rounded bg-emerald-600 text-white" x-text="formatSlot(slotNum || 1)"></span>
+                    </div>
+                </template>
                 <span class="ms-2 text-amber-300" x-text="'(' + fullPreviewCode() + ')'"></span>
             </div>
         </div>
@@ -231,6 +251,7 @@
             levelNum: Math.max(1, Number(config.initialLevelNum || 1)),
             slotNum: Math.max(1, Number(config.initialSlotNum || 1)),
             rackSearch: '',
+            rackDropdownOpen: false,
 
             setAllocated(val) {
                 this.isAllocated = Boolean(val);
@@ -251,6 +272,8 @@
 
             selectRack(id) {
                 this.selectedLocationId = String(id);
+                this.rackSearch = '';
+                this.rackDropdownOpen = false;
             },
 
             stepRack(delta) {
@@ -265,9 +288,7 @@
                 if (!q) return this.racks;
                 return this.racks.filter(r =>
                     (r.full_rack_code || '').toLowerCase().includes(q) ||
-                    (r.rack_name || '').toLowerCase().includes(q) ||
-                    (r.zone_name || '').toLowerCase().includes(q) ||
-                    (r.warehouse_name || '').toLowerCase().includes(q)
+                    (r.rack_name || '').toLowerCase().includes(q)
                 );
             },
 
@@ -287,7 +308,10 @@
             fullPreviewCode() {
                 const rack = this.currentRack();
                 if (!rack) return '-';
-                return `${rack.zone_code}-${rack.rack_code}-L${Math.max(1, Number(this.levelNum || 1))}-${this.formatSlot(this.slotNum)}`;
+                if (rack.storage_type === 'floor') {
+                    return rack.rack_code;
+                }
+                return `${rack.rack_code}-L${Math.max(1, Number(this.levelNum || 1))}-${this.formatSlot(this.slotNum)}`;
             }
         };
     }
