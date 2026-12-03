@@ -78,7 +78,14 @@ class LocationMasterController extends Controller
         }
 
         $levels = $storageType === 'floor' ? 1 : (int) $validated['total_levels'];
-        $slots = $storageType === 'floor' ? 1 : (int) $validated['slots_per_level'];
+        $defaultSlots = $storageType === 'floor' ? 1 : (int) $validated['slots_per_level'];
+        [$levelSlotsConfig, $slots, $totalSlotsCount, $description] = $this->resolveLevelSlotsPayload(
+            $validated,
+            $storageType,
+            $rackNumber,
+            $levels,
+            $defaultSlots
+        );
 
         $location = Location::create([
             'warehouse_id' => $warehouse->id,
@@ -94,10 +101,9 @@ class LocationMasterController extends Controller
                 : ($levels > 1 ? "Lantai 1-{$levels}" : 'Lantai 1'),
             'total_levels' => $levels,
             'slots_per_level' => $slots,
-            'description' => $storageType === 'floor'
-                ? $rackNumber
-                : "{$rackNumber} ({$levels} Lantai × {$slots} Slot)",
-            'max_capacity' => max(20, $levels * $slots * 2),
+            'level_slots_config' => $levelSlotsConfig,
+            'description' => $description,
+            'max_capacity' => max(20, $totalSlotsCount * 2),
             'grid_x' => 1,
             'grid_y' => 1,
             'grid_w' => 1,
@@ -217,7 +223,14 @@ class LocationMasterController extends Controller
         }
 
         $levels = $storageType === 'floor' ? 1 : (int) $validated['total_levels'];
-        $slots = $storageType === 'floor' ? 1 : (int) $validated['slots_per_level'];
+        $defaultSlots = $storageType === 'floor' ? 1 : (int) $validated['slots_per_level'];
+        [$levelSlotsConfig, $slots, $totalSlotsCount, $description] = $this->resolveLevelSlotsPayload(
+            $validated,
+            $storageType,
+            $rackNumber,
+            $levels,
+            $defaultSlots
+        );
 
         $location->update([
             'aisle' => null,
@@ -229,10 +242,9 @@ class LocationMasterController extends Controller
                 : ($levels > 1 ? "Lantai 1-{$levels}" : 'Lantai 1'),
             'total_levels' => $levels,
             'slots_per_level' => $slots,
-            'description' => $storageType === 'floor'
-                ? $rackNumber
-                : "{$rackNumber} ({$levels} Lantai × {$slots} Slot)",
-            'max_capacity' => max(20, $levels * $slots * 2),
+            'level_slots_config' => $levelSlotsConfig,
+            'description' => $description,
+            'max_capacity' => max(20, $totalSlotsCount * 2),
         ]);
 
         Cache::forget('dashboard_kpi_metrics');
@@ -299,13 +311,63 @@ class LocationMasterController extends Controller
             'rack_number_seq' => 'required|integer|min:1',
             'total_levels' => 'required_if:storage_type,rack|nullable|integer|min:1',
             'slots_per_level' => 'required_if:storage_type,rack|nullable|integer|min:1',
+            'use_custom_level_slots' => 'nullable|boolean',
+            'level_slots' => 'nullable|array',
+            'level_slots.*' => 'nullable|integer|min:1',
         ], [
             'storage_type.required' => 'Jenis penyimpanan wajib dipilih.',
             'rack_number_seq.required' => 'Nomor urut Rak / Floor wajib diisi.',
             'rack_number_seq.min' => 'Nomor urut Rak / Floor minimal 1.',
             'total_levels.min' => 'Jumlah lantai minimal 1.',
             'slots_per_level.min' => 'Jumlah slot per lantai minimal 1.',
+            'level_slots.*.min' => 'Jumlah slot pada setiap lantai minimal 1.',
         ]);
+    }
+
+    /**
+     * Resolve uniform or per-level slot configuration and capacity summary.
+     *
+     * @return array{0: array<string, int>|null, 1: int, 2: int, 3: string}
+     */
+    private function resolveLevelSlotsPayload(
+        array $validated,
+        string $storageType,
+        string $rackNumber,
+        int $levels,
+        int $defaultSlots
+    ): array {
+        if ($storageType === 'floor') {
+            return [null, 1, 1, $rackNumber];
+        }
+
+        $useCustom = !empty($validated['use_custom_level_slots']);
+        if (!$useCustom) {
+            return [
+                null,
+                $defaultSlots,
+                $levels * $defaultSlots,
+                "{$rackNumber} ({$levels} Lantai × {$defaultSlots} Slot)",
+            ];
+        }
+
+        $rawLevelSlots = $validated['level_slots'] ?? [];
+        $config = [];
+        $summaryParts = [];
+
+        for ($lvl = 1; $lvl <= $levels; $lvl++) {
+            $val = isset($rawLevelSlots[$lvl])
+                ? (int) $rawLevelSlots[$lvl]
+                : (isset($rawLevelSlots[(string) $lvl]) ? (int) $rawLevelSlots[(string) $lvl] : $defaultSlots);
+            $val = max(1, $val);
+            $config[(string) $lvl] = $val;
+            $summaryParts[] = "L{$lvl}:{$val}";
+        }
+
+        $maxSlots = max($config);
+        $totalSlots = array_sum($config);
+        $description = "{$rackNumber} ({$levels} Lantai • " . implode(', ', $summaryParts) . ')';
+
+        return [$config, $maxSlots, $totalSlots, $description];
     }
 
     /**

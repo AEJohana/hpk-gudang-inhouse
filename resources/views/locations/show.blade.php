@@ -100,6 +100,15 @@
                     <span class="font-black text-slate-900 text-sm mt-0.5 block">
                         @if($location->is_pallet)
                             -
+                        @elseif(is_array($location->level_slots_config) && count($location->level_slots_config) > 0)
+                            @php
+                                $lvlTotal = max(1, (int) ($location->total_levels ?? 1));
+                                $perLevelSummary = [];
+                                for ($li = 1; $li <= $lvlTotal; $li++) {
+                                    $perLevelSummary[] = "L{$li}:" . $location->getSlotsForLevel($li);
+                                }
+                            @endphp
+                            <span class="text-xs font-mono">{{ implode(' • ', $perLevelSummary) }}</span>
                         @else
                             {{ max(1, (int) ($location->slots_per_level ?? 1)) }} Slot (01–{{ str_pad((string) max(1, (int) ($location->slots_per_level ?? 1)), 2, '0', STR_PAD_LEFT) }})
                         @endif

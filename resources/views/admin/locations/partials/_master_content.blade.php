@@ -100,6 +100,7 @@
                                     'rack_number_seq' => $isSeq ? (int) $numMatch[1] : 1,
                                     'total_levels' => max(1, (int) ($loc->total_levels ?: 1)),
                                     'slots_per_level' => max(1, (int) ($loc->slots_per_level ?: 1)),
+                                    'level_slots_config' => is_array($loc->level_slots_config) ? $loc->level_slots_config : null,
                                     'description' => (string) ($loc->description ?? ''),
                                     'is_holding' => $isHolding,
                                 ];
@@ -132,13 +133,25 @@
                                     @elseif($isFloor)
                                         <span class="text-[11px] text-slate-600 font-semibold">Area Lantai (Tanpa Lantai/Slot)</span>
                                     @else
-                                        <div class="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">
+                                        @php
+                                            $totalLvl = max(1, (int) ($loc->total_levels ?? 1));
+                                            $hasCustomSlots = is_array($loc->level_slots_config) && count($loc->level_slots_config) > 0;
+                                        @endphp
+                                        <div class="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-slate-700">
                                             <span class="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200">
-                                                {{ max(1, (int) ($loc->total_levels ?? 1)) }} Lantai (L1–L{{ max(1, (int) ($loc->total_levels ?? 1)) }})
+                                                {{ $totalLvl }} Lantai (L1–L{{ $totalLvl }})
                                             </span>
-                                            <span class="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200">
-                                                {{ max(1, (int) ($loc->slots_per_level ?? 1)) }} Slot
-                                            </span>
+                                            @if($hasCustomSlots)
+                                                @for($lvlIdx = 1; $lvlIdx <= $totalLvl; $lvlIdx++)
+                                                    <span class="px-1.5 py-0.5 rounded-md bg-indigo-50 text-indigo-800 border border-indigo-200 font-mono text-[10px]">
+                                                        L{{ $lvlIdx }}:{{ $loc->getSlotsForLevel($lvlIdx) }}
+                                                    </span>
+                                                @endfor
+                                            @else
+                                                <span class="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200">
+                                                    {{ max(1, (int) ($loc->slots_per_level ?? 1)) }} Slot
+                                                </span>
+                                            @endif
                                         </div>
                                     @endif
                                 </td>
@@ -288,31 +301,77 @@
                     </div>
 
                     <!-- Jumlah Lantai & Slot per Lantai (Hanya tampil jika Jenis = Rak) -->
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3" x-show="form.storage_type === 'rack'">
-                        <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-                            <span class="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-2">Jumlah Lantai (L)</span>
-                            <div class="flex items-center gap-2">
-                                <button type="button" @click="stepValue('total_levels', -1)"
-                                        class="w-9 h-9 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-bold cursor-pointer">-</button>
-                                <input type="number" name="total_levels" x-model.number="form.total_levels" min="1" step="1" :required="form.storage_type === 'rack'"
-                                       class="w-full py-2 text-center font-mono font-bold text-sm border border-slate-300 rounded-xl bg-white text-slate-900 focus:ring-2 focus:ring-slate-400 focus:outline-none">
-                                <button type="button" @click="stepValue('total_levels', 1)"
-                                        class="w-9 h-9 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-bold cursor-pointer">+</button>
+                    <div class="space-y-3" x-show="form.storage_type === 'rack'">
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                                <span class="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-2">Jumlah Lantai (L)</span>
+                                <div class="flex items-center gap-2">
+                                    <button type="button" @click="stepValue('total_levels', -1)"
+                                            class="w-9 h-9 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-bold cursor-pointer">-</button>
+                                    <input type="number" name="total_levels" x-model.number="form.total_levels" @input="syncLevelSlots()" min="1" step="1" :required="form.storage_type === 'rack'"
+                                           class="w-full py-2 text-center font-mono font-bold text-sm border border-slate-300 rounded-xl bg-white text-slate-900 focus:ring-2 focus:ring-slate-400 focus:outline-none">
+                                    <button type="button" @click="stepValue('total_levels', 1)"
+                                            class="w-9 h-9 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-bold cursor-pointer">+</button>
+                                </div>
+                                <p class="text-[10px] text-slate-500 mt-1.5 font-medium" x-text="'Rentang: L1 s/d L' + (form.total_levels || 1)"></p>
                             </div>
-                            <p class="text-[10px] text-slate-500 mt-1.5 font-medium" x-text="'Rentang: L1 s/d L' + (form.total_levels || 1)"></p>
+
+                            <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                                <span class="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-2"
+                                      x-text="form.use_custom_level_slots ? 'Slot Default Lantai Baru' : 'Slot per Lantai'"></span>
+                                <div class="flex items-center gap-2">
+                                    <button type="button" @click="stepValue('slots_per_level', -1)"
+                                            class="w-9 h-9 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-bold cursor-pointer">-</button>
+                                    <input type="number" name="slots_per_level" x-model.number="form.slots_per_level" min="1" step="1" :required="form.storage_type === 'rack'"
+                                           class="w-full py-2 text-center font-mono font-bold text-sm border border-slate-300 rounded-xl bg-white text-slate-900 focus:ring-2 focus:ring-slate-400 focus:outline-none">
+                                    <button type="button" @click="stepValue('slots_per_level', 1)"
+                                            class="w-9 h-9 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-bold cursor-pointer">+</button>
+                                </div>
+                                <p class="text-[10px] text-slate-500 mt-1.5 font-medium" x-text="'Slot: 01 s/d ' + String(form.slots_per_level || 1).padStart(2, '0')"></p>
+                            </div>
                         </div>
 
-                        <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-                            <span class="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-2">Slot per Lantai</span>
-                            <div class="flex items-center gap-2">
-                                <button type="button" @click="stepValue('slots_per_level', -1)"
-                                        class="w-9 h-9 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-bold cursor-pointer">-</button>
-                                <input type="number" name="slots_per_level" x-model.number="form.slots_per_level" min="1" step="1" :required="form.storage_type === 'rack'"
-                                       class="w-full py-2 text-center font-mono font-bold text-sm border border-slate-300 rounded-xl bg-white text-slate-900 focus:ring-2 focus:ring-slate-400 focus:outline-none">
-                                <button type="button" @click="stepValue('slots_per_level', 1)"
-                                        class="w-9 h-9 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-bold cursor-pointer">+</button>
+                        <!-- Toggle Pengaturan Slot Berbeda per Lantai -->
+                        <div class="p-3.5 rounded-xl border transition"
+                             :class="form.use_custom_level_slots ? 'bg-indigo-50/70 border-indigo-200' : 'bg-slate-50 border-slate-200'">
+                            <label class="flex items-center justify-between gap-3 cursor-pointer">
+                                <div>
+                                    <span class="block text-xs font-bold text-slate-800">Atur Slot Berbeda per Lantai</span>
+                                    <span class="block text-[11px] text-slate-500">Aktifkan bila setiap lantai (L1, L2, dst.) memiliki jumlah kolom/slot yang tidak sama rata.</span>
+                                </div>
+                                <input type="checkbox"
+                                       name="use_custom_level_slots"
+                                       value="1"
+                                       x-model="form.use_custom_level_slots"
+                                       @change="if (form.use_custom_level_slots) syncLevelSlots()"
+                                       class="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0">
+                            </label>
+
+                            <div x-show="form.use_custom_level_slots" class="mt-3 pt-3 border-t border-indigo-200/80 space-y-2 max-h-52 overflow-y-auto pr-1">
+                                <template x-for="lvl in levelRange()" :key="'lvl-slot-' + lvl">
+                                    <div class="flex items-center justify-between gap-3 bg-white px-3 py-2 rounded-xl border border-indigo-200">
+                                        <div class="flex items-center gap-2">
+                                            <span class="px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-900 font-mono font-bold text-xs" x-text="'L' + lvl"></span>
+                                            <span class="text-xs font-semibold text-slate-700" x-text="'Lantai ' + lvl"></span>
+                                        </div>
+                                        <div class="flex items-center gap-1.5">
+                                            <button type="button" @click="stepLevelSlot(lvl, -1)"
+                                                    class="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm cursor-pointer">-</button>
+                                            <input type="number"
+                                                   :name="'level_slots[' + lvl + ']'"
+                                                   x-model.number="form.level_slots[lvl]"
+                                                   min="1"
+                                                   step="1"
+                                                   :required="form.storage_type === 'rack' && form.use_custom_level_slots"
+                                                   class="w-16 py-1 text-center font-mono font-bold text-xs border border-slate-300 rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-indigo-400 focus:outline-none">
+                                            <button type="button" @click="stepLevelSlot(lvl, 1)"
+                                                    class="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm cursor-pointer">+</button>
+                                            <span class="text-[11px] font-mono text-slate-500 w-16 text-right"
+                                                  x-text="'01–' + String(Math.max(1, Number(form.level_slots[lvl] || 1))).padStart(2, '0')"></span>
+                                        </div>
+                                    </div>
+                                </template>
                             </div>
-                            <p class="text-[10px] text-slate-500 mt-1.5 font-medium" x-text="'Slot: 01 s/d ' + String(form.slots_per_level || 1).padStart(2, '0')"></p>
                         </div>
                     </div>
 
@@ -352,6 +411,8 @@
                 rack_number_seq: 1,
                 total_levels: 4,
                 slots_per_level: 10,
+                use_custom_level_slots: false,
+                level_slots: {},
                 description: '',
                 is_holding: false,
             },
@@ -365,21 +426,39 @@
                     rack_number_seq: this.nextRackNumber,
                     total_levels: 4,
                     slots_per_level: 10,
+                    use_custom_level_slots: false,
+                    level_slots: {},
                     description: '',
                     is_holding: false,
                 };
+                this.syncLevelSlots();
                 this.modalOpen = true;
             },
 
             openEditModal(payload) {
                 this.isEditing = true;
                 this.formAction = `${this.baseUrl}/${payload.id}`;
+                const totalLevels = Math.max(1, Number(payload.total_levels || 1));
+                const defaultSlots = Math.max(1, Number(payload.slots_per_level || 1));
+                const cfg = payload.level_slots_config && typeof payload.level_slots_config === 'object'
+                    ? payload.level_slots_config
+                    : null;
+                const hasCustom = Boolean(cfg && Object.keys(cfg).length > 0);
+                const levelSlots = {};
+
+                for (let lvl = 1; lvl <= totalLevels; lvl++) {
+                    const raw = cfg ? (cfg[lvl] ?? cfg[String(lvl)] ?? cfg['L' + lvl]) : null;
+                    levelSlots[lvl] = Math.max(1, Number(raw || defaultSlots));
+                }
+
                 this.form = {
                     id: payload.id,
                     storage_type: payload.storage_type || 'rack',
                     rack_number_seq: Number(payload.rack_number_seq || 1),
-                    total_levels: Number(payload.total_levels || 1),
-                    slots_per_level: Number(payload.slots_per_level || 1),
+                    total_levels: totalLevels,
+                    slots_per_level: defaultSlots,
+                    use_custom_level_slots: hasCustom,
+                    level_slots: levelSlots,
                     description: payload.description || '',
                     is_holding: Boolean(payload.is_holding),
                 };
@@ -409,13 +488,46 @@
                     return code;
                 }
                 const maxL = Math.max(1, Number(this.form.total_levels || 1));
+                if (this.form.use_custom_level_slots) {
+                    const parts = [];
+                    for (let lvl = 1; lvl <= maxL; lvl++) {
+                        const s = String(Math.max(1, Number(this.form.level_slots[lvl] || this.form.slots_per_level || 1))).padStart(2, '0');
+                        parts.push(`L${lvl}:01–${s}`);
+                    }
+                    return `${code} (${parts.join(' | ')})`;
+                }
                 const maxS = String(Math.max(1, Number(this.form.slots_per_level || 1))).padStart(2, '0');
                 return `${code}-L1-01 s/d ${code}-L${maxL}-${maxS}`;
+            },
+
+            levelRange() {
+                const maxL = Math.max(1, Number(this.form.total_levels || 1));
+                return Array.from({ length: maxL }, (_, idx) => idx + 1);
+            },
+
+            syncLevelSlots() {
+                const maxL = Math.max(1, Number(this.form.total_levels || 1));
+                const defaultSlots = Math.max(1, Number(this.form.slots_per_level || 1));
+                const next = { ...(this.form.level_slots || {}) };
+                for (let lvl = 1; lvl <= maxL; lvl++) {
+                    if (!next[lvl] || Number(next[lvl]) < 1) {
+                        next[lvl] = defaultSlots;
+                    }
+                }
+                this.form.level_slots = next;
+            },
+
+            stepLevelSlot(lvl, delta) {
+                const current = Number((this.form.level_slots && this.form.level_slots[lvl]) || this.form.slots_per_level || 1);
+                this.form.level_slots[lvl] = Math.max(1, current + delta);
             },
 
             stepValue(field, delta) {
                 const current = Number(this.form[field] || 1);
                 this.form[field] = Math.max(1, current + delta);
+                if (field === 'total_levels') {
+                    this.syncLevelSlots();
+                }
             },
         };
     }

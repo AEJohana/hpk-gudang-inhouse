@@ -14,6 +14,7 @@
             'rack_name' => $loc->rack_number ?: $loc->display_rack_name,
             'total_levels' => max(1, (int) ($loc->total_levels ?: 1)),
             'slots_per_level' => max(1, (int) ($loc->slots_per_level ?: 1)),
+            'level_slots_config' => is_array($loc->level_slots_config) ? $loc->level_slots_config : null,
             'storage_type' => $loc->is_pallet ? 'floor' : 'rack',
         ];
     })->values();
@@ -194,7 +195,7 @@
                         <i class="fa-solid fa-grip"></i> 3. Nomor Slot
                     </span>
                     <span class="text-[10px] font-bold text-emerald-700"
-                          x-text="currentRack() ? ('Rak ini: 01–' + formatSlot(currentRack().slots_per_level)) : ''"></span>
+                          x-text="currentRack() ? ('L' + levelNum + ': 01–' + formatSlot(currentLevelMaxSlots())) : ''"></span>
                 </div>
                 <div class="flex items-center gap-2">
                     <button type="button"
@@ -213,10 +214,10 @@
                             @click="stepSlot(1)"
                             class="w-10 h-9 rounded-xl bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 font-black text-base cursor-pointer">+</button>
                 </div>
-                <p x-show="currentRack() && slotNum > currentRack().slots_per_level"
+                <p x-show="currentRack() && slotNum > currentLevelMaxSlots()"
                    style="display: none;"
                    class="text-[10px] text-amber-800 font-semibold mt-1.5">
-                    Catatan: Melebihi batas setting rak (Slot <span x-text="formatSlot(currentRack().slots_per_level)"></span>), tetap diperbolehkan bila memang dipakai.
+                    Catatan: Melebihi batas setting L<span x-text="levelNum"></span> (Slot <span x-text="formatSlot(currentLevelMaxSlots())"></span>), tetap diperbolehkan bila memang dipakai.
                 </p>
             </div>
         </div>
@@ -268,6 +269,20 @@
             currentRack() {
                 if (this.racks.length === 0) return null;
                 return this.racks[this.currentRackIndex()] || this.racks[0];
+            },
+
+            currentLevelMaxSlots() {
+                const rack = this.currentRack();
+                if (!rack) return 1;
+                const lvl = Math.max(1, Number(this.levelNum || 1));
+                const cfg = rack.level_slots_config;
+                if (cfg && typeof cfg === 'object') {
+                    const custom = cfg[lvl] ?? cfg[String(lvl)] ?? cfg['L' + lvl];
+                    if (custom) {
+                        return Math.max(1, Number(custom));
+                    }
+                }
+                return Math.max(1, Number(rack.slots_per_level || 1));
             },
 
             selectRack(id) {
