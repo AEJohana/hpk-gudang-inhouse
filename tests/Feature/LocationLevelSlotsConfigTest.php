@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Location;
+use App\Models\StockBalance;
 use App\Models\User;
 use App\Models\Warehouse;
 use App\Models\Zone;
@@ -241,5 +242,61 @@ class LocationLevelSlotsConfigTest extends TestCase
         $this->assertNull($location->level_slots_config);
         $this->assertSame(6, $location->getSlotsForLevel(1));
         $this->assertSame(6, $location->getSlotsForLevel(2));
+    }
+
+    public function test_index_renders_kpi_unique_slot_occupancy_and_filters(): void
+    {
+        $rackWithDuplicateSlotBatch = Location::create([
+            'warehouse_id' => $this->warehouse->id,
+            'zone_id' => $this->zone->id,
+            'rack_number' => 'Rak 1',
+            'storage_type' => 'rack',
+            'rack_code' => 'R1',
+            'total_levels' => 2,
+            'slots_per_level' => 2, // Total 4 slots
+        ]);
+
+        $emptyRack = Location::create([
+            'warehouse_id' => $this->warehouse->id,
+            'zone_id' => $this->zone->id,
+            'rack_number' => 'Rak 2',
+            'storage_type' => 'rack',
+            'rack_code' => 'R2',
+            'total_levels' => 2,
+            'slots_per_level' => 3, // Total 6 slots
+        ]);
+
+        // Two stock rows in the SAME slot R1-L1-01 should count as 1 unique occupied slot (25%), not 2 (50%)
+        StockBalance::create([
+            'component_id' => 1,
+            'location_id' => $rackWithDuplicateSlotBatch->id,
+            'quantity' => 5,
+            'shelf_level' => 'L1',
+            'slot_number' => '01',
+            'specific_location_code' => 'R1-L1-01',
+        ]);
+        StockBalance::create([
+            'component_id' => 2,
+            'location_id' => $rackWithDuplicateSlotBatch->id,
+            'quantity' => 3,
+            'shelf_level' => 'L1',
+            'slot_number' => '01',
+            'specific_location_code' => 'R1-L1-01',
+        ]);
+
+        $response = $this->actingAs($this->authorizedUser)
+            ->get(route('locations-master.index'));
+
+        $response->assertStatus(200);
+        $response->assertSee('Okupansi Slot Rak');
+        $response->assertSee('1 / 4 Slot Terisi');
+        $response->assertSee('25%');
+
+        $emptyResponse = $this->actingAs($this->authorizedUser)
+            ->get(route('locations-master.index', ['storage_type' => 'empty']));
+
+        $emptyResponse->assertStatus(200);
+        $emptyResponse->assertSee('Rak 2');
+        $emptyResponse->assertDontSee('1 / 4 Slot Terisi');
     }
 }

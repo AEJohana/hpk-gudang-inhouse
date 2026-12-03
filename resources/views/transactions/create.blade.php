@@ -195,14 +195,25 @@
                 </div>
 
                 <!-- 6. RAK PENYIMPANAN (ADAPTIF) -->
-                <div>
+                <div class="space-y-2.5">
                     <template x-if="txType === 'outbound' || txType === 'transfer'">
                         <div>
-                            <label class="block text-xs font-medium text-slate-700 mb-1">Ambil dari Rak</label>
-                            <select x-model="fromLocId" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-1 focus:ring-slate-900 text-slate-800 font-normal">
-                                <option value="">-- Tidak Ada Rak Terdaftar --</option>
+                            <div class="flex items-center justify-between mb-1">
+                                <label class="block text-xs font-medium text-slate-700">Ambil dari Rak</label>
+                                <template x-if="selectedComp">
+                                    <span class="text-[11px] font-bold px-2 py-0.5 rounded-md border"
+                                          :class="availableStockAtOrigin() > 0 ? 'bg-blue-50 text-blue-800 border-blue-200' : 'bg-rose-50 text-rose-700 border-rose-200'">
+                                        Tersedia di rak: <span x-text="availableStockAtOrigin() + ' ' + (selectedComp.uom || 'PCS')"></span>
+                                    </span>
+                                </template>
+                            </div>
+                            <select x-model="fromLocId"
+                                    @change="onFromLocationChange()"
+                                    class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-1 focus:ring-slate-900 text-slate-800 font-normal">
+                                <option value="">-- Otomatis dari Rak Utama --</option>
                                 @foreach ($locations as $loc)
-                                    <option value="{{ $loc->id }}">{{ $loc->full_location_code }} ({{ $loc->zone_name }})</option>
+                                    <option value="{{ $loc->id }}"
+                                            x-text="@js($loc->full_location_code . ' (' . $loc->zone_name . ')') + (selectedComp ? (' — Stok: ' + locationStockQty({{ $loc->id }})) : '')"></option>
                                 @endforeach
                             </select>
                         </div>
@@ -219,6 +230,23 @@
                             </select>
                         </div>
                     </template>
+
+                    <!-- Opsi Khusus Transfer Rak: Pindah Rak Sepenuhnya -->
+                    <template x-if="txType === 'transfer'">
+                        <label class="flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition"
+                               :class="fullRelocation ? 'bg-blue-50 border-blue-300 ring-1 ring-blue-300' : 'bg-slate-50 border-slate-200 hover:bg-slate-100/70'">
+                            <input type="checkbox"
+                                   x-model="fullRelocation"
+                                   @change="onFullRelocationToggle()"
+                                   class="mt-0.5 w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer shrink-0">
+                            <div class="text-xs">
+                                <span class="font-bold text-slate-900 block">Pindah Rak Sepenuhnya</span>
+                                <span class="text-[11px] text-slate-600 leading-snug block mt-0.5">
+                                    Otomatis memindahkan seluruh stok (Max Qty), membersihkan komponen dari rak lama, dan memperbarui alamat utama ke rak tujuan (riwayat tetap tersimpan).
+                                </span>
+                            </div>
+                        </label>
+                    </template>
                 </div>
 
                 <!-- 7. JUMLAH BARANG (QTY) - BILANGAN BULAT MURNI (INTEGER) -->
@@ -229,24 +257,41 @@
                     </div>
                     <div class="flex items-center space-x-2">
                         <button type="button" 
-                                @click="itemQty = Math.max(1, (parseInt(itemQty, 10) || 1) - 1)" 
-                                class="w-10 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm flex items-center justify-center border border-slate-200 transition active:scale-95 cursor-pointer">
+                                @click="stepQty(-1)"
+                                :disabled="txType === 'transfer' && fullRelocation"
+                                class="w-10 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm flex items-center justify-center border border-slate-200 transition active:scale-95 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
                             -
                         </button>
                         <input type="number" 
                                step="1" 
-                               min="1" 
+                               min="1"
+                               :max="isStockLimited() && selectedComp ? availableStockAtOrigin() : null"
+                               :readonly="txType === 'transfer' && fullRelocation"
                                placeholder="0"
                                x-model="itemQty" 
-                               @input="if (itemQty !== '' && itemQty !== null) { const n = Math.floor(Number(itemQty)); itemQty = (!isNaN(n) && n >= 1) ? n : ''; }"
+                               @input="onQtyInput()"
                                inputmode="numeric" 
-                               class="w-full px-3 py-2 text-sm font-semibold text-center border border-slate-300 rounded-xl focus:ring-1 focus:ring-slate-900 focus:outline-none text-slate-900">
+                               class="w-full px-3 py-2 text-sm font-semibold text-center border border-slate-300 rounded-xl focus:ring-1 focus:ring-slate-900 focus:outline-none text-slate-900 read-only:bg-blue-50/70 read-only:text-blue-950">
                         <button type="button" 
-                                @click="itemQty = (parseInt(itemQty, 10) || 0) + 1" 
-                                class="w-10 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm flex items-center justify-center border border-slate-200 transition active:scale-95 cursor-pointer">
+                                @click="stepQty(1)"
+                                :disabled="(txType === 'transfer' && fullRelocation) || (isStockLimited() && selectedComp && (parseInt(itemQty, 10) || 0) >= availableStockAtOrigin())"
+                                class="w-10 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm flex items-center justify-center border border-slate-200 transition active:scale-95 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
                             +
                         </button>
+                        <button type="button"
+                                x-show="isStockLimited() && selectedComp"
+                                @click="setMaxQty()"
+                                :disabled="!selectedComp || availableStockAtOrigin() <= 0"
+                                title="Isi otomatis sesuai stok maksimal yang tersedia di rak asal"
+                                class="px-3 h-9 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 font-extrabold text-xs transition shrink-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
+                            Max
+                        </button>
                     </div>
+                    <p x-show="isStockLimited() && selectedComp && availableStockAtOrigin() <= 0"
+                       style="display: none;"
+                       class="mt-1.5 text-[11px] font-semibold text-rose-600">
+                        Stok di rak asal kosong (0). Pilih rak lain yang memiliki stok atau lakukan Barang Masuk terlebih dahulu.
+                    </p>
                 </div>
 
                 <!-- 8. TANGGAL REALTIME & CATATAN OPSIONAL (COLLAPSIBLE) -->
@@ -317,6 +362,7 @@
                         <input type="hidden" name="items[0][quantity]" :value="itemQty">
                         <input type="hidden" name="items[0][from_location_id]" :value="(txType === 'inbound') ? '' : (fromLocId || '')">
                         <input type="hidden" name="items[0][to_location_id]" :value="(txType === 'outbound') ? '' : (toLocId || '')">
+                        <input type="hidden" name="items[0][full_relocation]" :value="(txType === 'transfer' && fullRelocation) ? 1 : 0">
                     </div>
                 </template>
 
@@ -327,6 +373,7 @@
                         <input type="hidden" :name="'items[' + idx + '][quantity]'" :value="item.quantity">
                         <input type="hidden" :name="'items[' + idx + '][from_location_id]'" :value="item.from_location_id || ''">
                         <input type="hidden" :name="'items[' + idx + '][to_location_id]'" :value="item.to_location_id || ''">
+                        <input type="hidden" :name="'items[' + idx + '][full_relocation]'" :value="item.full_relocation ? 1 : 0">
                     </div>
                 </template>
 
@@ -424,6 +471,7 @@
                 itemQty: '',
                 fromLocId: '',
                 toLocId: '',
+                fullRelocation: false,
                 items: [],
                 errorMessage: null,
                 scannerActive: false,
@@ -442,6 +490,7 @@
                         'minimum_stock' => (float) ($c->minimum_stock ?? 0),
                         'default_location_id' => $c->default_location_id,
                         'primary_stock_location_id' => $c->primary_stock_location_id ?? null,
+                        'location_stocks' => $c->location_stocks ?? new \stdClass(),
                         'is_low_stock' => (($c->minimum_stock ?? 0) > 0 && ($c->total_stock ?? 0) < $c->minimum_stock),
                     ];
                 })) !!},
@@ -466,12 +515,95 @@
 
                 resolveComponentLocation(comp) {
                     if (!comp) return '';
-                    const loc = comp.default_location_id || comp.primary_stock_location_id;
+                    const loc = comp.primary_stock_location_id || comp.default_location_id;
                     return loc ? String(loc) : '';
+                },
+
+                isStockLimited() {
+                    return this.txType === 'outbound' || this.txType === 'transfer';
+                },
+
+                locationStockQty(locId) {
+                    if (!this.selectedComp || !this.selectedComp.location_stocks) return 0;
+                    const raw = this.selectedComp.location_stocks[String(locId)];
+                    return Math.max(0, Math.floor(Number(raw || 0)));
+                },
+
+                availableStockAtOrigin() {
+                    if (!this.selectedComp) return 0;
+                    if (!this.isStockLimited()) return null;
+
+                    const base = this.fromLocId
+                        ? this.locationStockQty(this.fromLocId)
+                        : Math.max(0, Math.floor(Number(this.selectedComp.total_stock || 0)));
+
+                    const stagedQty = this.items
+                        .filter(it => Number(it.component_id) === Number(this.selectedComp.id)
+                            && String(it.from_location_id || '') === String(this.fromLocId || ''))
+                        .reduce((sum, it) => sum + (Number(it.quantity) || 0), 0);
+
+                    return Math.max(0, base - stagedQty);
+                },
+
+                setMaxQty() {
+                    const max = this.availableStockAtOrigin();
+                    if (max !== null && max > 0) {
+                        this.itemQty = max;
+                    }
+                },
+
+                onFullRelocationToggle() {
+                    if (this.fullRelocation) {
+                        this.setMaxQty();
+                    }
+                },
+
+                onFromLocationChange() {
+                    if (this.txType === 'transfer' && this.fullRelocation) {
+                        this.setMaxQty();
+                    } else if (this.isStockLimited() && this.itemQty) {
+                        const max = this.availableStockAtOrigin();
+                        if (max !== null && Number(this.itemQty) > max) {
+                            this.itemQty = max > 0 ? max : '';
+                        }
+                    }
+                },
+
+                onQtyInput() {
+                    if (this.itemQty !== '' && this.itemQty !== null) {
+                        let n = Math.floor(Number(this.itemQty));
+                        if (isNaN(n) || n < 1) {
+                            this.itemQty = '';
+                            return;
+                        }
+                        if (this.isStockLimited() && this.selectedComp) {
+                            const max = this.availableStockAtOrigin();
+                            if (max !== null && n > max) {
+                                n = max > 0 ? max : '';
+                            }
+                        }
+                        this.itemQty = n;
+                    }
+                },
+
+                stepQty(delta) {
+                    if (this.txType === 'transfer' && this.fullRelocation) return;
+                    const current = parseInt(this.itemQty, 10) || 0;
+                    let next = Math.max(1, current + delta);
+                    if (this.isStockLimited() && this.selectedComp) {
+                        const max = this.availableStockAtOrigin();
+                        if (max !== null) {
+                            next = max > 0 ? Math.min(max, next) : '';
+                        }
+                    }
+                    this.itemQty = next;
                 },
 
                 setTxType(type) {
                     this.txType = type;
+                    if (type !== 'transfer') {
+                        this.fullRelocation = false;
+                    }
                     const resolvedLoc = this.resolveComponentLocation(this.selectedComp);
                     if (type === 'inbound') {
                         this.fromLocId = '';
@@ -481,17 +613,20 @@
                         this.fromLocId = resolvedLoc;
                     } else {
                         this.fromLocId = resolvedLoc;
-                        this.toLocId = resolvedLoc;
+                        this.toLocId = '';
                     }
+                    this.onFromLocationChange();
                 },
 
                 selectComponent(comp) {
                     this.selectedComp = {
                         ...comp,
+                        location_stocks: comp.location_stocks || {},
                         image_url: comp.image_url || ('/components/' + comp.id + '/photo-stream')
                     };
                     this.searchQuery = comp.part_number + ' - ' + comp.name;
                     this.itemQty = '';
+                    this.fullRelocation = false;
                     const resolvedLoc = this.resolveComponentLocation(comp);
 
                     // Contextual location defaults based on transaction type:
@@ -503,7 +638,7 @@
                         this.toLocId = '';
                     } else {
                         this.fromLocId = resolvedLoc;
-                        this.toLocId = resolvedLoc;
+                        this.toLocId = '';
                     }
 
                     this.dropdownOpen = false;
@@ -645,6 +780,23 @@
                         alert('Jumlah quantity harus lebih besar dari 0');
                         return;
                     }
+                    if (this.isStockLimited()) {
+                        const max = this.availableStockAtOrigin();
+                        if (max <= 0 || Number(this.itemQty) > max) {
+                            alert('Jumlah melebihi stok tersedia di rak asal (' + max + ').');
+                            return;
+                        }
+                    }
+                    if (this.txType === 'transfer') {
+                        if (!this.toLocId) {
+                            alert('Silakan pilih rak tujuan untuk Transfer Rak.');
+                            return;
+                        }
+                        if (String(this.fromLocId || '') === String(this.toLocId || '')) {
+                            alert('Rak asal dan rak tujuan tidak boleh sama.');
+                            return;
+                        }
+                    }
 
                     const fromLocElem = document.querySelector('select[x-model="fromLocId"]');
                     const toLocElem = document.querySelector('select[x-model="toLocId"]');
@@ -671,11 +823,13 @@
                         from_location_name: (this.txType === 'inbound') ? '- (Supplier / Eksternal)' : fromLocText,
                         to_location_id: toLocIdVal,
                         to_location_name: (this.txType === 'outbound') ? '- (Lini / Karoseri)' : toLocText,
+                        full_relocation: (this.txType === 'transfer' && this.fullRelocation),
                     });
 
                     // Reset staging box for next item
                     this.clearSelection();
                     this.itemQty = '';
+                    this.fullRelocation = false;
                 },
 
                 removeItem(idx) {
@@ -693,6 +847,26 @@
                             e.preventDefault();
                             alert('Jumlah quantity harus minimal 1');
                             return false;
+                        }
+                        if (this.isStockLimited()) {
+                            const max = this.availableStockAtOrigin();
+                            if (max <= 0 || Number(this.itemQty) > max) {
+                                e.preventDefault();
+                                alert('Jumlah melebihi stok tersedia di rak asal (' + max + ').');
+                                return false;
+                            }
+                        }
+                        if (this.txType === 'transfer') {
+                            if (!this.toLocId) {
+                                e.preventDefault();
+                                alert('Silakan pilih rak tujuan untuk Transfer Rak.');
+                                return false;
+                            }
+                            if (String(this.fromLocId || '') === String(this.toLocId || '')) {
+                                e.preventDefault();
+                                alert('Rak asal dan rak tujuan tidak boleh sama.');
+                                return false;
+                            }
                         }
                     }
                     if (!this.confirmedSubmit) {

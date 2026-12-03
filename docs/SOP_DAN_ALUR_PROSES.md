@@ -715,6 +715,7 @@ Guna memastikan riwayat serah terima Material Handling tetap lengkap, mudah dite
 Menggantikan Peta Gudang 2D (`/warehouse-map` yang telah dihapus permanen), pengelolaan rak fisik dan penempatan komponen kini menerapkan sistem satu pintu:
 1. **Master Rak Terpusat (`/locations-master` & `/admin/locations-master`):**
    - Dapat diakses oleh Admin, Supervisor, dan Staf Gudang yang memiliki hak akses **`lokasi-rak.*`** (`view`, `create`, `edit`, `delete`).
+   - Menampilkan **3 kartu KPI interaktif** di bagian atas (Total Lokasi, Okupansi Slot Rak unik, dan Alert Area `HOLDING`), **pill filter 1-klik**, serta **toggle tampilan `Tabel` / `Kartu`** dengan progress bar kepenuhan slot.
    - Menyediakan aksi **Tambah Rak / Floor**, **Edit Rak** (mendukung jumlah slot seragam maupun pengaturan **"Atur Slot Berbeda per Lantai"** untuk setiap lantai `L1`, `L2`, dst.), **Hapus Rak** (dilindungi agar `HOLDING` dan rak yang masih menyimpan stok/komponen tidak terhapus), serta tombol **`[Lihat Isi]`** (`locations-master.show`) untuk meninjau daftar barang, memperbesar foto komponen (*lightbox*), mengakses tombol **Atur Rak** & **Transaksi**, dan kembali langsung ke Detail Isi Rak dari halaman Identitas/Edit Komponen.
    - **Cetak & Download PDF Label Kode Rak:** Di halaman Detail Isi Rak, pengguna dapat mencentang satu, beberapa, atau seluruh kode rak (baik dari tabel isi rak maupun dari panel **Semua Slot Rak** termasuk slot kosong), lalu mengklik **Preview & Cetak Kode Rak** untuk melihat pratinjau kertas A4 berformat kotak border hitam polos (`R1 - L1 - 01`) dalam tata letak **4 kolom × 17 baris** (maksimal 68 label per halaman, terisi berurutan menyesuaikan jumlah pilihan) sebelum mengklik **Download PDF** atau **Cetak Langsung**.
 2. **Penempatan Komponen via Stepper Rak/Lantai/Slot (`_rack_slot_picker.blade.php`):**
@@ -743,6 +744,7 @@ Menggantikan Peta Gudang 2D (`/warehouse-map` yang telah dihapus permanen), peng
 1. **Form Transaksi Komponen (`/transactions/create`):**
    - Tab **Barang Masuk** ditandai warna **Hijau**, **Barang Keluar** warna **Merah**, dan **Transfer Rak** warna **Biru**.
    - Saat menekan tombol **Konfirmasi Transaksi**, sistem menampilkan **pop-up keyakinan** berisi ringkasan jenis transaksi dan item sebelum transaksi benar-benar diproses ke saldo stok.
+   - **Batas Maksimal Qty, Tombol `Max`, & Opsi `Pindah Rak Sepenuhnya`:** Pada **Barang Keluar** dan **Transfer Rak**, jumlah Qty dibatasi maksimal sesuai stok tersedia di rak asal (tersedia tombol **`Max`** 1-klik untuk mengisi penuh tanpa harus mengecek ke Master Komponen). Pada **Barang Keluar** hingga saldo 0, riwayat & alamat rak tetap dipertahankan. Khusus pada **Transfer Rak**, tersedia checkbox **"Pindah Rak Sepenuhnya"** untuk memindahkan seluruh stok (Max Qty), membersihkan komponen dari rak lama, dan memperbarui alamat utama komponen ke rak tujuan (riwayat transaksi tetap tersimpan permanen).
 2. **Badge `Pengeluaran (Outbound)`:**
    - Pada tabel riwayat transaksi (`/transactions`) dan detail transaksi, label **Pengeluaran (Outbound)** ditampilkan dengan badge warna **Merah**.
 

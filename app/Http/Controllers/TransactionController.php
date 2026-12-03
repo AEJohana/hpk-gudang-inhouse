@@ -11,6 +11,7 @@ use App\Services\ActivityLogger;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class TransactionController extends Controller
 {
@@ -58,15 +59,25 @@ class TransactionController extends Controller
             ->orderBy('components.name')
             ->get();
 
-        $primaryStockLocations = StockBalance::where('quantity', '>', 0)
+        $stockRows = StockBalance::where('quantity', '>', 0)
             ->orderByDesc('quantity')
             ->orderBy('id')
-            ->get(['component_id', 'location_id'])
+            ->get(['component_id', 'location_id', 'quantity']);
+
+        $primaryStockLocations = $stockRows
             ->unique('component_id')
             ->pluck('location_id', 'component_id');
 
+        $locationStocksByComponent = [];
+        foreach ($stockRows as $row) {
+            $cid = (int) $row->component_id;
+            $lid = (string) $row->location_id;
+            $locationStocksByComponent[$cid][$lid] = (float) (($locationStocksByComponent[$cid][$lid] ?? 0) + (float) $row->quantity);
+        }
+
         foreach ($components as $comp) {
             $comp->primary_stock_location_id = $primaryStockLocations->get($comp->id);
+            $comp->location_stocks = $locationStocksByComponent[(int) $comp->id] ?? new \stdClass();
         }
 
         return view('transactions.create', compact('defaultType', 'locations', 'components'));
@@ -85,6 +96,7 @@ class TransactionController extends Controller
             'items.*.from_location_id' => 'nullable|exists:locations,id',
             'items.*.to_location_id' => 'nullable|exists:locations,id',
             'items.*.quantity' => 'required|numeric|min:0.01',
+            'items.*.full_relocation' => 'nullable|boolean',
             'items.*.notes' => 'nullable|string',
         ]);
 
@@ -133,13 +145,41 @@ class TransactionController extends Controller
                     ? null
                     : $this->resolveDestinationLocationId($componentId, $requestedToId);
 
+                if (in_array($type, ['outbound', 'transfer'], true) && $fromLocId !== null) {
+                    if ($type === 'transfer' && $toLocId !== null && $fromLocId === $toLocId) {
+                        throw ValidationException::withMessages([
+                            'items' => 'Rak asal dan rak tujuan tidak boleh sama pada transaksi Transfer Rak.',
+                        ]);
+                    }
+
+                    $availableAtOrigin = (float) StockBalance::where('component_id', $componentId)
+                        ->where('location_id', $fromLocId)
+                        ->lockForUpdate()
+                        ->sum('quantity');
+
+                    if ($qty > $availableAtOrigin + 0.0001) {
+                        $compName = Component::whereKey($componentId)->value('name') ?? 'Komponen';
+                        $locCode = Location::whereKey($fromLocId)->value('rack_code') ?? "ID {$fromLocId}";
+                        $availFormatted = rtrim(rtrim(number_format($availableAtOrigin, 2, '.', ''), '0'), '.');
+                        $reqFormatted = rtrim(rtrim(number_format($qty, 2, '.', ''), '0'), '.');
+
+                        throw ValidationException::withMessages([
+                            'items' => "Stok {$compName} di rak {$locCode} tidak mencukupi (tersedia: {$availFormatted}, diminta: {$reqFormatted}).",
+                        ]);
+                    }
+                }
+
+                $isFullRelocation = $type === 'transfer' && !empty($itemData['full_relocation']);
+
                 TransactionItem::create([
                     'transaction_id' => $transaction->id,
                     'component_id' => $componentId,
                     'from_location_id' => $fromLocId,
                     'to_location_id' => $toLocId,
                     'quantity' => $qty,
-                    'notes' => $itemData['notes'] ?? null,
+                    'notes' => $isFullRelocation
+                        ? trim(($itemData['notes'] ?? '') . ' [Pindah Rak Sepenuhnya]')
+                        : ($itemData['notes'] ?? null),
                 ]);
 
                 if ($fromLocId !== null) {
@@ -148,6 +188,17 @@ class TransactionController extends Controller
 
                 if ($toLocId !== null) {
                     $this->addStockToLocation($componentId, $toLocId, $qty);
+                }
+
+                if ($isFullRelocation && $fromLocId !== null && $toLocId !== null) {
+                    StockBalance::where('component_id', $componentId)
+                        ->where('location_id', $fromLocId)
+                        ->where('quantity', '<=', 0)
+                        ->delete();
+
+                    Component::whereKey($componentId)->update([
+                        'default_location_id' => $toLocId,
+                    ]);
                 }
 
                 ActivityLogger::transaction(

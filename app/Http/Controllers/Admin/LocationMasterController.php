@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Location;
+use App\Models\StockBalance;
 use App\Models\Warehouse;
 use App\Models\Zone;
 use App\Services\ActivityLogger;
@@ -20,6 +21,8 @@ class LocationMasterController extends Controller
         $isAdminRoute = $request->routeIs('admin.*');
         $routePrefix = $isAdminRoute ? 'admin.locations-master' : 'locations-master';
 
+        [$kpiSummary, $slotMetricsMap, $availableRackIds] = $this->buildLocationMetrics();
+
         $query = Location::withCount(['components', 'stockBalances'])
             ->withSum('stockBalances as total_stored_qty', 'quantity');
 
@@ -31,6 +34,12 @@ class LocationMasterController extends Controller
                 $query->whereIn('storage_type', ['floor', 'pallet'])->where('rack_code', '!=', 'HOLDING');
             } elseif ($type === 'rack') {
                 $query->where('storage_type', 'rack')->where('rack_code', '!=', 'HOLDING');
+            } elseif ($type === 'empty') {
+                $query->where('storage_type', 'rack')
+                    ->where('rack_code', '!=', 'HOLDING')
+                    ->whereDoesntHave('stockBalances', fn ($q) => $q->where('quantity', '>', 0));
+            } elseif ($type === 'available') {
+                $query->whereIn('id', !empty($availableRackIds) ? $availableRackIds : [0]);
             }
         }
 
@@ -50,11 +59,20 @@ class LocationMasterController extends Controller
             ->paginate($this->resolvePerPage($request, 50))
             ->withQueryString();
 
+        $locations->getCollection()->transform(function (Location $loc) use ($slotMetricsMap) {
+            $m = $slotMetricsMap[$loc->id] ?? ['total_slots' => 0, 'occupied_slots' => 0, 'occupancy_pct' => 0];
+            $loc->setAttribute('total_slots_metric', $m['total_slots']);
+            $loc->setAttribute('occupied_slots_metric', $m['occupied_slots']);
+            $loc->setAttribute('occupancy_pct_metric', $m['occupancy_pct']);
+            return $loc;
+        });
+
         $nextRackNumber = $this->resolveNextRackSequence('rack');
         $nextFloorNumber = $this->resolveNextRackSequence('floor');
 
         return view('admin.locations.index', compact(
             'locations',
+            'kpiSummary',
             'nextRackNumber',
             'nextFloorNumber',
             'isAdminRoute',
@@ -523,6 +541,107 @@ class LocationMasterController extends Controller
         }
 
         return (string) preg_replace('/\s*-\s*/', ' - ', $trimmed);
+    }
+
+    /**
+     * Build global KPI summary and accurate per-location unique slot occupancy metrics.
+     *
+     * @return array{0: array<string, int|float|null>, 1: array<int, array<string, int>>, 2: int[]}
+     */
+    private function buildLocationMetrics(): array
+    {
+        $uniqueSlotsByLocation = [];
+        $activeBalances = StockBalance::where('quantity', '>', 0)
+            ->get(['location_id', 'shelf_level', 'slot_number', 'specific_location_code']);
+
+        foreach ($activeBalances as $sb) {
+            $locId = (int) $sb->location_id;
+            $slotKey = $sb->specific_location_code
+                ? strtoupper(trim((string) $sb->specific_location_code))
+                : strtoupper(trim(($sb->shelf_level ?: 'L1') . '-' . str_pad((string) preg_replace('/\D+/', '', (string) ($sb->slot_number ?: '01')), 2, '0', STR_PAD_LEFT)));
+            $uniqueSlotsByLocation[$locId][$slotKey] = true;
+        }
+
+        $allLocations = Location::withCount(['stockBalances' => fn ($q) => $q->where('quantity', '>', 0)])
+            ->withSum('stockBalances as total_stored_qty', 'quantity')
+            ->get();
+
+        $rackCount = 0;
+        $floorCount = 0;
+        $holdingCount = 0;
+        $totalRackSlots = 0;
+        $occupiedRackSlots = 0;
+        $emptyRacksCount = 0;
+        $availableRackIds = [];
+        $holdingItemsCount = 0;
+        $holdingQty = 0.0;
+        $holdingLocationId = null;
+
+        $slotMetricsMap = [];
+
+        foreach ($allLocations as $loc) {
+            $isHolding = strtoupper((string) $loc->rack_code) === 'HOLDING';
+            $isFloor = !$isHolding && $loc->is_pallet;
+
+            if ($isHolding) {
+                $holdingCount++;
+                $holdingItemsCount += (int) ($loc->stock_balances_count ?? 0);
+                $holdingQty += (float) ($loc->total_stored_qty ?? 0);
+                $holdingLocationId = $loc->id;
+                $slotMetricsMap[$loc->id] = ['total_slots' => 0, 'occupied_slots' => 0, 'occupancy_pct' => 0];
+                continue;
+            }
+
+            if ($isFloor) {
+                $floorCount++;
+                $slotMetricsMap[$loc->id] = ['total_slots' => 0, 'occupied_slots' => 0, 'occupancy_pct' => 0];
+                continue;
+            }
+
+            $rackCount++;
+            $levels = max(1, (int) ($loc->total_levels ?? 1));
+            $totalSlots = 0;
+            for ($lvl = 1; $lvl <= $levels; $lvl++) {
+                $totalSlots += $loc->getSlotsForLevel($lvl);
+            }
+
+            $occupiedSlots = min($totalSlots, count($uniqueSlotsByLocation[$loc->id] ?? []));
+            $pct = $totalSlots > 0 ? (int) min(100, round(($occupiedSlots / $totalSlots) * 100)) : 0;
+
+            $totalRackSlots += $totalSlots;
+            $occupiedRackSlots += $occupiedSlots;
+
+            if ($occupiedSlots === 0 && (float) ($loc->total_stored_qty ?? 0) <= 0) {
+                $emptyRacksCount++;
+            }
+            if ($occupiedSlots < $totalSlots) {
+                $availableRackIds[] = $loc->id;
+            }
+
+            $slotMetricsMap[$loc->id] = [
+                'total_slots' => $totalSlots,
+                'occupied_slots' => $occupiedSlots,
+                'occupancy_pct' => $pct,
+            ];
+        }
+
+        $kpiSummary = [
+            'total_locations' => $allLocations->count(),
+            'rack_count' => $rackCount,
+            'floor_count' => $floorCount,
+            'holding_count' => $holdingCount,
+            'total_rack_slots' => $totalRackSlots,
+            'occupied_rack_slots' => $occupiedRackSlots,
+            'available_rack_slots' => max(0, $totalRackSlots - $occupiedRackSlots),
+            'global_occupancy_pct' => $totalRackSlots > 0 ? (int) min(100, round(($occupiedRackSlots / $totalRackSlots) * 100)) : 0,
+            'empty_racks_count' => $emptyRacksCount,
+            'available_racks_count' => count($availableRackIds),
+            'holding_items_count' => $holdingItemsCount,
+            'holding_qty' => $holdingQty,
+            'holding_location_id' => $holdingLocationId,
+        ];
+
+        return [$kpiSummary, $slotMetricsMap, $availableRackIds];
     }
 
     private function resolveRouteName(Request $request, string $action): string
