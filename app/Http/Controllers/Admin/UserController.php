@@ -313,11 +313,11 @@ class UserController extends Controller
     }
 
     /**
-     * 1-Klik Reset kata sandi pengguna ke default (hpkgudang) oleh Admin/Supervisor.
+     * 1-Klik Reset kata sandi pengguna ke default (Adr12345) oleh Admin/Supervisor.
      */
     public function quickResetPassword(Request $request, User $user)
     {
-        $defaultPassword = 'hpkgudang';
+        $defaultPassword = 'Adr12345';
 
         $user->update([
             'password' => Hash::make($defaultPassword),

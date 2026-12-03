@@ -729,7 +729,7 @@ Dokumen ini adalah *checkpoint* resmi agar AI Agent / Developer di sesi berikutn
   - Memusatkan bantuan pada fitur 1-klik Salin Nomor HP (Pure Client-side Clipboard Copy) dengan animasi hijau zamrud, tombol panggil langsung (`tel:`), serta pos tatap muka di Ruang Admin Gudang (Lantai 1).
   - Menghapus kolom input username formulir yang kini redundan sehingga layar lebih bersih, ringkas, dan cepat dimuat.
 - **Fitur 1-Klik Reset Password Administrator (`/admin/users`):**
-  - Tombol aksi cepat ikon kunci pada tabel manajemen pengguna (desktop & mobile) untuk mengembalikan kata sandi akun ke default (`hpkgudang`).
+  - Tombol aksi cepat ikon kunci pada tabel manajemen pengguna (desktop & mobile) untuk mengembalikan kata sandi akun ke default (`Adr12345`).
   - Dilengkapi dialog konfirmasi keamanan modal sebelum eksekusi.
   - Pencatatan otomatis ke `audit_logs` dengan event `password_reset` (nama admin pelaksana, target user, dan timestamp).
 - **Pengujian Otomatis:**

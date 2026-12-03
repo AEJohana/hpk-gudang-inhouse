@@ -141,17 +141,17 @@ class PasswordResetTest extends TestCase
         $response->assertRedirect(route('admin.users.index'));
         $response->assertSessionHas('success');
 
-        // Pastikan password di DB sudah menjadi 'hpkgudang'
+        // Pastikan password di DB sudah menjadi 'Adr12345'
         $operator->refresh();
-        $this->assertTrue(Hash::check('hpkgudang', $operator->password));
+        $this->assertTrue(Hash::check('Adr12345', $operator->password));
 
         // Logout admin terlebih dahulu, lalu login sebagai operator
         $this->post('/logout');
 
-        // Verifikasi bahwa operator sekarang bisa login menggunakan 'hpkgudang'
+        // Verifikasi bahwa operator sekarang bisa login menggunakan 'Adr12345'
         $loginResponse = $this->post('/login', [
             'username' => $operator->username,
-            'password' => 'hpkgudang',
+            'password' => 'Adr12345',
         ]);
         $this->assertAuthenticatedAs($operator);
     }

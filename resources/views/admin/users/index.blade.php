@@ -255,7 +255,7 @@
                                 <button type="button" 
                                         @click="$dispatch('open-confirm-modal', {
                                             title: 'Reset Kata Sandi Pengguna',
-                                            message: 'Apakah Anda yakin ingin me-reset kata sandi user {{ $user->name }} ({{ $user->username }}) ke kata sandi standar default (hpkgudang)?',
+                                            message: 'Apakah Anda yakin ingin me-reset kata sandi user {{ $user->name }} ({{ $user->username }}) ke kata sandi standar default (Adr12345)?',
                                             confirmText: 'Ya, Reset Password',
                                             cancelText: 'Batal',
                                             type: 'warning',
@@ -264,7 +264,7 @@
                                             method: 'POST'
                                         })"
                                         class="px-2 py-1 rounded-lg bg-amber-50 text-amber-700 hover:bg-amber-100 font-bold text-xs transition shadow-2xs inline-flex items-center cursor-pointer" 
-                                        title="1-Klik Reset Password ke hpkgudang">
+                                        title="1-Klik Reset Password ke Adr12345">
                                     <i class="fa-solid fa-key me-1 text-[10px]"></i> Reset
                                 </button>
 
@@ -438,7 +438,7 @@
                                     <button type="button" 
                                             @click="$dispatch('open-confirm-modal', {
                                                 title: 'Reset Kata Sandi Pengguna',
-                                                message: 'Apakah Anda yakin ingin me-reset kata sandi user {{ $user->name }} ({{ $user->username }}) ke kata sandi standar default (hpkgudang)?',
+                                                message: 'Apakah Anda yakin ingin me-reset kata sandi user {{ $user->name }} ({{ $user->username }}) ke kata sandi standar default (Adr12345)?',
                                                 confirmText: 'Ya, Reset Password',
                                                 cancelText: 'Batal',
                                                 type: 'warning',
@@ -447,7 +447,7 @@
                                                 method: 'POST'
                                             })"
                                             class="p-2 rounded-lg bg-amber-50 text-amber-700 hover:bg-amber-100 transition shadow-2xs cursor-pointer" 
-                                            title="1-Klik Reset Password ke hpkgudang">
+                                            title="1-Klik Reset Password ke Adr12345">
                                         <i class="fa-solid fa-key text-xs"></i>
                                     </button>
 
