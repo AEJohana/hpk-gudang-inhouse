@@ -119,7 +119,7 @@
             <div class="flex flex-wrap items-center gap-2 text-xs">
                 <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#0a2342] text-white font-bold">
                     <i class="fa-solid fa-tags text-[11px]"></i>
-                    <span>Cetak Label Kode Rak (Grid 4&times;13 A4)</span>
+                    <span>Cetak Label Kode Rak (Grid 4&times;17 A4)</span>
                 </span>
                 <span class="px-2.5 py-1 rounded-lg font-bold border"
                       :class="selectedCodes.length > 0 ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-slate-50 text-slate-500 border-slate-200'">

@@ -70,7 +70,7 @@
             width: 210mm;
             height: 297mm;
             max-height: 297mm;
-            padding: 11mm 8mm;
+            padding: 14.5mm 8mm;
             margin: 0 auto 10mm auto;
             background: #ffffff;
             box-shadow: 0 4px 18px rgba(15, 23, 42, 0.12);
@@ -86,32 +86,34 @@
         .rack-codes-grid {
             display: grid;
             grid-template-columns: repeat(4, 45.5mm);
-            gap: 4.5mm 4mm;
+            gap: 4mm 4mm;
             width: 194mm;
         }
         .rack-code-box {
             width: 45.5mm;
-            height: 17mm;
-            border: 2.5px solid #000000;
+            height: 12mm;
+            border: 1.15mm solid #000000;
             background: #ffffff;
             display: flex;
             align-items: center;
             justify-content: center;
             text-align: center;
-            padding: 1mm 1.5mm;
-            font-weight: 700;
-            font-size: 14pt;
-            line-height: 1.1;
+            padding: 0 1mm;
+            font-family: 'Arial Black', Arial, Helvetica, sans-serif;
+            font-weight: 900;
+            font-size: 16.5pt;
+            line-height: 1;
             color: #000000;
-            letter-spacing: 0.2px;
+            -webkit-text-stroke: 0.35px #000000;
+            letter-spacing: 0.15px;
             white-space: nowrap;
             overflow: hidden;
         }
         .rack-code-box.is-medium {
-            font-size: 12pt;
+            font-size: 13.5pt;
         }
         .rack-code-box.is-long {
-            font-size: 10pt;
+            font-size: 11pt;
         }
         @media print {
             body {
@@ -130,7 +132,7 @@
 </head>
 <body>
     @php
-        $pages = array_chunk($formattedCodes, 52);
+        $pages = array_chunk($formattedCodes, 68);
         $totalLabels = count($formattedCodes);
         $totalPages = count($pages);
         $safeRackCode = preg_replace('/[^A-Za-z0-9\-_]+/', '-', (string) $location->clean_rack_code);
@@ -143,7 +145,7 @@
                 Pratinjau Cetak Kode Rak: {{ $location->clean_rack_code }}
             </div>
             <div style="font-size: 11px; color: #64748b;">
-                {{ $totalLabels }} Label Terpilih &bull; {{ $totalPages }} Halaman A4 (4 Kolom &times; 13 Baris)
+                {{ $totalLabels }} Label Terpilih &bull; {{ $totalPages }} Halaman A4 (4 Kolom &times; 17 Baris)
             </div>
         </div>
         <div style="display: flex; align-items: center; gap: 8px;">

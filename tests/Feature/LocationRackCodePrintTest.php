@@ -224,10 +224,10 @@ class LocationRackCodePrintTest extends TestCase
         $response->assertSee('1 Halaman A4');
     }
 
-    public function test_preview_rack_codes_paginates_52_labels_per_a4_page(): void
+    public function test_preview_rack_codes_paginates_68_labels_per_a4_page(): void
     {
         $codes = [];
-        for ($i = 1; $i <= 53; $i++) {
+        for ($i = 1; $i <= 69; $i++) {
             $codes[] = 'R1-L1-' . str_pad((string) $i, 2, '0', STR_PAD_LEFT);
         }
 
@@ -237,7 +237,7 @@ class LocationRackCodePrintTest extends TestCase
             ]);
 
         $response->assertStatus(200);
-        $response->assertSee('53 Label Terpilih');
+        $response->assertSee('69 Label Terpilih');
         $response->assertSee('2 Halaman A4');
         $this->assertSame(2, substr_count($response->getContent(), '<div class="page-sheet">'));
     }

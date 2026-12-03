@@ -19,15 +19,15 @@ export function downloadRackCodesPdf(codes, filename = 'kode-rak.pdf') {
     });
 
     const cols = 4;
-    const rows = 13;
-    const perPage = cols * rows; // 52
+    const rows = 17;
+    const perPage = cols * rows; // 68
 
     const marginX = 8;
-    const marginY = 11;
+    const marginY = 14.5;
     const gapX = 4;
-    const gapY = 4.5;
+    const gapY = 4;
     const boxW = 45.5; // (210 - 16 - 12) / 4 = 45.5mm
-    const boxH = 17;   // 13 * 17 + 12 * 4.5 = 275mm (297 - 22 = 275mm)
+    const boxH = 12;   // 17 * 12 + 16 * 4 = 268mm (297 - 29 = 268mm)
 
     codes.forEach((rawCode, idx) => {
         if (idx > 0 && idx % perPage === 0) {
@@ -41,27 +41,30 @@ export function downloadRackCodesPdf(codes, filename = 'kode-rak.pdf') {
         const x = marginX + col * (boxW + gapX);
         const y = marginY + row * (boxH + gapY);
 
-        // White fill + solid black border
+        // White fill + extra-bold solid black border (45.5mm x 12mm)
         doc.setFillColor(255, 255, 255);
         doc.setDrawColor(0, 0, 0);
-        doc.setLineWidth(0.75);
+        doc.setLineWidth(1.15);
         doc.rect(x, y, boxW, boxH, 'FD');
 
-        // Centered bold text with adaptive font size for longer codes
+        // Centered extra-bold text with adaptive font size for longer codes
         const text = String(rawCode).trim();
-        let fontSize = 14;
+        let fontSize = 17;
         if (text.length > 16) {
-            fontSize = 10;
+            fontSize = 11;
         } else if (text.length > 12) {
-            fontSize = 12;
+            fontSize = 13.5;
         }
 
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(fontSize);
         doc.setTextColor(0, 0, 0);
-        doc.text(text, x + boxW / 2, y + boxH / 2 + 0.5, {
+        doc.setDrawColor(0, 0, 0);
+        doc.setLineWidth(0.3);
+        doc.text(text, x + boxW / 2, y + boxH / 2 + 0.4, {
             align: 'center',
             baseline: 'middle',
+            renderingMode: 'fillThenStroke',
         });
     });
 
