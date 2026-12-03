@@ -41,7 +41,7 @@
         </div>
     </x-slot>
 
-    <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6"
+    <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-24 space-y-6"
          x-data="{
             photoModal: { open: false, url: '', title: '' },
             selectedCodes: [],
@@ -157,28 +157,6 @@
                     <i class="fa-solid fa-table-cells me-1"></i>
                     <span x-text="showAllSlotsPanel ? 'Tutup Daftar Slot' : 'Pilih Slot Manual (Termasuk Kosong)'"></span>
                 </button>
-
-                <button type="button"
-                        x-show="selectedCodes.length > 0"
-                        x-cloak
-                        @click="clearSelection()"
-                        class="px-3 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold transition cursor-pointer">
-                    Reset
-                </button>
-
-                <form method="POST" action="{{ $previewRoute }}" target="_blank" class="inline-block">
-                    @csrf
-                    <template x-for="(code, idx) in selectedCodes" :key="code + '-' + idx">
-                        <input type="hidden" name="codes[]" :value="code">
-                    </template>
-                    <button type="submit"
-                            :disabled="selectedCodes.length === 0"
-                            :class="selectedCodes.length === 0 ? 'opacity-50 cursor-not-allowed bg-slate-400' : 'bg-emerald-600 hover:bg-emerald-700 cursor-pointer'"
-                            class="px-4 py-1.5 rounded-lg text-white font-bold shadow-xs transition inline-flex items-center gap-1.5">
-                        <i class="fa-solid fa-print"></i>
-                        <span>Preview &amp; Cetak Kode Rak</span>
-                    </button>
-                </form>
             </div>
         </div>
 
@@ -393,6 +371,41 @@
                 </div>
                 <img :src="photoModal.url" :alt="photoModal.title" class="w-full max-h-[75vh] object-contain rounded-xl bg-slate-100">
             </div>
+        </div>
+
+        <!-- Floating Bottom Bar Cetak Kode Rak (Mengambang di Tengah Bawah) -->
+        <div x-show="selectedCodes.length > 0"
+             x-transition:enter="transition ease-out duration-300"
+             x-transition:enter-start="opacity-0 translate-y-8"
+             x-transition:enter-end="opacity-100 translate-y-0"
+             x-transition:leave="transition ease-in duration-200"
+             x-transition:leave-start="opacity-100 translate-y-0"
+             x-transition:leave-end="opacity-0 translate-y-8"
+             class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white px-5 py-3.5 rounded-2xl shadow-2xl border border-slate-700/80 flex items-center gap-4 max-w-xl w-[92%] sm:w-auto"
+             style="display: none;">
+            <div class="flex items-center space-x-2.5">
+                <span class="w-7 h-7 rounded-lg bg-emerald-400 text-slate-950 font-black text-xs flex items-center justify-center shadow-xs"
+                      x-text="selectedCodes.length"></span>
+                <span class="text-xs font-bold text-slate-200 whitespace-nowrap">Kode Rak Terpilih</span>
+            </div>
+
+            <form method="POST" action="{{ $previewRoute }}" target="_blank" class="flex items-center gap-2">
+                @csrf
+                <template x-for="(code, idx) in selectedCodes" :key="'float-' + code + '-' + idx">
+                    <input type="hidden" name="codes[]" :value="code">
+                </template>
+                <button type="submit"
+                        class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs rounded-xl shadow-md transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap">
+                    <i class="fa-solid fa-print text-amber-300"></i>
+                    <span>Preview &amp; Cetak Kode Rak</span>
+                </button>
+            </form>
+
+            <button type="button"
+                    @click="clearSelection()"
+                    class="text-xs text-slate-400 hover:text-white transition px-2 py-1 font-semibold cursor-pointer">
+                Batal
+            </button>
         </div>
     </div>
 </x-app-layout>
