@@ -130,6 +130,9 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('/{location}', [LocationMasterController::class, 'show'])
             ->middleware('can:lokasi-rak.view')
             ->name('show');
+        Route::post('/{location}/rack-codes/preview', [LocationMasterController::class, 'previewRackCodes'])
+            ->middleware('can:lokasi-rak.view')
+            ->name('rack-codes.preview');
         Route::put('/{location}', [LocationMasterController::class, 'update'])
             ->middleware('can:lokasi-rak.edit')
             ->name('update');
@@ -233,6 +236,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
             ->middleware('can:lokasi-rak.create')->name('locations-master.store');
         Route::get('locations-master/{location}', [LocationMasterController::class, 'show'])
             ->middleware('can:lokasi-rak.view')->name('locations-master.show');
+        Route::post('locations-master/{location}/rack-codes/preview', [LocationMasterController::class, 'previewRackCodes'])
+            ->middleware('can:lokasi-rak.view')->name('locations-master.rack-codes.preview');
         Route::put('locations-master/{location}', [LocationMasterController::class, 'update'])
             ->middleware('can:lokasi-rak.edit')->name('locations-master.update');
         Route::delete('locations-master/{location}', [LocationMasterController::class, 'destroy'])

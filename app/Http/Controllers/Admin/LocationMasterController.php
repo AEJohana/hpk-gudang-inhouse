@@ -146,9 +146,43 @@ class LocationMasterController extends Controller
             return !$location->stockBalances->contains('component_id', $comp->id);
         })->values();
 
+        $allRackSlots = $this->buildOrderedRackSlots($location);
+
         return view('locations.show', compact(
             'location',
             'assignedWithoutStockHere',
+            'allRackSlots',
+            'isAdminRoute',
+            'routePrefix'
+        ));
+    }
+
+    public function previewRackCodes(Request $request, Location $location)
+    {
+        $validated = $request->validate([
+            'codes' => 'required|array|min:1|max:500',
+            'codes.*' => 'required|string|max:80',
+        ], [
+            'codes.required' => 'Pilih minimal satu kode rak untuk dicetak.',
+            'codes.min' => 'Pilih minimal satu kode rak untuk dicetak.',
+        ]);
+
+        $formattedCodes = collect($validated['codes'])
+            ->map(fn ($code) => $this->formatDisplayRackCode((string) $code))
+            ->filter(fn ($code) => $code !== '')
+            ->values()
+            ->all();
+
+        if (empty($formattedCodes)) {
+            return back()->with('error', 'Tidak ada kode rak valid yang dipilih.');
+        }
+
+        $isAdminRoute = $request->routeIs('admin.*');
+        $routePrefix = $isAdminRoute ? 'admin.locations-master' : 'locations-master';
+
+        return view('locations.print_rack_codes', compact(
+            'location',
+            'formattedCodes',
             'isAdminRoute',
             'routePrefix'
         ));
@@ -356,6 +390,77 @@ class LocationMasterController extends Controller
         }
 
         return $reasons;
+    }
+
+    private function buildOrderedRackSlots(Location $location): array
+    {
+        if (strtoupper((string) $location->rack_code) === 'HOLDING') {
+            $code = 'HOLDING-TRANSIT';
+            return [[
+                'raw_code' => $code,
+                'display_code' => $this->formatDisplayRackCode($code),
+                'level_code' => 'HOLDING',
+                'slot_code' => '01',
+                'is_occupied' => $location->stockBalances->isNotEmpty(),
+                'component_name' => $location->stockBalances->first()?->component?->name,
+            ]];
+        }
+
+        if ($location->is_pallet) {
+            $code = $location->clean_rack_code;
+            return [[
+                'raw_code' => $code,
+                'display_code' => $this->formatDisplayRackCode($code),
+                'level_code' => 'Floor',
+                'slot_code' => '01',
+                'is_occupied' => $location->stockBalances->isNotEmpty(),
+                'component_name' => $location->stockBalances->first()?->component?->name,
+            ]];
+        }
+
+        $totalLevels = max(1, (int) ($location->total_levels ?? 1));
+        $slots = [];
+        $balances = $location->stockBalances;
+
+        for ($lvl = 1; $lvl <= $totalLevels; $lvl++) {
+            $levelCode = "L{$lvl}";
+            $slotsCount = $location->getSlotsForLevel($lvl);
+
+            for ($s = 1; $s <= $slotsCount; $s++) {
+                $slotCode = str_pad((string) $s, 2, '0', STR_PAD_LEFT);
+                $rawCode = $location->formatSpecificCode($levelCode, $slotCode);
+
+                $matching = $balances->first(function ($sb) use ($lvl, $slotCode, $rawCode) {
+                    if ($sb->specific_location_code && strcasecmp($sb->specific_location_code, $rawCode) === 0) {
+                        return true;
+                    }
+                    $sbLvlNum = (int) preg_replace('/[^0-9]/', '', (string) ($sb->shelf_level ?? ''));
+                    $sbSlotNum = str_pad((string) preg_replace('/[^0-9]/', '', (string) ($sb->slot_number ?? '')), 2, '0', STR_PAD_LEFT);
+                    return $sbLvlNum === $lvl && $sbSlotNum === $slotCode;
+                });
+
+                $slots[] = [
+                    'raw_code' => $rawCode,
+                    'display_code' => $this->formatDisplayRackCode($rawCode),
+                    'level_code' => $levelCode,
+                    'slot_code' => $slotCode,
+                    'is_occupied' => $matching !== null,
+                    'component_name' => $matching?->component?->name,
+                ];
+            }
+        }
+
+        return $slots;
+    }
+
+    private function formatDisplayRackCode(string $code): string
+    {
+        $trimmed = trim($code);
+        if ($trimmed === '') {
+            return '';
+        }
+
+        return (string) preg_replace('/\s*-\s*/', ' - ', $trimmed);
     }
 
     private function resolveRouteName(Request $request, string $action): string

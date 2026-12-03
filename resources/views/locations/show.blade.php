@@ -1,5 +1,18 @@
 @php
     $backRoute = route(($routePrefix ?? 'locations-master') . '.index');
+    $previewRoute = route(($routePrefix ?? 'locations-master') . '.rack-codes.preview', $location);
+    $stockedCodes = $location->stockBalances
+        ->map(fn ($sb) => $sb->computed_location_code)
+        ->filter()
+        ->unique()
+        ->values()
+        ->all();
+    $allSlotCodes = collect($allRackSlots ?? [])
+        ->pluck('raw_code')
+        ->filter()
+        ->unique()
+        ->values()
+        ->all();
 @endphp
 <x-app-layout>
     <x-slot name="header">
@@ -29,7 +42,39 @@
     </x-slot>
 
     <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6"
-         x-data="{ photoModal: { open: false, url: '', title: '' } }">
+         x-data="{
+            photoModal: { open: false, url: '', title: '' },
+            selectedCodes: [],
+            stockedCodes: @js($stockedCodes),
+            allSlotCodes: @js($allSlotCodes),
+            showAllSlotsPanel: false,
+            toggleCode(code) {
+                if (this.selectedCodes.includes(code)) {
+                    this.selectedCodes = this.selectedCodes.filter(c => c !== code);
+                } else {
+                    this.selectedCodes.push(code);
+                }
+            },
+            toggleAllStocked(checked) {
+                if (checked) {
+                    const merged = new Set([...this.selectedCodes, ...this.stockedCodes]);
+                    this.selectedCodes = Array.from(merged);
+                } else {
+                    this.selectedCodes = this.selectedCodes.filter(c => !this.stockedCodes.includes(c));
+                }
+            },
+            isAllStockedSelected() {
+                return this.stockedCodes.length > 0 && this.stockedCodes.every(c => this.selectedCodes.includes(c));
+            },
+            selectAllSlots() {
+                const merged = new Set([...this.selectedCodes, ...this.allSlotCodes]);
+                this.selectedCodes = Array.from(merged);
+                this.showAllSlotsPanel = true;
+            },
+            clearSelection() {
+                this.selectedCodes = [];
+            }
+         }">
 
         <!-- Rack Overview Card -->
         <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
@@ -69,6 +114,113 @@
             </div>
         </div>
 
+        <!-- Toolbar Cetak Kode Rak -->
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#0a2342] text-white font-bold">
+                    <i class="fa-solid fa-tags text-[11px]"></i>
+                    <span>Cetak Label Kode Rak (Grid 4&times;13 A4)</span>
+                </span>
+                <span class="px-2.5 py-1 rounded-lg font-bold border"
+                      :class="selectedCodes.length > 0 ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-slate-50 text-slate-500 border-slate-200'">
+                    <span x-text="selectedCodes.length"></span> Kode Terpilih
+                </span>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+                @if(count($stockedCodes) > 0)
+                    <button type="button"
+                            @click="toggleAllStocked(!isAllStockedSelected())"
+                            class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-bold transition cursor-pointer">
+                        <span x-text="isAllStockedSelected() ? 'Batal Pilih Isi Rak' : 'Pilih Semua Isi Rak ({{ count($stockedCodes) }})'"></span>
+                    </button>
+                @endif
+
+                <button type="button"
+                        @click="selectAllSlots()"
+                        class="px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 font-bold transition cursor-pointer">
+                    Pilih Semua Slot Rak ({{ count($allSlotCodes) }})
+                </button>
+
+                <button type="button"
+                        @click="showAllSlotsPanel = !showAllSlotsPanel"
+                        class="px-3 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 font-bold transition cursor-pointer">
+                    <i class="fa-solid fa-table-cells me-1"></i>
+                    <span x-text="showAllSlotsPanel ? 'Tutup Daftar Slot' : 'Pilih Slot Manual (Termasuk Kosong)'"></span>
+                </button>
+
+                <button type="button"
+                        x-show="selectedCodes.length > 0"
+                        x-cloak
+                        @click="clearSelection()"
+                        class="px-3 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold transition cursor-pointer">
+                    Reset
+                </button>
+
+                <form method="POST" action="{{ $previewRoute }}" target="_blank" class="inline-block">
+                    @csrf
+                    <template x-for="(code, idx) in selectedCodes" :key="code + '-' + idx">
+                        <input type="hidden" name="codes[]" :value="code">
+                    </template>
+                    <button type="submit"
+                            :disabled="selectedCodes.length === 0"
+                            :class="selectedCodes.length === 0 ? 'opacity-50 cursor-not-allowed bg-slate-400' : 'bg-emerald-600 hover:bg-emerald-700 cursor-pointer'"
+                            class="px-4 py-1.5 rounded-lg text-white font-bold shadow-xs transition inline-flex items-center gap-1.5">
+                        <i class="fa-solid fa-print"></i>
+                        <span>Preview &amp; Cetak Kode Rak</span>
+                    </button>
+                </form>
+            </div>
+        </div>
+
+        <!-- Panel Collapsible: Pilih dari Semua Slot Rak (Termasuk Slot Kosong) -->
+        @if(!empty($allRackSlots))
+            <div x-show="showAllSlotsPanel"
+                 x-cloak
+                 class="bg-white rounded-2xl border border-indigo-200 shadow-sm overflow-hidden">
+                <div class="p-4 bg-indigo-50/70 border-b border-indigo-200 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <h3 class="text-xs font-bold uppercase tracking-wider text-indigo-950">
+                            Daftar Semua Slot Rak ({{ count($allRackSlots) }} Slot)
+                        </h3>
+                        <p class="text-[11px] text-indigo-700 mt-0.5">
+                            Centang slot yang ingin dicetak labelnya (termasuk slot yang saat ini masih kosong).
+                        </p>
+                    </div>
+                    <button type="button"
+                            @click="selectAllSlots()"
+                            class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold transition cursor-pointer">
+                        Centang Semua Slot
+                    </button>
+                </div>
+                <div class="p-4 grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2.5">
+                    @foreach($allRackSlots as $slotItem)
+                        <label class="flex items-start gap-2 p-2.5 rounded-xl border text-xs cursor-pointer transition"
+                               :class="selectedCodes.includes(@js($slotItem['raw_code'])) ? 'border-indigo-500 bg-indigo-50/60 ring-1 ring-indigo-500' : 'border-slate-200 bg-white hover:bg-slate-50'">
+                            <input type="checkbox"
+                                   class="mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                                   :checked="selectedCodes.includes(@js($slotItem['raw_code']))"
+                                   @change="toggleCode(@js($slotItem['raw_code']))">
+                            <div class="min-w-0 flex-1">
+                                <div class="font-mono font-bold text-slate-900 text-[11px] truncate">
+                                    {{ $slotItem['display_code'] }}
+                                </div>
+                                @if($slotItem['is_occupied'])
+                                    <span class="inline-block mt-1 px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-100 text-emerald-800">
+                                        Terisi
+                                    </span>
+                                @else
+                                    <span class="inline-block mt-1 px-1.5 py-0.5 rounded text-[9px] font-bold bg-slate-100 text-slate-500">
+                                        Kosong
+                                    </span>
+                                @endif
+                            </div>
+                        </label>
+                    @endforeach
+                </div>
+            </div>
+        @endif
+
         <!-- Stored Components Table -->
         <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
             <div class="p-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
@@ -80,6 +232,13 @@
                 <table class="w-full text-left text-xs text-slate-600">
                     <thead class="bg-slate-50/50 text-[10px] uppercase tracking-wider text-slate-400 font-bold border-b border-slate-200">
                         <tr>
+                            <th class="py-3 px-4 w-10 text-center">
+                                <input type="checkbox"
+                                       class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                                       title="Pilih Semua Isi Rak"
+                                       :checked="isAllStockedSelected()"
+                                       @change="toggleAllStocked($event.target.checked)">
+                            </th>
                             <th class="py-3 px-4">Foto &amp; Part Number</th>
                             <th class="py-3 px-4">Nama Komponen</th>
                             <th class="py-3 px-4">Alamat Lantai &amp; Slot</th>
@@ -95,7 +254,15 @@
                                 $lvlText = $sb->shelf_level ?: 'L1';
                                 $slotText = $sb->slot_number ? str_pad((string) preg_replace('/\D+/', '', $sb->slot_number), 2, '0', STR_PAD_LEFT) : '01';
                             @endphp
-                            <tr class="hover:bg-slate-50/60 transition">
+                            <tr class="hover:bg-slate-50/60 transition"
+                                :class="selectedCodes.includes(@js($sb->computed_location_code)) ? 'bg-indigo-50/40' : ''">
+                                <td class="py-3 px-4 text-center">
+                                    <input type="checkbox"
+                                           class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                                           aria-label="Pilih kode {{ $sb->computed_location_code }}"
+                                           :checked="selectedCodes.includes(@js($sb->computed_location_code))"
+                                           @change="toggleCode(@js($sb->computed_location_code))">
+                                </td>
                                 <td class="py-3 px-4">
                                     <div class="flex items-center space-x-2.5">
                                         @if($sb->component)
@@ -167,7 +334,7 @@
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="7" class="py-8 text-center text-slate-400">
+                                <td colspan="8" class="py-8 text-center text-slate-400">
                                     Tidak ada saldo stok fisik di rak ini saat ini.
                                 </td>
                             </tr>

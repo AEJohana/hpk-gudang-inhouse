@@ -5,9 +5,11 @@ import { initSmoothScroll, destroySmoothScroll } from './animations/smooth-scrol
 import { initNumberCounters, initMotionSpring, initResponsiveGridFlip, cleanupMotionEffects } from './animations/motion-effects';
 import { initLiveFilters, cleanupLiveFilters } from './components/live-filter';
 import { initSilentFileDrops, cleanupSilentFileDrops } from './components/silent-file-drop';
+import { downloadRackCodesPdf } from './utils/rack-code-pdf';
 
 window.Alpine = Alpine;
 window.Turbo = Turbo;
+window.downloadRackCodesPdf = downloadRackCodesPdf;
 
 // Inisialisasi komponen interaktif pada setiap navigasi Turbo
 function initPageInteractions() {
