@@ -44,7 +44,7 @@
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6" 
          x-data="wriQueueManager()"
          @if(isset($openDetailPayload) && $openDetailPayload)
-             x-init='openDetailModal(@json($openDetailPayload))'
+             x-init="openDetailModal({{ Js::from($openDetailPayload) }})"
          @endif>
 
         <!-- 0. INTEGRATED WRI SUB-NAVIGATION TABS (Antrean, Safety Stock, Cetak WR) -->
@@ -442,7 +442,7 @@
     </div>
 
     <script>
-        function wriQueueManager() {
+        window.wriQueueManager = function wriQueueManager() {
             return {
                 isWrScanRequired: {{ ($isWrScanRequired ?? false) ? 'true' : 'false' }},
                 processCameraModalOpen: false,
@@ -468,32 +468,38 @@
                     if (container) {
                         container.dataset.livePagination = 'true';
                         this.tabCache[this.getCacheKey(this.activeTab)] = container.innerHTML;
+
+                        // Attach listeners directly to #wri-table-container so they are garbage-collected cleanly on Turbo navigation
+                        if (!container.dataset.wriBound) {
+                            container.dataset.wriBound = 'true';
+
+                            container.addEventListener('click', (e) => {
+                                const link = e.target.closest('.pagination a, a[href*="page="]');
+                                if (link && link.href) {
+                                    e.preventDefault();
+                                    window.history.replaceState({ tab: this.activeTab }, '', link.href);
+                                    this.fetchPartial(link.href, null, false);
+                                }
+                            });
+
+                            container.addEventListener('change', (e) => {
+                                const select = e.target.closest('select[data-per-page-select]');
+                                if (!select) return;
+                                const url = new URL(window.location.href);
+                                url.searchParams.set('per_page', select.value);
+                                url.searchParams.delete('page');
+                                this.tabCache = {};
+                                window.history.replaceState({ tab: this.activeTab }, '', url.toString());
+                                this.fetchPartial(url.toString(), this.getCacheKey(this.activeTab), true);
+                            });
+                        }
                     }
 
-                    // Intercept pagination clicks within the table container for seamless navigation
-                    document.addEventListener('click', (e) => {
-                        const link = e.target.closest('#wri-table-container .pagination a, #wri-table-container a[href*="page="]');
-                        if (link && link.href) {
-                            e.preventDefault();
-                            window.history.replaceState({ tab: this.activeTab }, '', link.href);
-                            this.fetchPartial(link.href, null, false);
-                        }
-                    });
-
-                    // Intercept per-page selector changes within the table container
-                    document.addEventListener('change', (e) => {
-                        const select = e.target.closest('#wri-table-container select[data-per-page-select]');
-                        if (!select) return;
-                        const url = new URL(window.location.href);
-                        url.searchParams.set('per_page', select.value);
-                        url.searchParams.delete('page');
-                        this.tabCache = {};
-                        window.history.replaceState({ tab: this.activeTab }, '', url.toString());
-                        this.fetchPartial(url.toString(), this.getCacheKey(this.activeTab), true);
-                    });
-
-                    // Handle browser back/forward buttons
-                    window.addEventListener('popstate', (e) => {
+                    // Ensure only one popstate listener is active across Turbo visits
+                    if (window._wriPopstateHandler) {
+                        window.removeEventListener('popstate', window._wriPopstateHandler);
+                    }
+                    window._wriPopstateHandler = (e) => {
                         if (e.state && e.state.tab) {
                             const params = new URLSearchParams(window.location.search);
                             this.searchQuery = params.get('search') || '';
@@ -501,7 +507,8 @@
                             this.selectedReceiver = params.get('receiver') || 'all';
                             this.switchTab(e.state.tab, window.location.href, false);
                         }
-                    });
+                    };
+                    window.addEventListener('popstate', window._wriPopstateHandler);
                 },
                 getCacheKey(tabKey) {
                     return `${tabKey}|${(this.searchQuery || '').trim()}|${this.selectedCategory || 'all'}|${this.selectedReceiver || 'all'}`;
@@ -554,10 +561,6 @@
                     container.style.opacity = '0';
                     container.style.transform = 'translateY(4px)';
                     container.innerHTML = html;
-
-                    if (window.Alpine) {
-                        window.Alpine.initTree(container);
-                    }
 
                     window.requestAnimationFrame(() => {
                         container.style.transition = 'opacity 220ms ease-out, transform 220ms ease-out';
@@ -623,6 +626,7 @@
                 processModalOpen: false,
                 detailModalOpen: false,
                 assignModalOpen: false,
+                isSubmittingAssign: false,
                 imageModalOpen: false,
                 rejectModalOpen: false,
                 qrZoomModal: false,
@@ -767,6 +771,7 @@
                         operatorName: defaultOperator,
                         availableOperators: otherOperators,
                     };
+                    this.isSubmittingAssign = false;
                     this.assignModalOpen = true;
                 },
                 closeAssignModal() {

@@ -90,7 +90,11 @@
             </div>
 
             <!-- Form Approval & Operator Assignment (Minimalis Tanpa Notes) -->
-            <form method="POST" :action="assignData.actionUrl" class="p-5 space-y-3.5 text-xs overflow-y-auto flex-1">
+            <form method="POST"
+                  :action="assignData.actionUrl"
+                  data-turbo="false"
+                  @submit="if (isSubmittingAssign) { $event.preventDefault(); return; } isSubmittingAssign = true;"
+                  class="p-5 space-y-3.5 text-xs overflow-y-auto flex-1">
                 @csrf
 
                 <!-- Input Nama Operator Mesin Pelaksana (Combobox: Dropdown Pilihan + Ketik Bebas) -->
@@ -188,9 +192,11 @@
                         Batal
                     </button>
                     <button type="submit" 
-                            class="flex-1 py-2.5 px-4 bg-[#0a2342] hover:bg-slate-800 text-white font-extrabold text-xs rounded-xl shadow-md shadow-slate-900/10 transition inline-flex items-center justify-center gap-2 cursor-pointer active:scale-95 whitespace-nowrap">
-                        <i class="fa-solid fa-check text-xs text-white shrink-0"></i>
-                        <span>Verifikasi & Masukkan Antrian</span>
+                            :disabled="isSubmittingAssign"
+                            :class="{ 'opacity-60 cursor-wait': isSubmittingAssign }"
+                            class="flex-1 py-2.5 px-4 bg-[#0a2342] hover:bg-slate-800 text-white font-extrabold text-xs rounded-xl shadow-md shadow-slate-900/10 transition inline-flex items-center justify-center gap-2 cursor-pointer active:scale-95 whitespace-nowrap disabled:opacity-60 disabled:cursor-wait">
+                        <i class="fa-solid text-xs text-white shrink-0" :class="isSubmittingAssign ? 'fa-spinner fa-spin' : 'fa-check'"></i>
+                        <span x-text="isSubmittingAssign ? 'Memproses...' : 'Verifikasi & Masukkan Antrian'">Verifikasi & Masukkan Antrian</span>
                     </button>
                 </div>
             </form>

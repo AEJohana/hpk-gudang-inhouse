@@ -219,7 +219,7 @@
                 <!-- 1. No WR / Status -->
                 <td class="py-3 px-3 align-top">
                     <button type="button" 
-                            @click='openDetailModal(@json($detailPayload))' 
+                            @click="openDetailModal({{ Js::from($detailPayload) }})" 
                             class="font-mono font-bold text-slate-900 hover:text-blue-600 text-xs flex items-center group text-left"
                             title="Klik untuk lihat detail WRI">
                         <span class="break-all">{{ $wri->wri_number }}</span>
@@ -285,7 +285,7 @@
                             @elseif($wri->approval_penerima === 'Menunggu' && (float)$wri->quantity_produced == 0)
                                 @if($canApprovePenerima)
                                     <button type="button" 
-                                            @click='openAssignModal(@json($assignPayload))'
+                                            @click="openAssignModal({{ Js::from($assignPayload) }})"
                                             class="w-full inline-flex items-center justify-center px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-slate-200/80 font-bold text-[10px] rounded-lg shadow-2xs transition space-x-1 text-center cursor-pointer"
                                             title="Tiket menunggu verifikasi Anda. Klik untuk tugaskan operator pelaksana.">
                                         <i class="fa-solid fa-clock text-amber-600 text-[9px]"></i>
@@ -300,7 +300,7 @@
                             @else
                                 @if($canProcessAction)
                                     <button type="button" 
-                                            @click='openProcessModal(@json($processPayload))'
+                                            @click="openProcessModal({{ Js::from($processPayload) }})"
                                             class="w-full inline-flex items-center justify-center px-2.5 py-1.5 {{ $btnBg }} font-semibold text-xs rounded-xl shadow-xs hover:shadow-md transition space-x-1.5 text-center">
                                         <i class="fa-solid {{ $btnIcon }} text-[10px]"></i>
                                         <span class="truncate">{{ $shortLabel }}</span>
@@ -388,7 +388,7 @@
 
                 <!-- 3. Komponen -->
                 <td class="py-3 px-3 align-top max-w-xs">
-                    <div class="cursor-pointer" @click='openDetailModal(@json($detailPayload))'>
+                    <div class="cursor-pointer" @click="openDetailModal({{ Js::from($detailPayload) }})">
                         @if($wri->component)
                             <span class="font-bold text-slate-900 hover:text-blue-600 block line-clamp-1 leading-snug" title="{{ $wri->component->name }}">
                                 {{ $wri->component->name }}
@@ -462,7 +462,7 @@
                         @if($canApprovePenerima)
                             <div class="inline-flex items-center space-x-1">
                                 <button type="button" 
-                                        @click='openAssignModal(@json($assignPayload))'
+                                        @click="openAssignModal({{ Js::from($assignPayload) }})"
                                         class="inline-flex items-center px-2.5 py-1 text-xs font-semibold bg-[#0a2342] hover:bg-slate-800 text-white rounded-lg shadow-2xs transition space-x-1"
                                         title="Verifikasi kesanggupan mesin dan tugaskan operator pelaksana">
                                     <i class="fa-solid fa-user-check text-[10px]"></i>
@@ -494,7 +494,7 @@
                 <!-- 6. Foto -->
                 <td class="py-3 px-2 align-top text-center">
                     <button type="button" 
-                            @click='openImageModal(@json($imagePayload))'
+                            @click="openImageModal({{ Js::from($imagePayload) }})"
                             class="inline-flex items-center px-3 py-1 bg-white hover:bg-slate-50 text-slate-700 hover:text-slate-900 border border-slate-200/80 rounded-full font-medium text-xs shadow-2xs transition space-x-1.5"
                             title="Lihat foto komponen">
                         <i class="fa-regular fa-image text-[11px] text-slate-500"></i>
@@ -516,7 +516,7 @@
                                 <span class="font-bold text-slate-800 leading-snug break-words" title="{{ $displayRouting }}">{{ $displayRouting }}</span>
                                 @if($canEditRouting)
                                     <button type="button" 
-                                            @click='openEditRoutingModal(@json($editRoutingPayload))'
+                                            @click="openEditRoutingModal({{ Js::from($editRoutingPayload) }})"
                                             class="inline-flex items-center justify-center w-5 h-5 rounded-md bg-amber-50 hover:bg-amber-100 text-amber-700 hover:text-amber-900 border border-slate-200/80 transition cursor-pointer shrink-0 shadow-2xs" 
                                             title="Ubah Alur / Routing Mesin">
                                         <i class="fa-solid fa-pencil text-[9px]"></i>
@@ -535,7 +535,7 @@
                             <span class="font-extrabold text-slate-900">{{ number_format($wri->quantity_requested, 0) }} <span class="font-normal text-[11px] text-slate-500">{{ $wri->component?->uom ?? 'PCS' }}</span></span>
                             @if($canEditQuantity)
                                 <button type="button"
-                                        @click='openEditQuantityModal(@json($editQuantityPayload))'
+                                        @click="openEditQuantityModal({{ Js::from($editQuantityPayload) }})"
                                         class="inline-flex items-center justify-center w-5 h-5 rounded-md bg-amber-50 hover:bg-amber-100 text-amber-700 hover:text-amber-900 border border-slate-200/80 transition cursor-pointer shrink-0 shadow-2xs ml-1"
                                         title="Ubah Kuantitas (Qty)">
                                     <i class="fa-solid fa-pencil text-[9px]"></i>

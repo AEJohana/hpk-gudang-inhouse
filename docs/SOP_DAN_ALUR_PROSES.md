@@ -736,6 +736,8 @@ Menggantikan Peta Gudang 2D (`/warehouse-map` yang telah dihapus permanen), peng
    - Komponen master yang belum memiliki kategori dan komponen *non-master* (`wr_adhoc`) ditampilkan sebagai `-`.
 3. **Penyembunyian Tombol Tanpa Hak Akses (`@can`):**
    - Seluruh tombol lintas modul dan aksi tulis/approval/cetak (termasuk tombol `Material Handling` pada Work Request serta `Import Excel`, `+ Komponen Baru`, dan `Edit` pada Master Komponen) wajib dibungkus direktif `@can(...)` sehingga hanya tampil bagi pengguna berwenang.
+4. **Stabilitas Tombol Aksi & Modal Tugaskan (`wriQueueManager`):**
+   - Listener paginasi terikat langsung pada `#wri-table-container` dan seluruh payload tombol aksi di tabel memakai `Js::from(...)` agar tidak rusak oleh tanda petik tunggal (`'`), serta form modal **Tugaskan** dilengkapi proteksi *anti double-submit* (`isSubmittingAssign`) dan `data-turbo="false"` agar tombol selalu responsif pasca navigasi tanpa perlu *refresh* manual.
 
 ---
 
