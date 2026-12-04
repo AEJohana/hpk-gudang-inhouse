@@ -19,6 +19,7 @@
 <div x-data="locationMasterManager({
     nextRackNumber: {{ (int) ($nextRackNumber ?? 1) }},
     nextFloorNumber: {{ (int) ($nextFloorNumber ?? 1) }},
+    existingRackCodes: {{ Js::from($existingRackCodes ?? []) }},
     storeUrl: '{{ route($routePrefix . '.store') }}',
     baseUrl: '{{ url($isAdminRoute ? '/admin/locations-master' : '/locations-master') }}'
 })">
@@ -272,6 +273,7 @@
                                     'id' => $loc->id,
                                     'storage_type' => $isFloor ? 'floor' : 'rack',
                                     'rack_number_seq' => $isSeq ? (int) $numMatch[1] : 1,
+                                    'floor_name' => $isFloor ? ($loc->rack_number ?: $loc->clean_rack_code) : '',
                                     'total_levels' => max(1, (int) ($loc->total_levels ?: 1)),
                                     'slots_per_level' => max(1, (int) ($loc->slots_per_level ?: 1)),
                                     'level_slots_config' => is_array($loc->level_slots_config) ? $loc->level_slots_config : null,
@@ -488,24 +490,73 @@
                         </select>
                     </div>
 
-                    <!-- Identitas Rak / Floor (Netral tanpa warna-warni) -->
-                    <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                    <!-- Identitas Rak (Running Number) -->
+                    <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200" x-show="form.storage_type === 'rack'">
                         <div class="flex items-center justify-between mb-2">
-                            <span class="text-[11px] font-bold text-slate-700 uppercase tracking-wider"
-                                  x-text="form.storage_type === 'floor' ? 'Nomor Floor' : 'Nomor Rak'"></span>
+                            <span class="text-[11px] font-bold text-slate-700 uppercase tracking-wider">Nomor Rak</span>
                             <span class="text-[11px] font-mono font-bold text-slate-600" x-text="'Kode: ' + computedRackCode()"></span>
                         </div>
                         <div class="flex items-center gap-2">
                             <button type="button" @click="stepValue('rack_number_seq', -1)"
                                     class="w-10 h-9 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-bold text-base cursor-pointer">-</button>
                             <div class="flex-1 relative">
-                                <span class="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-mono font-bold text-slate-500"
-                                      x-text="form.storage_type === 'floor' ? 'Floor' : 'R'"></span>
-                                <input type="number" name="rack_number_seq" x-model.number="form.rack_number_seq" min="1" step="1" required
-                                       class="w-full pl-14 pr-3 py-2 text-center font-mono font-bold text-sm border border-slate-300 rounded-xl bg-white text-slate-900 focus:ring-2 focus:ring-slate-400 focus:outline-none">
+                                <span class="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-mono font-bold text-slate-500">R</span>
+                                <input type="number" name="rack_number_seq" x-model.number="form.rack_number_seq" min="1" step="1"
+                                       :required="form.storage_type === 'rack'"
+                                       :disabled="form.storage_type !== 'rack'"
+                                       class="w-full pl-10 pr-3 py-2 text-center font-mono font-bold text-sm border border-slate-300 rounded-xl bg-white text-slate-900 focus:ring-2 focus:ring-slate-400 focus:outline-none">
                             </div>
                             <button type="button" @click="stepValue('rack_number_seq', 1)"
                                     class="w-10 h-9 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-bold text-base cursor-pointer">+</button>
+                        </div>
+                    </div>
+
+                    <!-- Identitas Floor (Ketik Manual Custom + Shortcut Bantuan) -->
+                    <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5" x-show="form.storage_type === 'floor'">
+                        <div class="flex items-center justify-between">
+                            <label class="text-[11px] font-bold text-slate-700 uppercase tracking-wider">Nama / Kode Floor (Custom)</label>
+                            <span class="text-[10px] font-medium text-slate-500">Ketik bebas atau pilih shortcut</span>
+                        </div>
+                        <input type="text"
+                               name="floor_name"
+                               x-model="form.floor_name"
+                               :required="form.storage_type === 'floor'"
+                               :disabled="form.storage_type !== 'floor'"
+                               maxlength="50"
+                               placeholder="Contoh: Floor R7, Floor 1A, Area Welding"
+                               class="w-full px-3 py-2 font-mono font-bold text-sm border border-slate-300 rounded-xl bg-white text-slate-900 focus:ring-2 focus:ring-teal-500 focus:outline-none">
+
+                        <!-- Shortcut Bantuan 1-Klik -->
+                        <div class="pt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
+                            <button type="button"
+                                    @click="applyFloorStandalone()"
+                                    class="px-2.5 py-1 rounded-lg bg-white hover:bg-teal-50 text-teal-800 border border-teal-200 font-bold transition cursor-pointer"
+                                    title="Isi otomatis nomor urut Floor mandiri berikutnya">
+                                <i class="fa-solid fa-wand-magic-sparkles text-[10px] mr-1"></i>
+                                <span x-text="'Floor ' + nextFloorNumber"></span>
+                            </button>
+
+                            <template x-if="existingRackCodes.length > 0">
+                                <select @change="if ($event.target.value) { applyFloorAlignedRack($event.target.value); $event.target.value = ''; }"
+                                        class="px-2 py-1 rounded-lg bg-white hover:bg-blue-50 text-blue-800 border border-blue-200 font-bold text-[11px] focus:outline-none cursor-pointer"
+                                        title="Pilih rak sejajar untuk mengisi format Floor R...">
+                                    <option value="">Sejajar Rak (Floor R...)</option>
+                                    <template x-for="rc in existingRackCodes" :key="rc">
+                                        <option :value="rc" x-text="'Floor ' + rc"></option>
+                                    </template>
+                                </select>
+                            </template>
+
+                            <div class="inline-flex items-center gap-1 ml-auto">
+                                <span class="text-[10px] font-semibold text-slate-500">Sekat:</span>
+                                <template x-for="sfx in ['A', 'B', 'C']" :key="sfx">
+                                    <button type="button"
+                                            @click="applyFloorSuffix(sfx)"
+                                            class="px-2 py-0.5 rounded-md bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-mono font-bold text-[10px] transition cursor-pointer"
+                                            x-text="'+' + sfx"
+                                            :title="'Tambahkan sekat ' + sfx"></button>
+                                </template>
+                            </div>
                         </div>
                     </div>
 
@@ -609,6 +660,7 @@
         return {
             nextRackNumber: config.nextRackNumber || 1,
             nextFloorNumber: config.nextFloorNumber || 1,
+            existingRackCodes: Array.isArray(config.existingRackCodes) ? config.existingRackCodes : [],
             storeUrl: config.storeUrl,
             baseUrl: config.baseUrl,
             modalOpen: false,
@@ -618,6 +670,7 @@
                 id: null,
                 storage_type: 'rack',
                 rack_number_seq: 1,
+                floor_name: '',
                 total_levels: 4,
                 slots_per_level: 10,
                 use_custom_level_slots: false,
@@ -633,6 +686,7 @@
                     id: null,
                     storage_type: 'rack',
                     rack_number_seq: this.nextRackNumber,
+                    floor_name: 'Floor ' + this.nextFloorNumber,
                     total_levels: 4,
                     slots_per_level: 10,
                     use_custom_level_slots: false,
@@ -664,6 +718,7 @@
                     id: payload.id,
                     storage_type: payload.storage_type || 'rack',
                     rack_number_seq: Number(payload.rack_number_seq || 1),
+                    floor_name: payload.floor_name || '',
                     total_levels: totalLevels,
                     slots_per_level: defaultSlots,
                     use_custom_level_slots: hasCustom,
@@ -680,15 +735,36 @@
 
             onStorageTypeChange() {
                 if (!this.isEditing) {
-                    this.form.rack_number_seq = this.form.storage_type === 'floor'
-                        ? this.nextFloorNumber
-                        : this.nextRackNumber;
+                    if (this.form.storage_type === 'floor') {
+                        if (!this.form.floor_name) {
+                            this.form.floor_name = 'Floor ' + this.nextFloorNumber;
+                        }
+                    } else {
+                        this.form.rack_number_seq = this.nextRackNumber;
+                    }
                 }
             },
 
+            applyFloorStandalone() {
+                this.form.floor_name = 'Floor ' + this.nextFloorNumber;
+            },
+
+            applyFloorAlignedRack(rackCode) {
+                this.form.floor_name = 'Floor ' + String(rackCode || '').trim();
+            },
+
+            applyFloorSuffix(suffix) {
+                const base = (this.form.floor_name || ('Floor ' + this.nextFloorNumber)).trim();
+                const cleaned = base.replace(/[A-C]$/i, '');
+                this.form.floor_name = cleaned + suffix;
+            },
+
             computedRackCode() {
+                if (this.form.storage_type === 'floor') {
+                    return (this.form.floor_name || '').trim() || ('Floor ' + this.nextFloorNumber);
+                }
                 const seq = Math.max(1, Number(this.form.rack_number_seq || 1));
-                return this.form.storage_type === 'floor' ? ('Floor ' + seq) : ('R' + seq);
+                return 'R' + seq;
             },
 
             previewFormat() {

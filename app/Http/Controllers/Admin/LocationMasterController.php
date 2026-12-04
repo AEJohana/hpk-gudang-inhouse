@@ -69,12 +69,21 @@ class LocationMasterController extends Controller
 
         $nextRackNumber = $this->resolveNextRackSequence('rack');
         $nextFloorNumber = $this->resolveNextRackSequence('floor');
+        $existingRackCodes = Location::where('storage_type', 'rack')
+            ->where('rack_code', '!=', 'HOLDING')
+            ->pluck('rack_code')
+            ->filter()
+            ->unique()
+            ->sort(SORT_NATURAL | SORT_FLAG_CASE)
+            ->values()
+            ->all();
 
         return view('admin.locations.index', compact(
             'locations',
             'kpiSummary',
             'nextRackNumber',
             'nextFloorNumber',
+            'existingRackCodes',
             'isAdminRoute',
             'routePrefix'
         ));
@@ -90,8 +99,9 @@ class LocationMasterController extends Controller
 
         $duplicateExists = Location::whereRaw('UPPER(rack_code) = ?', [strtoupper($rackCode)])->exists();
         if ($duplicateExists) {
+            $errField = $storageType === 'floor' ? 'floor_name' : 'rack_number_seq';
             throw ValidationException::withMessages([
-                'rack_number_seq' => "Kode lokasi {$rackCode} sudah terdaftar.",
+                $errField => "Kode lokasi {$rackCode} sudah terdaftar.",
             ]);
         }
 
@@ -235,8 +245,9 @@ class LocationMasterController extends Controller
             ->exists();
 
         if ($duplicateExists) {
+            $errField = $storageType === 'floor' ? 'floor_name' : 'rack_number_seq';
             throw ValidationException::withMessages([
-                'rack_number_seq' => "Kode lokasi {$rackCode} sudah terdaftar pada lokasi lain.",
+                $errField => "Kode lokasi {$rackCode} sudah terdaftar pada lokasi lain.",
             ]);
         }
 
@@ -326,7 +337,8 @@ class LocationMasterController extends Controller
     {
         return $request->validate([
             'storage_type' => 'required|in:rack,floor',
-            'rack_number_seq' => 'required|integer|min:1',
+            'rack_number_seq' => 'required_if:storage_type,rack|nullable|integer|min:1',
+            'floor_name' => 'nullable|string|max:50',
             'total_levels' => 'required_if:storage_type,rack|nullable|integer|min:1',
             'slots_per_level' => 'required_if:storage_type,rack|nullable|integer|min:1',
             'use_custom_level_slots' => 'nullable|boolean',
@@ -334,8 +346,9 @@ class LocationMasterController extends Controller
             'level_slots.*' => 'nullable|integer|min:1',
         ], [
             'storage_type.required' => 'Jenis penyimpanan wajib dipilih.',
-            'rack_number_seq.required' => 'Nomor urut Rak / Floor wajib diisi.',
-            'rack_number_seq.min' => 'Nomor urut Rak / Floor minimal 1.',
+            'rack_number_seq.required_if' => 'Nomor urut Rak wajib diisi.',
+            'rack_number_seq.min' => 'Nomor urut Rak minimal 1.',
+            'floor_name.max' => 'Nama / kode Floor maksimal 50 karakter.',
             'total_levels.min' => 'Jumlah lantai minimal 1.',
             'slots_per_level.min' => 'Jumlah slot per lantai minimal 1.',
             'level_slots.*.min' => 'Jumlah slot pada setiap lantai minimal 1.',
@@ -394,12 +407,30 @@ class LocationMasterController extends Controller
     private function resolveRackIdentity(array $validated): array
     {
         $storageType = $validated['storage_type'];
-        $seq = (int) $validated['rack_number_seq'];
 
         if ($storageType === 'floor') {
-            return ["Floor {$seq}", "Floor {$seq}", 'floor'];
+            $customFloor = trim((string) ($validated['floor_name'] ?? ''));
+            if ($customFloor === '') {
+                if (!empty($validated['rack_number_seq'])) {
+                    $seq = (int) $validated['rack_number_seq'];
+                    return ["Floor {$seq}", "Floor {$seq}", 'floor'];
+                }
+
+                throw ValidationException::withMessages([
+                    'floor_name' => 'Nama / kode Floor wajib diisi.',
+                ]);
+            }
+
+            if (strtoupper($customFloor) === 'HOLDING') {
+                throw ValidationException::withMessages([
+                    'floor_name' => 'Nama HOLDING dicadangkan untuk sistem dan tidak dapat digunakan.',
+                ]);
+            }
+
+            return [$customFloor, $customFloor, 'floor'];
         }
 
+        $seq = (int) $validated['rack_number_seq'];
         return ["R{$seq}", "Rak {$seq}", 'rack'];
     }
 

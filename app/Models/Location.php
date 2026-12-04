@@ -113,9 +113,8 @@ class Location extends Model
         $cleanCode = strtoupper($this->clean_rack_code);
         $num = preg_replace('/[^0-9]/', '', $this->rack_number ?? '');
 
-        if ($this->is_pallet && (str_starts_with($cleanCode, 'FLOOR') || str_starts_with($cleanCode, 'PLT'))) {
-            $floorNum = $num ?: preg_replace('/[^0-9]/', '', $cleanCode);
-            return $floorNum ? "Floor {$floorNum}" : ($this->rack_number ?: 'Floor 1');
+        if ($this->is_pallet && preg_match('/^(?:FLOOR\s*|PLT)(\d+)$/i', $cleanCode, $m)) {
+            return "Floor {$m[1]}";
         }
 
         if (str_starts_with($cleanCode, 'R') && preg_match('/^R\d+$/', $cleanCode)) {

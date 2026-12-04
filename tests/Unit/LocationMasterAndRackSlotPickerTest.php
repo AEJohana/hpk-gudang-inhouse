@@ -343,6 +343,37 @@ class LocationMasterAndRackSlotPickerTest extends TestCase
             'slots_per_level' => 1,
         ]);
 
+        // 3c. Staff Gudang CAN create custom manual Floor names (e.g. Floor R7, Floor 1A) and HOLDING is blocked
+        $this->actingAs($this->staffGudang)->post('/locations-master', [
+            'storage_type' => 'floor',
+            'floor_name' => 'Floor R7',
+        ])->assertRedirect('/locations-master');
+
+        $floorR7 = Location::where('rack_code', 'Floor R7')->firstOrFail();
+        $this->assertSame('Floor R7', $floorR7->display_rack_name);
+        $this->assertTrue($floorR7->is_pallet);
+
+        $this->actingAs($this->staffGudang)->put("/locations-master/{$floorR7->id}", [
+            'storage_type' => 'floor',
+            'floor_name' => 'Floor R7A',
+        ])->assertRedirect('/locations-master');
+
+        $this->assertDatabaseHas('locations', [
+            'id' => $floorR7->id,
+            'rack_code' => 'Floor R7A',
+            'rack_number' => 'Floor R7A',
+        ]);
+
+        $this->actingAs($this->staffGudang)->post('/locations-master', [
+            'storage_type' => 'floor',
+            'floor_name' => 'HOLDING',
+        ])->assertSessionHasErrors('floor_name');
+
+        $this->actingAs($this->staffGudang)->post('/locations-master', [
+            'storage_type' => 'floor',
+            'floor_name' => 'floor r7a',
+        ])->assertSessionHasErrors('floor_name');
+
         $newLoc = Location::where('rack_code', 'R25')->firstOrFail();
 
         // 4. Staff Gudang can view rack contents page & edit rack
