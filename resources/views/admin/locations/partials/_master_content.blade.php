@@ -105,76 +105,144 @@
                 </a>
             </div>
 
-            <!-- Pill Filter 1-Klik + Search + Dual View Mode Toggle -->
-            <div class="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3 pt-1">
-                <div class="flex flex-wrap items-center gap-1.5 text-xs">
-                    @php
-                        $qParam = request()->filled('q') ? ['q' => request('q')] : [];
-                        $pillTabs = [
-                            ['key' => '', 'label' => 'Semua', 'count' => $kpi['total_locations']],
-                            ['key' => 'rack', 'label' => 'Rak', 'count' => $kpi['rack_count']],
-                            ['key' => 'floor', 'label' => 'Floor', 'count' => $kpi['floor_count']],
-                            ['key' => 'holding', 'label' => 'Holding', 'count' => $kpi['holding_count']],
-                            ['key' => 'available', 'label' => 'Ada Slot Kosong', 'count' => $kpi['available_racks_count']],
-                            ['key' => 'empty', 'label' => 'Kosong 100%', 'count' => $kpi['empty_racks_count']],
-                        ];
-                    @endphp
-                    @foreach($pillTabs as $tab)
-                        @php
-                            $isTabActive = $activeType === $tab['key'];
-                            $tabParams = $tab['key'] === '' ? $qParam : array_merge($qParam, ['storage_type' => $tab['key']]);
-                        @endphp
-                        <a href="{{ route($routePrefix . '.index', $tabParams) }}"
-                           class="px-3 py-1.5 rounded-full font-bold border transition inline-flex items-center gap-1.5 {{ $isTabActive ? 'bg-[#0a2342] text-white border-[#0a2342] shadow-xs' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50' }}">
-                            <span>{{ $tab['label'] }}</span>
-                            <span class="text-[10px] px-1.5 py-0.2 rounded-full {{ $isTabActive ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600' }}">
-                                {{ $tab['count'] }}
+            <!-- Dropdown Filter Status + Search -->
+            @php
+                $qParam = request()->filled('q') ? ['q' => request('q')] : [];
+                $filterOptions = [
+                    [
+                        'key' => '',
+                        'label' => 'Semua Lokasi',
+                        'count' => $kpi['total_locations'],
+                        'icon' => 'fa-solid fa-list',
+                        'iconColor' => 'text-slate-700',
+                        'badgeClass' => 'bg-slate-200 text-slate-800',
+                        'activeRowClass' => 'bg-[#0a2342] text-amber-400',
+                        'activeBadgeClass' => 'bg-amber-400 text-slate-950',
+                    ],
+                    [
+                        'key' => 'rack',
+                        'label' => 'Rak',
+                        'count' => $kpi['rack_count'],
+                        'icon' => 'fa-solid fa-layer-group',
+                        'iconColor' => 'text-blue-600',
+                        'badgeClass' => 'bg-blue-100 text-blue-800',
+                        'activeRowClass' => 'bg-blue-600 text-white',
+                        'activeBadgeClass' => 'bg-blue-800 text-white',
+                    ],
+                    [
+                        'key' => 'floor',
+                        'label' => 'Floor',
+                        'count' => $kpi['floor_count'],
+                        'icon' => 'fa-solid fa-border-all',
+                        'iconColor' => 'text-teal-600',
+                        'badgeClass' => 'bg-teal-100 text-teal-800',
+                        'activeRowClass' => 'bg-teal-600 text-white',
+                        'activeBadgeClass' => 'bg-teal-800 text-white',
+                    ],
+                    [
+                        'key' => 'holding',
+                        'label' => 'Holding',
+                        'count' => $kpi['holding_count'],
+                        'icon' => 'fa-solid fa-clock-rotate-left',
+                        'iconColor' => 'text-amber-600',
+                        'badgeClass' => $kpi['holding_items_count'] > 0 ? 'bg-amber-500 text-white' : 'bg-amber-100 text-amber-800',
+                        'activeRowClass' => 'bg-amber-500 text-slate-950 font-black',
+                        'activeBadgeClass' => 'bg-slate-950 text-white',
+                    ],
+                    [
+                        'key' => 'available',
+                        'label' => 'Ada Slot Kosong',
+                        'count' => $kpi['available_racks_count'],
+                        'icon' => 'fa-solid fa-square-check',
+                        'iconColor' => 'text-emerald-600',
+                        'badgeClass' => 'bg-emerald-100 text-emerald-800',
+                        'activeRowClass' => 'bg-emerald-600 text-white',
+                        'activeBadgeClass' => 'bg-emerald-800 text-white',
+                    ],
+                    [
+                        'key' => 'empty',
+                        'label' => 'Kosong 100%',
+                        'count' => $kpi['empty_racks_count'],
+                        'icon' => 'fa-solid fa-box-open',
+                        'iconColor' => 'text-indigo-600',
+                        'badgeClass' => 'bg-indigo-100 text-indigo-800',
+                        'activeRowClass' => 'bg-indigo-600 text-white',
+                        'activeBadgeClass' => 'bg-indigo-800 text-white',
+                    ],
+                ];
+                $currentFilter = collect($filterOptions)->firstWhere('key', $activeType) ?? $filterOptions[0];
+            @endphp
+
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 pt-1">
+                <!-- Dropdown Filter Kaya (Icon + Label + Badge Total + Chevron) -->
+                <div class="relative w-full sm:w-64 shrink-0"
+                     x-data="{ open: false }"
+                     @click.outside="open = false"
+                     @keydown.escape.window="open = false">
+                    <button type="button"
+                            @click="open = !open"
+                            class="w-full py-2 px-3 bg-slate-50 hover:bg-slate-100 border border-slate-300 rounded-xl text-xs font-bold transition flex items-center justify-between shadow-2xs cursor-pointer"
+                            title="Filter Jenis & Status Lokasi">
+                        <div class="flex items-center gap-2 min-w-0">
+                            <i class="{{ $currentFilter['icon'] }} {{ $currentFilter['iconColor'] }} text-xs shrink-0"></i>
+                            <span class="truncate text-slate-900">{{ $currentFilter['label'] }}</span>
+                            <span class="px-1.5 py-0.5 rounded-full text-[10px] font-black shrink-0 {{ $currentFilter['badgeClass'] }}">
+                                {{ $currentFilter['count'] }}
                             </span>
-                        </a>
-                    @endforeach
-                </div>
-
-                <div class="flex flex-wrap items-center gap-2">
-                    <form method="GET" action="{{ route($routePrefix . '.index') }}" class="flex items-center gap-1.5 flex-1 sm:flex-initial">
-                        @if($activeType !== '')
-                            <input type="hidden" name="storage_type" value="{{ $activeType }}">
-                        @endif
-                        <div class="relative flex-1 sm:w-56">
-                            <i class="fa-solid fa-magnifying-glass text-xs text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
-                            <input type="text"
-                                   name="q"
-                                   value="{{ request('q') }}"
-                                   placeholder="Cari kode lokasi (R1, Floor 1)..."
-                                   class="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-xl bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none">
                         </div>
-                        <button type="submit" class="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl transition cursor-pointer">
-                            Cari
-                        </button>
-                        @if(request()->hasAny(['q', 'storage_type']))
-                            <a href="{{ route($routePrefix . '.index') }}" class="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl transition">
-                                Reset
-                            </a>
-                        @endif
-                    </form>
+                        <i class="fa-solid fa-chevron-down text-[10px] text-slate-400 shrink-0 ml-2 transition-transform duration-200"
+                           :class="{ 'rotate-180': open }"></i>
+                    </button>
 
-                    <!-- Segmented Toggle: Tabel | Kartu -->
-                    <div class="inline-flex p-0.5 bg-slate-100 border border-slate-200 rounded-xl text-xs">
-                        <button type="button"
-                                @click="setViewMode('table')"
-                                :class="viewMode === 'table' ? 'bg-[#0a2342] text-white shadow-xs font-bold' : 'text-slate-600 hover:text-slate-900 font-semibold'"
-                                class="px-3 py-1 rounded-lg transition inline-flex items-center gap-1.5 cursor-pointer">
-                            <i class="fa-solid fa-table-list text-[11px]"></i>
-                            <span>Tabel</span>
-                        </button>
-                        <button type="button"
-                                @click="setViewMode('card')"
-                                :class="viewMode === 'card' ? 'bg-[#0a2342] text-white shadow-xs font-bold' : 'text-slate-600 hover:text-slate-900 font-semibold'"
-                                class="px-3 py-1 rounded-lg transition inline-flex items-center gap-1.5 cursor-pointer">
-                            <i class="fa-solid fa-grip text-[11px]"></i>
-                            <span>Kartu</span>
-                        </button>
+                    <div x-show="open"
+                         x-cloak
+                         x-transition:enter="transition ease-out duration-150"
+                         x-transition:enter-start="opacity-0 scale-95 translate-y-1"
+                         x-transition:enter-end="opacity-100 scale-100 translate-y-0"
+                         x-transition:leave="transition ease-in duration-100"
+                         x-transition:leave-start="opacity-100 scale-100 translate-y-0"
+                         x-transition:leave-end="opacity-0 scale-95 translate-y-1"
+                         class="absolute left-0 top-full mt-1.5 w-full sm:w-64 bg-white rounded-2xl shadow-xl border border-slate-200 p-1.5 z-50 space-y-1">
+                        @foreach($filterOptions as $opt)
+                            @php
+                                $isOptActive = $activeType === $opt['key'];
+                                $optParams = $opt['key'] === '' ? $qParam : array_merge($qParam, ['storage_type' => $opt['key']]);
+                            @endphp
+                            <a href="{{ route($routePrefix . '.index', $optParams) }}"
+                               class="w-full px-3 py-2 rounded-xl text-xs font-bold transition flex items-center justify-between {{ $isOptActive ? $opt['activeRowClass'] : 'text-slate-700 hover:bg-slate-100' }}">
+                                <div class="flex items-center gap-2">
+                                    <i class="{{ $opt['icon'] }} text-xs {{ $isOptActive ? '' : $opt['iconColor'] }}"></i>
+                                    <span>{{ $opt['label'] }}</span>
+                                </div>
+                                <span class="px-2 py-0.5 rounded-full text-[10px] font-black {{ $isOptActive ? $opt['activeBadgeClass'] : 'bg-slate-200 text-slate-700' }}">
+                                    {{ $opt['count'] }}
+                                </span>
+                            </a>
+                        @endforeach
                     </div>
                 </div>
+
+                <form method="GET" action="{{ route($routePrefix . '.index') }}" class="flex items-center gap-1.5 flex-1 sm:max-w-md sm:justify-end">
+                    @if($activeType !== '')
+                        <input type="hidden" name="storage_type" value="{{ $activeType }}">
+                    @endif
+                    <div class="relative flex-1">
+                        <i class="fa-solid fa-magnifying-glass text-xs text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+                        <input type="text"
+                               name="q"
+                               value="{{ request('q') }}"
+                               placeholder="Cari kode lokasi (R1, Floor 1)..."
+                               class="w-full pl-8 pr-3 py-2 text-xs border border-slate-300 rounded-xl bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none">
+                    </div>
+                    <button type="submit" class="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl transition cursor-pointer shrink-0">
+                        Cari
+                    </button>
+                    @if(request()->hasAny(['q', 'storage_type']))
+                        <a href="{{ route($routePrefix . '.index') }}" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl transition shrink-0">
+                            Reset
+                        </a>
+                    @endif
+                </form>
             </div>
 
             @if($locations->hasPages())
@@ -182,7 +250,7 @@
             @endif
 
             <!-- MODE TABEL -->
-            <div x-show="viewMode === 'table'" class="overflow-x-auto rounded-xl border border-slate-200/80 shadow-xs">
+            <div class="overflow-x-auto rounded-xl border border-slate-200/80 shadow-xs">
                 <table class="w-full text-left text-xs whitespace-nowrap">
                     <thead class="bg-slate-50 uppercase tracking-wider text-slate-600 font-extrabold border-b border-slate-200">
                         <tr>
@@ -360,83 +428,6 @@
                         @endforelse
                     </tbody>
                 </table>
-            </div>
-
-            <!-- MODE GRID KARTU -->
-            <div x-show="viewMode === 'card'" x-cloak class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-                @forelse($locations as $loc)
-                    @php
-                        $isHolding = strtoupper((string) $loc->rack_code) === 'HOLDING';
-                        $isFloor = !$isHolding && $loc->is_pallet;
-                        $rawRackCode = (string) $loc->clean_rack_code;
-                        $isSeq = (bool) preg_match('/^(?:R|Floor\s*|PLT)(\d+)$/i', $rawRackCode, $numMatch);
-                        $editPayload = [
-                            'id' => $loc->id,
-                            'storage_type' => $isFloor ? 'floor' : 'rack',
-                            'rack_number_seq' => $isSeq ? (int) $numMatch[1] : 1,
-                            'total_levels' => max(1, (int) ($loc->total_levels ?: 1)),
-                            'slots_per_level' => max(1, (int) ($loc->slots_per_level ?: 1)),
-                            'level_slots_config' => is_array($loc->level_slots_config) ? $loc->level_slots_config : null,
-                            'description' => (string) ($loc->description ?? ''),
-                            'is_holding' => $isHolding,
-                        ];
-                        $totSlots = (int) ($loc->total_slots_metric ?? 0);
-                        $occSlots = (int) ($loc->occupied_slots_metric ?? 0);
-                        $occPct = (int) ($loc->occupancy_pct_metric ?? 0);
-                        $barColor = $occPct >= 90 ? 'bg-rose-500' : ($occPct >= 70 ? 'bg-amber-500' : ($occPct > 0 ? 'bg-emerald-500' : 'bg-slate-300'));
-                    @endphp
-                    <div class="rounded-2xl border p-4 flex flex-col justify-between gap-3 transition shadow-2xs hover:shadow-md {{ $isHolding ? 'bg-amber-50/60 border-amber-200' : ($isFloor ? 'bg-teal-50/30 border-teal-200' : ($occSlots === 0 ? 'bg-emerald-50/20 border-emerald-200' : 'bg-white border-slate-200')) }}">
-                        <div class="space-y-2.5">
-                            <div class="flex items-start justify-between gap-2">
-                                <div class="flex items-center gap-2 min-w-0">
-                                    <span class="font-mono font-black px-2.5 py-1 rounded-lg border text-xs shrink-0 {{ $isHolding ? 'bg-amber-100 text-amber-900 border-amber-300' : ($isFloor ? 'bg-teal-100 text-teal-900 border-teal-200' : 'bg-[#0a2342] text-white border-[#0a2342]') }}">
-                                        {{ $isHolding ? 'HOLDING' : $loc->full_rack_code }}
-                                    </span>
-                                    <span class="font-bold text-slate-900 text-sm truncate">{{ $loc->rack_number ?: $loc->display_rack_name }}</span>
-                                </div>
-                                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 {{ $isHolding ? 'bg-amber-100 text-amber-900 border-amber-200' : ($isFloor ? 'bg-teal-50 text-teal-800 border-teal-200' : 'bg-blue-50 text-blue-800 border-blue-200') }}">
-                                    {{ $isHolding ? 'Holding' : ($isFloor ? 'Floor' : 'Rak') }}
-                                </span>
-                            </div>
-
-                            @if(!$isHolding && !$isFloor && $totSlots > 0)
-                                <div class="space-y-1">
-                                    <div class="flex items-center justify-between text-[11px] font-bold">
-                                        <span class="text-slate-700">{{ $occSlots }} / {{ $totSlots }} Slot</span>
-                                        <span class="{{ $occPct >= 90 ? 'text-rose-600' : ($occPct >= 70 ? 'text-amber-700' : 'text-slate-600') }}">{{ $occPct }}%</span>
-                                    </div>
-                                    <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                                        <div class="h-full rounded-full {{ $barColor }}" style="width: {{ $occPct }}%"></div>
-                                    </div>
-                                </div>
-                            @endif
-
-                            <div class="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-600 pt-1">
-                                <span class="font-bold text-slate-900">{{ number_format((float) ($loc->total_stored_qty ?? 0), 0) }} pcs</span>
-                                <span>{{ (int) ($loc->components_count ?? 0) }} Part Terdaftar</span>
-                            </div>
-                        </div>
-
-                        <div class="pt-2.5 border-t border-slate-200/70 flex items-center justify-between gap-2">
-                            <a href="{{ route($routePrefix . '.show', $loc) }}"
-                               class="flex-1 text-center px-3 py-1.5 bg-[#0a2342] hover:bg-slate-800 text-white font-bold text-[11px] rounded-xl transition">
-                                Lihat Isi
-                            </a>
-                            @can('lokasi-rak.edit')
-                                <button type="button"
-                                        @click="openEditModal({{ Js::from($editPayload) }})"
-                                        class="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold text-[11px] rounded-xl transition cursor-pointer"
-                                        title="Edit Rak">
-                                    <i class="fa-solid fa-pen text-[10px]"></i>
-                                </button>
-                            @endcan
-                        </div>
-                    </div>
-                @empty
-                    <div class="col-span-full py-12 text-center text-slate-500">
-                        <p class="font-bold text-sm text-slate-700">Tidak ada lokasi yang cocok dengan filter</p>
-                    </div>
-                @endforelse
             </div>
 
             @if($locations->hasPages())
@@ -620,14 +611,7 @@
             nextFloorNumber: config.nextFloorNumber || 1,
             storeUrl: config.storeUrl,
             baseUrl: config.baseUrl,
-            viewMode: localStorage.getItem('hpk_locations_view_mode') || 'table',
             modalOpen: false,
-            setViewMode(mode) {
-                this.viewMode = mode === 'card' ? 'card' : 'table';
-                try {
-                    localStorage.setItem('hpk_locations_view_mode', this.viewMode);
-                } catch (e) {}
-            },
             isEditing: false,
             formAction: config.storeUrl,
             form: {
