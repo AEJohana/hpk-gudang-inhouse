@@ -563,7 +563,14 @@
                         <div class="flex items-start space-x-1">
                             <span class="text-slate-400 w-16 shrink-0">Pengaju</span>
                             <span class="text-slate-400">:</span>
-                            <span class="font-bold text-slate-800 truncate" title="{{ $wri->dept_pengaju ?: 'Gudang' }}">{{ $wri->dept_pengaju ?: 'Gudang' }}</span>
+                            <div class="min-w-0">
+                                <span class="font-bold text-slate-800 block truncate" title="{{ $wri->dept_pengaju ?: 'Gudang' }}">{{ $wri->dept_pengaju ?: 'Gudang' }}</span>
+                                @if($wri->requestedBy)
+                                    <span class="text-[10px] font-medium text-slate-500 block truncate" title="Diajukan oleh: {{ $wri->requestedBy->name }}">
+                                        <i class="fa-solid fa-user text-[8.5px] text-slate-400 mr-0.5"></i> {{ $wri->requestedBy->name }}
+                                    </span>
+                                @endif
+                            </div>
                         </div>
                         <div class="flex items-start space-x-1">
                             <span class="text-slate-400 w-16 shrink-0">Penerima</span>

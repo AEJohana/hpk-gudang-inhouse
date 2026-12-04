@@ -17,7 +17,8 @@ class Disposal extends Model
         'reason',
         'estimated_weight_kg',
         'estimated_salvage_value',
-        'status', // submitted, approved_qc, approved_manager, completed, rejected
+        'status', // submitted, approved_manager, completed, rejected
+        'deactivate_obsolete',
         'requested_by',
         'approved_by',
         'approval_notes',
@@ -27,6 +28,7 @@ class Disposal extends Model
     protected $casts = [
         'estimated_weight_kg' => 'decimal:2',
         'estimated_salvage_value' => 'decimal:2',
+        'deactivate_obsolete' => 'boolean',
         'completed_at' => 'datetime',
     ];
 

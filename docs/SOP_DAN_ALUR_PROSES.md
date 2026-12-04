@@ -738,6 +738,14 @@ Menggantikan Peta Gudang 2D (`/warehouse-map` yang telah dihapus permanen), peng
    - Seluruh tombol lintas modul dan aksi tulis/approval/cetak (termasuk tombol `Material Handling` pada Work Request serta `Import Excel`, `+ Komponen Baru`, dan `Edit` pada Master Komponen) wajib dibungkus direktif `@can(...)` sehingga hanya tampil bagi pengguna berwenang.
 4. **Stabilitas Tombol Aksi & Modal Tugaskan (`wriQueueManager`):**
    - Listener paginasi terikat langsung pada `#wri-table-container` dan seluruh payload tombol aksi di tabel memakai `Js::from(...)` agar tidak rusak oleh tanda petik tunggal (`'`), serta form modal **Tugaskan** dilengkapi proteksi *anti double-submit* (`isSubmittingAssign`) dan `data-turbo="false"` agar tombol selalu responsif pasca navigasi tanpa perlu *refresh* manual.
+5. **Master Stasiun Mesin Fabrikasi & Departemen (`/admin/departments`):**
+   - Administrator dapat menambah, mengubah, atau menonaktifkan stasiun mesin pabrik. `code` dikunci saat edit (`Dept Gudang` kode `11` dilindungi penuh); perubahan `name` otomatis menyinkronkan `users.department` dan tiket WR yang masih berjalan (`is_final = false`), sedangkan tiket selesai (`is_final = true`) tetap mempertahankan histori aslinya.
+6. **Identitas & Filter User Pengaju WR (Khusus Bagian Gudang):**
+   - Kolom **Pengaju / Penerima** menampilkan nama user pemohon tepat di bawah `Dept Gudang`, dan kontrol bar bagi Bagian Gudang/Admin/Supervisor menyediakan dropdown **Filter Pengaju** (*Semua Pengaju*, *Pengajuan Saya*, maupun per staf Gudang) agar masing-masing pemohon dapat memantau tiket tanggung jawabnya dengan cepat.
+7. **SOP Disposal Material & Komponen (`/disposals`):**
+   - Staf Gudang (`disposal.create`) mengajukan disposal berdasarkan rak/slot yang memiliki saldo stok (`> 0`).
+   - Bagian Gudang berwenang, Supervisor, atau Admin (`disposal.approve`) dapat menyetujui (**Approve**) atau menolak (**Tolak** dengan alasan wajib).
+   - Eksekusi pemusnahan memotong saldo stok per slot secara presisi, mencatat mutasi keluar otomatis di **Riwayat Transaksi**, dan menonaktifkan komponen (`is_active = false`) apabila kategori `obsolete` dipilih dan sisa stok menjadi `0` (histori transaksi/WR lama tetap utuh).
 
 ---
 

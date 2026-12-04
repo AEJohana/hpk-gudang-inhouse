@@ -14,6 +14,7 @@ class DisposalItem extends Model
         'disposal_id',
         'component_id',
         'from_location_id',
+        'specific_location_code',
         'quantity',
         'condition_description',
         'proof_photo_path',

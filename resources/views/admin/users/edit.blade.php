@@ -438,7 +438,7 @@
                                 name="department_id" 
                                 x-model="departmentId"
                                 class="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-300 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 bg-white shadow-xs transition @error('department_id') border-rose-400 @enderror">
-                            <option value="">-- Pilih Salah Satu Stasiun Mesin Pabrik (14 Mesin) --</option>
+                            <option value="">-- Pilih Salah Satu Stasiun Mesin Pabrik ({{ $machineDepartments->count() }} Mesin) --</option>
                             @foreach($machineDepartments as $dept)
                                 <option value="{{ $dept->id }}">
                                     [{{ $dept->code }}] {{ $dept->name }} &bull; {{ $dept->alias }}

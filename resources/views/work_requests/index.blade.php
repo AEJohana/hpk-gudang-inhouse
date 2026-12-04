@@ -360,9 +360,24 @@
                 </select>
             </div>
 
-            <!-- Kolom 4: Filter Penerima (Khusus Bagian Gudang & Admin/Supervisor) -->
+            <!-- Kolom 4 & 5: Filter Pengaju & Penerima (Khusus Bagian Gudang & Admin/Supervisor) -->
             @if($canFilterReceiver ?? false)
-                <div class="w-44 sm:w-52 shrink-0">
+                <div class="w-44 sm:w-48 shrink-0">
+                    <select x-model="selectedRequester"
+                            @change="applySearchNow()"
+                            class="w-full py-2 px-3 bg-slate-50 hover:bg-slate-100 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:ring-2 focus:ring-amber-500 focus:outline-none transition shadow-2xs cursor-pointer"
+                            title="Filter User Pengaju (Bagian Gudang)">
+                        <option value="all">Semua Pengaju</option>
+                        <option value="me">Pengajuan Saya ({{ auth()->user()->name }})</option>
+                        @foreach($gudangRequesters ?? [] as $reqUser)
+                            @if($reqUser->id !== auth()->id())
+                                <option value="{{ $reqUser->id }}">{{ $reqUser->name }}</option>
+                            @endif
+                        @endforeach
+                    </select>
+                </div>
+
+                <div class="w-44 sm:w-48 shrink-0">
                     <select x-model="selectedReceiver"
                             @change="applySearchNow()"
                             class="w-full py-2 px-3 bg-slate-50 hover:bg-slate-100 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:ring-2 focus:ring-amber-500 focus:outline-none transition shadow-2xs cursor-pointer"
@@ -455,6 +470,7 @@
                 searchQuery: @js(request('search', '')),
                 selectedCategory: @js(request('category', 'all')),
                 selectedReceiver: @js(request('receiver', 'all')),
+                selectedRequester: @js(request('requester', 'all')),
                 searchDebounceTimer: null,
                 activeFetchController: null,
                 isSearching: false,
@@ -505,13 +521,14 @@
                             this.searchQuery = params.get('search') || '';
                             this.selectedCategory = params.get('category') || 'all';
                             this.selectedReceiver = params.get('receiver') || 'all';
+                            this.selectedRequester = params.get('requester') || 'all';
                             this.switchTab(e.state.tab, window.location.href, false);
                         }
                     };
                     window.addEventListener('popstate', window._wriPopstateHandler);
                 },
                 getCacheKey(tabKey) {
-                    return `${tabKey}|${(this.searchQuery || '').trim()}|${this.selectedCategory || 'all'}|${this.selectedReceiver || 'all'}`;
+                    return `${tabKey}|${(this.searchQuery || '').trim()}|${this.selectedCategory || 'all'}|${this.selectedReceiver || 'all'}|${this.selectedRequester || 'all'}`;
                 },
                 buildTabUrl(tabKey) {
                     const url = new URL(@js(route('work-requests.index')), window.location.origin);
@@ -530,6 +547,9 @@
                     }
                     if (this.selectedReceiver && this.selectedReceiver !== 'all') {
                         url.searchParams.set('receiver', this.selectedReceiver);
+                    }
+                    if (this.selectedRequester && this.selectedRequester !== 'all') {
+                        url.searchParams.set('requester', this.selectedRequester);
                     }
                     const activePerPage = new URLSearchParams(window.location.search).get('per_page');
                     if (activePerPage) {

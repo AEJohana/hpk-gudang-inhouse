@@ -96,6 +96,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::post('/disposals', [DisposalController::class, 'store'])->middleware('can:disposal.create')->name('disposals.store');
         Route::get('/disposals/{disposal}', [DisposalController::class, 'show'])->name('disposals.show');
         Route::post('/disposals/{disposal}/approve', [DisposalController::class, 'approve'])->middleware('can:disposal.approve')->name('disposals.approve');
+        Route::post('/disposals/{disposal}/reject', [DisposalController::class, 'reject'])->middleware('can:disposal.approve')->name('disposals.reject');
         Route::post('/disposals/{disposal}/complete', [DisposalController::class, 'complete'])->middleware('can:disposal.approve')->name('disposals.complete');
     });
 
@@ -230,6 +231,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
         // Master Data
         Route::resource('component-categories', \App\Http\Controllers\Admin\ComponentCategoryController::class);
         Route::resource('uoms', \App\Http\Controllers\Admin\UomController::class);
+        Route::post('departments/{department}/toggle-status', [\App\Http\Controllers\Admin\DepartmentController::class, 'toggleStatus'])->name('departments.toggle-status');
+        Route::resource('departments', \App\Http\Controllers\Admin\DepartmentController::class)->except(['show']);
         Route::get('locations-master', [LocationMasterController::class, 'index'])
             ->middleware('can:lokasi-rak.view')->name('locations-master.index');
         Route::post('locations-master', [LocationMasterController::class, 'store'])

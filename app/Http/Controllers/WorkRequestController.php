@@ -129,6 +129,9 @@ class WorkRequestController extends Controller
                   ->orWhereHas('component', function ($cq) use ($s) {
                       $cq->where('name', 'like', "%{$s}%")
                          ->orWhere('part_number', 'like', "%{$s}%");
+                  })
+                  ->orWhereHas('requestedBy', function ($uq) use ($s) {
+                      $uq->where('name', 'like', "%{$s}%");
                   });
             });
         }
@@ -152,6 +155,14 @@ class WorkRequestController extends Controller
                 $rq->where('dept_penerima', 'like', "%{$recv}%")
                    ->orWhere('routing_text', 'like', "%{$recv}%");
             });
+        }
+
+        // 4.7. Filter Pengaju (Khusus Bagian Gudang & Admin/Supervisor)
+        if ($canFilterReceiver && $request->filled('requester') && $request->requester !== 'all') {
+            $reqId = $request->requester === 'me' ? $user->id : (int) $request->requester;
+            if ($reqId > 0) {
+                $query->where('requested_by_user_id', $reqId);
+            }
         }
 
         if (!$request->boolean('overdue_sla')) {
@@ -396,6 +407,25 @@ class WorkRequestController extends Controller
             ->orderBy('name')
             ->get(['code', 'name']);
 
+        $gudangDeptIds = $canFilterReceiver
+            ? Department::where('code', '11')
+                ->orWhere('name', 'like', '%Gudang%')
+                ->pluck('id')
+            : collect();
+
+        $gudangRequesters = $canFilterReceiver
+            ? User::where('is_active', true)
+                ->where(function ($uq) use ($gudangDeptIds) {
+                    $uq->where('work_area', 'gudang')
+                        ->orWhere('department', 'like', '%Gudang%');
+                    if ($gudangDeptIds->isNotEmpty()) {
+                        $uq->orWhereIn('department_id', $gudangDeptIds);
+                    }
+                })
+                ->orderBy('name')
+                ->get(['id', 'name'])
+            : collect();
+
         return view('work_requests.index', compact(
             'workRequests',
             'scope',
@@ -415,7 +445,8 @@ class WorkRequestController extends Controller
             'fabricationDepartments',
             'isWrScanRequired',
             'componentCategories',
-            'canFilterReceiver'
+            'canFilterReceiver',
+            'gudangRequesters'
         ));
     }
 
@@ -1316,6 +1347,9 @@ class WorkRequestController extends Controller
                   ->orWhereHas('component', function ($cq) use ($s) {
                       $cq->where('name', 'like', "%{$s}%")
                          ->orWhere('part_number', 'like', "%{$s}%");
+                  })
+                  ->orWhereHas('requestedBy', function ($uq) use ($s) {
+                      $uq->where('name', 'like', "%{$s}%");
                   });
             });
         }

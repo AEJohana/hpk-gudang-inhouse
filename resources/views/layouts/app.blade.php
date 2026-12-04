@@ -128,8 +128,15 @@
                 </a>
                 @endif
                 
-                @if(Auth::user()->hasRole('admin_gudang'))
+                @if(Auth::user()->hasAnyRole(['admin_gudang', 'supervisor']))
                 <div class="my-2 border-t border-slate-200/60"></div>
+                <a href="{{ route('admin.departments.index') }}" class="hpk-sidebar-item {{ request()->routeIs('admin.departments.*') ? 'active' : '' }}">
+                    <i class="fa-solid fa-industry"></i>
+                    <span>Stasiun Mesin / Dept</span>
+                </a>
+                @endif
+
+                @if(Auth::user()->hasRole('admin_gudang'))
                 <a href="{{ route('admin.dashboard') }}" class="hpk-sidebar-item text-blue-700 hover:text-blue-900 hover:bg-blue-50/80">
                     <i class="fa-solid fa-gear text-blue-600"></i>
                     <span>Admin Panel</span>

@@ -370,6 +370,15 @@
                             <p class="text-[11px] text-slate-500 mt-0.5">{{ \App\Models\Location::count() }} titik lokasi di {{ \App\Models\Warehouse::count() }} gedung</p>
                         </a>
 
+                        <!-- Stasiun Mesin / Dept -->
+                        <a href="{{ route('admin.departments.index') }}" class="p-4 bg-slate-50 hover:bg-emerald-50/80 border border-slate-200/80 hover:border-emerald-300 rounded-xl transition group">
+                            <div class="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold text-xs mb-2">
+                                <i class="fa-solid fa-industry"></i>
+                            </div>
+                            <h4 class="text-sm font-bold text-slate-900 group-hover:text-emerald-700 transition">Stasiun Mesin / Dept</h4>
+                            <p class="text-[11px] text-slate-500 mt-0.5">{{ \App\Models\Department::where('is_active', true)->count() }} stasiun aktif terdaftar</p>
+                        </a>
+
                         <!-- Pengaturan Sistem -->
                         <a href="{{ route('admin.settings.index') }}" class="p-4 bg-slate-50 hover:bg-slate-100/80 border border-slate-200/80 rounded-xl transition group">
                             <div class="w-8 h-8 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center font-bold text-xs mb-2">

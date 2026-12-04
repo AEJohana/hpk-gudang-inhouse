@@ -83,6 +83,10 @@
                     <i class="fa-solid fa-boxes-stacked"></i>
                     <span>Gudang & Lokasi</span>
                 </a>
+                <a href="{{ route('admin.departments.index') }}" class="hpk-sidebar-item {{ request()->routeIs('admin.departments.*') ? 'active' : '' }}">
+                    <i class="fa-solid fa-industry"></i>
+                    <span>Stasiun Mesin / Dept</span>
+                </a>
 
                 <div class="px-3 py-1.5 mt-2">
                     <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Konfigurasi</span>

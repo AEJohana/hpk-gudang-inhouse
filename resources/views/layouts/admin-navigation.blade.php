@@ -40,7 +40,7 @@
                     <!-- Master Data Dropdown -->
                     <x-dropdown align="left" width="48">
                         <x-slot name="trigger">
-                            <button type="button" class="px-3 py-1.5 text-xs font-semibold rounded-lg transition flex items-center {{ request()->routeIs('admin.component-categories.*', 'admin.uoms.*', 'admin.locations-master.*') ? 'bg-white/15 text-amber-300 font-bold' : 'text-slate-300 hover:bg-white/10 hover:text-white' }}">
+                            <button type="button" class="px-3 py-1.5 text-xs font-semibold rounded-lg transition flex items-center {{ request()->routeIs('admin.component-categories.*', 'admin.uoms.*', 'admin.departments.*', 'admin.locations-master.*') ? 'bg-white/15 text-amber-300 font-bold' : 'text-slate-300 hover:bg-white/10 hover:text-white' }}">
                                 <i class="fa-solid fa-database me-1.5 text-[11px]"></i>
                                 <span>Master Data</span>
                                 <i class="fa-solid fa-chevron-down text-[9px] ms-1.5 opacity-70 transition-transform duration-200" :class="{ 'rotate-180': open }"></i>
@@ -55,6 +55,9 @@
                             </x-dropdown-link>
                             <x-dropdown-link :href="route('admin.locations-master.index')" class="text-xs">
                                 <i class="fa-solid fa-boxes-stacked me-2 text-teal-600"></i> Gudang & Lokasi Rak
+                            </x-dropdown-link>
+                            <x-dropdown-link :href="route('admin.departments.index')" class="text-xs">
+                                <i class="fa-solid fa-industry me-2 text-teal-600"></i> Stasiun Mesin / Dept
                             </x-dropdown-link>
                         </x-slot>
                     </x-dropdown>
