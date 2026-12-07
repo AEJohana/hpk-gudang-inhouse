@@ -128,6 +128,9 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::post('/', [LocationMasterController::class, 'store'])
             ->middleware('can:lokasi-rak.create')
             ->name('store');
+        Route::post('/rack-codes/bulk-preview', [LocationMasterController::class, 'previewBulkRackCodes'])
+            ->middleware('can:lokasi-rak.view')
+            ->name('rack-codes.bulk-preview');
         Route::get('/{location}', [LocationMasterController::class, 'show'])
             ->middleware('can:lokasi-rak.view')
             ->name('show');
@@ -237,6 +240,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
             ->middleware('can:lokasi-rak.view')->name('locations-master.index');
         Route::post('locations-master', [LocationMasterController::class, 'store'])
             ->middleware('can:lokasi-rak.create')->name('locations-master.store');
+        Route::post('locations-master/rack-codes/bulk-preview', [LocationMasterController::class, 'previewBulkRackCodes'])
+            ->middleware('can:lokasi-rak.view')->name('locations-master.rack-codes.bulk-preview');
         Route::get('locations-master/{location}', [LocationMasterController::class, 'show'])
             ->middleware('can:lokasi-rak.view')->name('locations-master.show');
         Route::post('locations-master/{location}/rack-codes/preview', [LocationMasterController::class, 'previewRackCodes'])

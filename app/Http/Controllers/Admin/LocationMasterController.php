@@ -26,44 +26,45 @@ class LocationMasterController extends Controller
         $query = Location::withCount(['components', 'stockBalances'])
             ->withSum('stockBalances as total_stored_qty', 'quantity');
 
-        if ($request->filled('storage_type')) {
-            $type = $request->get('storage_type');
-            if ($type === 'holding') {
-                $query->where('rack_code', 'HOLDING');
-            } elseif ($type === 'floor') {
-                $query->whereIn('storage_type', ['floor', 'pallet'])->where('rack_code', '!=', 'HOLDING');
-            } elseif ($type === 'rack') {
-                $query->where('storage_type', 'rack')->where('rack_code', '!=', 'HOLDING');
-            } elseif ($type === 'empty') {
-                $query->where('storage_type', 'rack')
-                    ->where('rack_code', '!=', 'HOLDING')
-                    ->whereDoesntHave('stockBalances', fn ($q) => $q->where('quantity', '>', 0));
-            } elseif ($type === 'available') {
-                $query->whereIn('id', !empty($availableRackIds) ? $availableRackIds : [0]);
+        $this->applyLocationFilters($query, $request, $availableRackIds);
+
+        $filteredPrintableIds = (clone $query)
+            ->whereRaw("UPPER(COALESCE(rack_code, '')) != 'HOLDING'")
+            ->pluck('id')
+            ->all();
+
+        $filteredPrintableSummary = [
+            'count' => count($filteredPrintableIds),
+            'all_labels' => 0,
+            'occupied_labels' => 0,
+        ];
+        foreach ($filteredPrintableIds as $printableId) {
+            $m = $slotMetricsMap[$printableId] ?? null;
+            if ($m) {
+                $filteredPrintableSummary['all_labels'] += (int) ($m['print_all_count'] ?? 0);
+                $filteredPrintableSummary['occupied_labels'] += (int) ($m['print_occupied_count'] ?? 0);
             }
         }
 
-        if ($request->filled('q')) {
-            $term = '%' . trim((string) $request->q) . '%';
-            $query->where(function ($q) use ($term) {
-                $q->where('rack_code', 'like', $term)
-                    ->orWhere('rack_number', 'like', $term)
-                    ->orWhere('description', 'like', $term);
-            });
-        }
+        $this->applyDefaultLocationOrdering($query);
 
         $locations = $query
-            ->orderByRaw("CASE WHEN rack_code = 'HOLDING' THEN 1 ELSE 0 END ASC")
-            ->orderByRaw("CASE WHEN storage_type IN ('floor', 'pallet') THEN 1 ELSE 0 END ASC")
-            ->orderByRaw('LENGTH(rack_code) ASC, rack_code ASC')
             ->paginate($this->resolvePerPage($request, 50))
             ->withQueryString();
 
         $locations->getCollection()->transform(function (Location $loc) use ($slotMetricsMap) {
-            $m = $slotMetricsMap[$loc->id] ?? ['total_slots' => 0, 'occupied_slots' => 0, 'occupancy_pct' => 0];
+            $m = $slotMetricsMap[$loc->id] ?? [
+                'total_slots' => 0,
+                'occupied_slots' => 0,
+                'occupancy_pct' => 0,
+                'print_all_count' => 0,
+                'print_occupied_count' => 0,
+            ];
             $loc->setAttribute('total_slots_metric', $m['total_slots']);
             $loc->setAttribute('occupied_slots_metric', $m['occupied_slots']);
             $loc->setAttribute('occupancy_pct_metric', $m['occupancy_pct']);
+            $loc->setAttribute('print_all_count', $m['print_all_count']);
+            $loc->setAttribute('print_occupied_count', $m['print_occupied_count']);
             return $loc;
         });
 
@@ -81,6 +82,7 @@ class LocationMasterController extends Controller
         return view('admin.locations.index', compact(
             'locations',
             'kpiSummary',
+            'filteredPrintableSummary',
             'nextRackNumber',
             'nextFloorNumber',
             'existingRackCodes',
@@ -217,6 +219,149 @@ class LocationMasterController extends Controller
         return view('locations.print_rack_codes', compact(
             'location',
             'formattedCodes',
+            'isAdminRoute',
+            'routePrefix'
+        ));
+    }
+
+    public function previewBulkRackCodes(Request $request)
+    {
+        $validated = $request->validate([
+            'print_scope' => 'required|in:occupied,all',
+            'select_all_filtered' => 'nullable|boolean',
+            'location_ids' => 'required_unless:select_all_filtered,1,true|nullable|array|min:1|max:300',
+            'location_ids.*' => 'integer|exists:locations,id',
+            'storage_type' => 'nullable|string|max:30',
+            'q' => 'nullable|string|max:100',
+        ], [
+            'print_scope.required' => 'Pilih mode cetak (Semua Slot atau Hanya Terisi).',
+            'print_scope.in' => 'Mode cetak label kode rak tidak valid.',
+            'location_ids.required_unless' => 'Pilih minimal satu lokasi rak atau floor untuk dicetak.',
+            'location_ids.min' => 'Pilih minimal satu lokasi rak atau floor untuk dicetak.',
+            'location_ids.max' => 'Maksimal 300 lokasi dapat dicetak dalam satu batch.',
+        ]);
+
+        $printScope = (string) $validated['print_scope'];
+        $selectAllFiltered = filter_var($validated['select_all_filtered'] ?? false, FILTER_VALIDATE_BOOLEAN);
+
+        $query = Location::query()
+            ->whereRaw("UPPER(COALESCE(rack_code, '')) != 'HOLDING'")
+            ->with([
+                'stockBalances' => function ($q) {
+                    $q->where('quantity', '>', 0)
+                        ->orderBy('shelf_level')
+                        ->orderBy('slot_number');
+                },
+            ]);
+
+        if ($selectAllFiltered) {
+            [, , $availableRackIds] = $this->buildLocationMetrics();
+            $this->applyLocationFilters($query, $request, $availableRackIds);
+        } else {
+            $locationIds = collect($validated['location_ids'] ?? [])
+                ->map(fn ($id) => (int) $id)
+                ->filter(fn ($id) => $id > 0)
+                ->unique()
+                ->values()
+                ->all();
+
+            if (empty($locationIds)) {
+                return redirect()->route($this->resolveRouteName($request, 'index'))
+                    ->with('error', 'Pilih minimal satu lokasi rak atau floor untuk dicetak.');
+            }
+
+            $query->whereIn('id', $locationIds);
+        }
+
+        $this->applyDefaultLocationOrdering($query);
+        $selectedLocations = $query->get();
+
+        if ($selectedLocations->isEmpty()) {
+            return redirect()->route($this->resolveRouteName($request, 'index'))
+                ->with('error', 'Tidak ada lokasi rak atau floor fisik yang valid untuk dicetak (area HOLDING otomatis dilewati).');
+        }
+
+        $rawCodes = [];
+        foreach ($selectedLocations as $loc) {
+            if ($printScope === 'all') {
+                foreach ($this->buildOrderedRackSlots($loc) as $slotItem) {
+                    $rawCodes[] = (string) $slotItem['raw_code'];
+                }
+                continue;
+            }
+
+            // Mode 'occupied': hanya slot dengan saldo stok aktif (quantity > 0)
+            if ($loc->is_pallet) {
+                if ($loc->stockBalances->isNotEmpty()) {
+                    $rawCodes[] = (string) $loc->clean_rack_code;
+                }
+                continue;
+            }
+
+            $locOccupiedCodes = [];
+            foreach ($this->buildOrderedRackSlots($loc) as $slotItem) {
+                if (!empty($slotItem['is_occupied'])) {
+                    $locOccupiedCodes[] = (string) $slotItem['raw_code'];
+                }
+            }
+
+            // Fallback: ikutkan kode lokasi spesifik aktif di luar dimensi konfigurasi (jika ada data lama)
+            foreach ($loc->stockBalances as $sb) {
+                $sb->setRelation('location', $loc);
+                $computed = trim((string) $sb->computed_location_code);
+                if ($computed !== '' && !in_array($computed, $locOccupiedCodes, true)) {
+                    $locOccupiedCodes[] = $computed;
+                }
+            }
+
+            foreach ($locOccupiedCodes as $code) {
+                $rawCodes[] = $code;
+            }
+        }
+
+        $formattedCodes = collect($rawCodes)
+            ->map(fn ($code) => $this->formatDisplayRackCode((string) $code))
+            ->filter(fn ($code) => $code !== '')
+            ->unique()
+            ->values()
+            ->all();
+
+        if (empty($formattedCodes)) {
+            return redirect()->route($this->resolveRouteName($request, 'index'))
+                ->with('error', 'Tidak ada slot terisi pada lokasi yang dipilih. Ubah mode ke "Semua Slot (Termasuk Kosong)" untuk tetap mencetak label.');
+        }
+
+        $maxBulkLabels = 3000;
+        if (count($formattedCodes) > $maxBulkLabels) {
+            return redirect()->route($this->resolveRouteName($request, 'index'))
+                ->with('error', "Jumlah label terpilih (" . number_format(count($formattedCodes)) . ") melebihi batas aman sekali cetak ({$maxBulkLabels} label). Silakan cetak secara bertahap per kelompok rak.");
+        }
+
+        $location = null;
+        $selectedCount = $selectedLocations->count();
+        $scopeLabel = $printScope === 'occupied' ? 'Hanya Slot Terisi' : 'Semua Slot Termasuk Kosong';
+        $scopeSlug = $printScope === 'occupied' ? 'terisi' : 'semua-slot';
+
+        if ($selectedCount === 1) {
+            $singleLoc = $selectedLocations->first();
+            $printTitle = 'Pratinjau Cetak Kode Rak: ' . $singleLoc->clean_rack_code;
+            $safeCode = preg_replace('/[^A-Za-z0-9\-_]+/', '-', (string) $singleLoc->clean_rack_code);
+            $pdfFilename = 'kode-rak-' . strtolower(trim((string) $safeCode, '-') ?: 'label') . '-' . $scopeSlug . '.pdf';
+        } else {
+            $printTitle = "Pratinjau Cetak Kode Rak Massal ({$selectedCount} Lokasi)";
+            $pdfFilename = "kode-rak-massal-{$selectedCount}-lokasi-{$scopeSlug}.pdf";
+        }
+        $printSubtitle = $scopeLabel;
+
+        $isAdminRoute = $request->routeIs('admin.*');
+        $routePrefix = $isAdminRoute ? 'admin.locations-master' : 'locations-master';
+
+        return view('locations.print_rack_codes', compact(
+            'location',
+            'formattedCodes',
+            'printTitle',
+            'printSubtitle',
+            'pdfFilename',
             'isAdminRoute',
             'routePrefix'
         ));
@@ -619,13 +764,26 @@ class LocationMasterController extends Controller
                 $holdingItemsCount += (int) ($loc->stock_balances_count ?? 0);
                 $holdingQty += (float) ($loc->total_stored_qty ?? 0);
                 $holdingLocationId = $loc->id;
-                $slotMetricsMap[$loc->id] = ['total_slots' => 0, 'occupied_slots' => 0, 'occupancy_pct' => 0];
+                $slotMetricsMap[$loc->id] = [
+                    'total_slots' => 0,
+                    'occupied_slots' => 0,
+                    'occupancy_pct' => 0,
+                    'print_all_count' => 0,
+                    'print_occupied_count' => 0,
+                ];
                 continue;
             }
 
             if ($isFloor) {
                 $floorCount++;
-                $slotMetricsMap[$loc->id] = ['total_slots' => 0, 'occupied_slots' => 0, 'occupancy_pct' => 0];
+                $hasActiveStock = (int) ($loc->stock_balances_count ?? 0) > 0;
+                $slotMetricsMap[$loc->id] = [
+                    'total_slots' => 0,
+                    'occupied_slots' => 0,
+                    'occupancy_pct' => 0,
+                    'print_all_count' => 1,
+                    'print_occupied_count' => $hasActiveStock ? 1 : 0,
+                ];
                 continue;
             }
 
@@ -636,7 +794,8 @@ class LocationMasterController extends Controller
                 $totalSlots += $loc->getSlotsForLevel($lvl);
             }
 
-            $occupiedSlots = min($totalSlots, count($uniqueSlotsByLocation[$loc->id] ?? []));
+            $uniqueActiveSlotsCount = count($uniqueSlotsByLocation[$loc->id] ?? []);
+            $occupiedSlots = min($totalSlots, $uniqueActiveSlotsCount);
             $pct = $totalSlots > 0 ? (int) min(100, round(($occupiedSlots / $totalSlots) * 100)) : 0;
 
             $totalRackSlots += $totalSlots;
@@ -653,6 +812,8 @@ class LocationMasterController extends Controller
                 'total_slots' => $totalSlots,
                 'occupied_slots' => $occupiedSlots,
                 'occupancy_pct' => $pct,
+                'print_all_count' => $totalSlots,
+                'print_occupied_count' => $uniqueActiveSlotsCount,
             ];
         }
 
@@ -673,6 +834,43 @@ class LocationMasterController extends Controller
         ];
 
         return [$kpiSummary, $slotMetricsMap, $availableRackIds];
+    }
+
+    private function applyLocationFilters($query, Request $request, array $availableRackIds): void
+    {
+        if ($request->filled('storage_type')) {
+            $type = $request->get('storage_type');
+            if ($type === 'holding') {
+                $query->where('rack_code', 'HOLDING');
+            } elseif ($type === 'floor') {
+                $query->whereIn('storage_type', ['floor', 'pallet'])->where('rack_code', '!=', 'HOLDING');
+            } elseif ($type === 'rack') {
+                $query->where('storage_type', 'rack')->where('rack_code', '!=', 'HOLDING');
+            } elseif ($type === 'empty') {
+                $query->where('storage_type', 'rack')
+                    ->where('rack_code', '!=', 'HOLDING')
+                    ->whereDoesntHave('stockBalances', fn ($q) => $q->where('quantity', '>', 0));
+            } elseif ($type === 'available') {
+                $query->whereIn('id', !empty($availableRackIds) ? $availableRackIds : [0]);
+            }
+        }
+
+        if ($request->filled('q')) {
+            $term = '%' . trim((string) $request->q) . '%';
+            $query->where(function ($q) use ($term) {
+                $q->where('rack_code', 'like', $term)
+                    ->orWhere('rack_number', 'like', $term)
+                    ->orWhere('description', 'like', $term);
+            });
+        }
+    }
+
+    private function applyDefaultLocationOrdering($query): void
+    {
+        $query
+            ->orderByRaw("CASE WHEN rack_code = 'HOLDING' THEN 1 ELSE 0 END ASC")
+            ->orderByRaw("CASE WHEN storage_type IN ('floor', 'pallet') THEN 1 ELSE 0 END ASC")
+            ->orderByRaw('LENGTH(rack_code) ASC, rack_code ASC');
     }
 
     private function resolveRouteName(Request $request, string $action): string

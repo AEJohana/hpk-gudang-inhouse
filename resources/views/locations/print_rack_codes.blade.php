@@ -1,9 +1,18 @@
+@php
+    $pages = array_chunk($formattedCodes, 68);
+    $totalLabels = count($formattedCodes);
+    $totalPages = count($pages);
+    $resolvedTitle = $printTitle ?? ('Pratinjau Cetak Kode Rak: ' . ($location?->clean_rack_code ?? 'Massal'));
+    $resolvedSubtitle = $printSubtitle ?? null;
+    $safeRackCode = preg_replace('/[^A-Za-z0-9\-_]+/', '-', (string) ($location?->clean_rack_code ?? 'massal'));
+    $resolvedPdfFilename = $pdfFilename ?? ('kode-rak-' . strtolower(trim((string) $safeRackCode, '-') ?: 'label') . '.pdf');
+@endphp
 <!DOCTYPE html>
 <html lang="id">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Pratinjau Cetak Kode Rak - {{ $location->clean_rack_code }} - PT Hydraxle Perkasa</title>
+    <title>{{ $resolvedTitle }} - PT Hydraxle Perkasa</title>
     @vite(['resources/js/app.js'])
     <style>
         @page {
@@ -131,20 +140,15 @@
     </style>
 </head>
 <body>
-    @php
-        $pages = array_chunk($formattedCodes, 68);
-        $totalLabels = count($formattedCodes);
-        $totalPages = count($pages);
-        $safeRackCode = preg_replace('/[^A-Za-z0-9\-_]+/', '-', (string) $location->clean_rack_code);
-        $pdfFilename = 'kode-rak-' . strtolower(trim($safeRackCode, '-') ?: 'label') . '.pdf';
-    @endphp
-
     <div class="toolbar-no-print">
         <div>
             <div style="font-size: 13px; font-weight: 700; color: #0f172a;">
-                Pratinjau Cetak Kode Rak: {{ $location->clean_rack_code }}
+                {{ $resolvedTitle }}
             </div>
             <div style="font-size: 11px; color: #64748b;">
+                @if($resolvedSubtitle)
+                    <strong style="color: #334155;">{{ $resolvedSubtitle }}</strong> &bull;
+                @endif
                 {{ $totalLabels }} Label Terpilih &bull; {{ $totalPages }} Halaman A4 (4 Kolom &times; 17 Baris)
             </div>
         </div>
@@ -180,7 +184,7 @@
     <script>
         document.getElementById('btnDownloadPdf')?.addEventListener('click', function () {
             const codes = @json($formattedCodes);
-            const filename = @json($pdfFilename);
+            const filename = @json($resolvedPdfFilename);
             if (typeof window.downloadRackCodesPdf === 'function') {
                 window.downloadRackCodesPdf(codes, filename);
             } else {

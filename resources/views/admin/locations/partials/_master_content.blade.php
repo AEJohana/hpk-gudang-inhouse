@@ -14,14 +14,32 @@
         'holding_qty' => 0,
     ];
     $activeType = (string) request('storage_type', '');
+    $bulkPreviewUrl = route($routePrefix . '.rack-codes.bulk-preview');
+    $pagePrintableLocations = $locations->getCollection()
+        ->filter(fn ($loc) => strtoupper((string) $loc->rack_code) !== 'HOLDING')
+        ->map(fn ($loc) => [
+            'id' => (int) $loc->id,
+            'all_count' => (int) ($loc->print_all_count ?? 0),
+            'occupied_count' => (int) ($loc->print_occupied_count ?? 0),
+        ])
+        ->values()
+        ->all();
+    $filteredPrintable = $filteredPrintableSummary ?? [
+        'count' => count($pagePrintableLocations),
+        'all_labels' => collect($pagePrintableLocations)->sum('all_count'),
+        'occupied_labels' => collect($pagePrintableLocations)->sum('occupied_count'),
+    ];
 @endphp
 
-<div x-data="locationMasterManager({
+<div class="pb-24" x-data="locationMasterManager({
     nextRackNumber: {{ (int) ($nextRackNumber ?? 1) }},
     nextFloorNumber: {{ (int) ($nextFloorNumber ?? 1) }},
     existingRackCodes: {{ Js::from($existingRackCodes ?? []) }},
     storeUrl: '{{ route($routePrefix . '.store') }}',
-    baseUrl: '{{ url($isAdminRoute ? '/admin/locations-master' : '/locations-master') }}'
+    baseUrl: '{{ url($isAdminRoute ? '/admin/locations-master' : '/locations-master') }}',
+    bulkPreviewUrl: '{{ $bulkPreviewUrl }}',
+    pagePrintableLocations: {{ Js::from($pagePrintableLocations) }},
+    filteredPrintable: {{ Js::from($filteredPrintable) }}
 })">
 
     @if ($errors->any())
@@ -47,7 +65,7 @@
                 <div>
                     <h3 class="font-extrabold text-slate-900 text-base">Daftar Master Rak &amp; Floor Penyimpanan</h3>
                     <p class="text-xs text-slate-500 mt-0.5">
-                        Semua perubahan rak &amp; floor di sini otomatis menjadi pilihan di Master Komponen &amp; Transaksi.
+                        Semua perubahan rak &amp; floor di sini otomatis menjadi pilihan di Master Komponen &amp; Transaksi. Centang rak/floor pada tabel untuk cetak label kode rak (A4 4&times;17) secara massal.
                     </p>
                 </div>
                 <div class="flex items-center gap-2 shrink-0">
@@ -250,11 +268,53 @@
                 <x-pagination-bar :paginator="$locations" position="top" wrapper-class="p-3 sm:px-4 sm:py-3 bg-slate-50/80 rounded-xl border border-slate-200/80" />
             @endif
 
+            <!-- Banner Pilih Semua Lintas Halaman (Hanya Tampil Jika Data > 1 Halaman & Halaman Aktif Terpilih Semua) -->
+            <div x-show="canOfferSelectAllFiltered()"
+                 x-cloak
+                 class="px-4 py-2.5 rounded-xl bg-indigo-50 border border-indigo-200 flex flex-wrap items-center justify-between gap-2 text-xs text-indigo-950">
+                <template x-if="!selectAllFiltered">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <i class="fa-solid fa-circle-info text-indigo-600"></i>
+                        <span>
+                            Seluruh <strong x-text="pagePrintableLocations.length"></strong> lokasi rak/floor di halaman ini terpilih.
+                        </span>
+                        <button type="button"
+                                @click="enableSelectAllFiltered()"
+                                class="font-extrabold text-indigo-700 hover:text-indigo-900 underline underline-offset-2 cursor-pointer">
+                            Pilih semua <span x-text="filteredPrintable.count"></span> lokasi sesuai filter (lintas halaman)
+                        </button>
+                    </div>
+                </template>
+                <template x-if="selectAllFiltered">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <i class="fa-solid fa-circle-check text-emerald-600"></i>
+                        <span>
+                            Seluruh <strong x-text="filteredPrintable.count"></strong> lokasi rak/floor sesuai filter (lintas halaman) terpilih untuk dicetak.
+                        </span>
+                        <button type="button"
+                                @click="clearSelection()"
+                                class="font-extrabold text-rose-700 hover:text-rose-900 underline underline-offset-2 cursor-pointer">
+                            Batal pilih semua
+                        </button>
+                    </div>
+                </template>
+            </div>
+
             <!-- MODE TABEL -->
             <div class="overflow-x-auto rounded-xl border border-slate-200/80 shadow-xs">
                 <table class="w-full text-left text-xs whitespace-nowrap">
                     <thead class="bg-slate-50 uppercase tracking-wider text-slate-600 font-extrabold border-b border-slate-200">
                         <tr>
+                            <th class="px-3 py-3.5 w-10 text-center">
+                                <input type="checkbox"
+                                       class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                                       title="Pilih Semua Rak &amp; Floor di Halaman Ini (HOLDING dilewati)"
+                                       aria-label="Pilih Semua Rak dan Floor"
+                                       :disabled="pagePrintableLocations.length === 0"
+                                       :checked="isAllPageSelected()"
+                                       x-effect="$el.indeterminate = isSomePageSelected()"
+                                       @change="toggleAllPage($event.target.checked)">
+                            </th>
                             <th class="px-4 py-3.5">Kode &amp; Nama Lokasi</th>
                             <th class="px-4 py-3.5">Jenis</th>
                             <th class="px-4 py-3.5">Lantai &amp; Slot</th>
@@ -286,7 +346,23 @@
                                 $barColor = $occPct >= 90 ? 'bg-rose-500' : ($occPct >= 70 ? 'bg-amber-500' : ($occPct > 0 ? 'bg-emerald-500' : 'bg-slate-300'));
                                 $hasProtectedData = ((int) ($loc->stock_balances_count ?? 0) > 0 || (int) ($loc->components_count ?? 0) > 0);
                             @endphp
-                            <tr class="hover:bg-slate-50/80 transition {{ $isHolding ? 'bg-amber-50/50' : '' }}">
+                            <tr class="hover:bg-slate-50/80 transition {{ $isHolding ? 'bg-amber-50/50' : '' }}"
+                                @if(!$isHolding) :class="isLocationSelected({{ (int) $loc->id }}) ? 'bg-indigo-50/50' : ''" @endif>
+                                <!-- Checkbox Pilih Cetak Massal -->
+                                <td class="px-3 py-3.5 text-center">
+                                    @if($isHolding)
+                                        <span class="inline-flex items-center justify-center w-4 h-4 text-amber-500/70"
+                                              title="Area HOLDING bukan rak fisik (otomatis dilewati saat cetak massal)">
+                                            <i class="fa-solid fa-minus text-[10px]"></i>
+                                        </span>
+                                    @else
+                                        <input type="checkbox"
+                                               class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                                               aria-label="Pilih lokasi {{ $loc->full_rack_code }} untuk cetak label"
+                                               :checked="isLocationSelected({{ (int) $loc->id }})"
+                                               @change="toggleLocation({{ (int) $loc->id }})">
+                                    @endif
+                                </td>
                                 <!-- Kode & Nama Lokasi -->
                                 <td class="px-4 py-3.5">
                                     <div class="flex items-center gap-2.5">
@@ -420,7 +496,7 @@
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="5" class="px-6 py-12 text-center text-slate-500">
+                                <td colspan="6" class="px-6 py-12 text-center text-slate-500">
                                     <div class="w-12 h-12 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-3 text-lg">
                                         <i class="fa-solid fa-boxes-stacked"></i>
                                     </div>
@@ -436,6 +512,93 @@
                 <x-pagination-bar :paginator="$locations" position="bottom" wrapper-class="p-3 sm:px-4 sm:py-3 bg-slate-50/80 rounded-xl border border-slate-200/80" />
             @endif
             </div>
+    </div>
+
+    <!-- Floating Bottom Bar Cetak Label Kode Rak Massal -->
+    <div x-show="selectedLocationCount() > 0"
+         x-cloak
+         x-transition:enter="transition ease-out duration-300"
+         x-transition:enter-start="opacity-0 translate-y-8"
+         x-transition:enter-end="opacity-100 translate-y-0"
+         x-transition:leave="transition ease-in duration-200"
+         x-transition:leave-start="opacity-100 translate-y-0"
+         x-transition:leave-end="opacity-0 translate-y-8"
+         class="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 bg-slate-900 text-white px-4 sm:px-5 py-3.5 rounded-2xl shadow-2xl border border-slate-700/80 flex flex-col lg:flex-row lg:items-center gap-3 w-[94%] sm:w-auto max-w-4xl">
+        <div class="flex items-center gap-2.5 shrink-0">
+            <span class="min-w-7 h-7 px-2 rounded-lg bg-emerald-400 text-slate-950 font-black text-xs flex items-center justify-center shadow-xs"
+                  x-text="selectedLocationCount()"></span>
+            <div class="leading-tight">
+                <div class="text-xs font-extrabold text-white whitespace-nowrap">
+                    Lokasi Terpilih
+                    <span x-show="selectAllFiltered" class="text-[10px] font-bold text-amber-300">(Lintas Halaman)</span>
+                </div>
+                <div class="text-[11px] font-semibold whitespace-nowrap"
+                     :class="estimatedLabelCount() > 0 ? 'text-slate-300' : 'text-amber-300'">
+                    <span x-text="estimatedLabelCount().toLocaleString('id-ID')"></span> Label
+                    <template x-if="estimatedLabelCount() > 0">
+                        <span>&bull; &plusmn;<span x-text="estimatedPageCount()"></span> Hal A4</span>
+                    </template>
+                    <template x-if="estimatedLabelCount() === 0">
+                        <span>(Belum ada slot terisi)</span>
+                    </template>
+                </div>
+            </div>
+        </div>
+
+        <!-- Pilihan Mode Cetak: Semua Slot + Kosong (Default) vs Hanya Terisi -->
+        <div class="flex items-center bg-slate-800/90 p-1 rounded-xl border border-slate-700 text-[11px] font-bold shrink-0">
+            <button type="button"
+                    @click="printScope = 'all'"
+                    class="px-3 py-1.5 rounded-lg transition cursor-pointer whitespace-nowrap flex items-center gap-1.5"
+                    :class="printScope === 'all' ? 'bg-indigo-500 text-white shadow-xs' : 'text-slate-300 hover:text-white'">
+                <i class="fa-solid fa-table-cells text-[10px]"></i>
+                <span>Semua + Kosong (<span x-text="estimatedAllCount().toLocaleString('id-ID')"></span>)</span>
+            </button>
+            <button type="button"
+                    @click="printScope = 'occupied'"
+                    class="px-3 py-1.5 rounded-lg transition cursor-pointer whitespace-nowrap flex items-center gap-1.5"
+                    :class="printScope === 'occupied' ? 'bg-amber-400 text-slate-950 shadow-xs' : 'text-slate-300 hover:text-white'">
+                <i class="fa-solid fa-box text-[10px]"></i>
+                <span>Hanya Terisi (<span x-text="estimatedOccupiedCount().toLocaleString('id-ID')"></span>)</span>
+            </button>
+        </div>
+
+        <div class="flex items-center gap-2 shrink-0">
+            <form method="POST" action="{{ $bulkPreviewUrl }}" target="_blank" class="flex items-center">
+                @csrf
+                <input type="hidden" name="print_scope" :value="printScope">
+                <template x-if="selectAllFiltered">
+                    <input type="hidden" name="select_all_filtered" value="1">
+                </template>
+                @if($activeType !== '')
+                    <template x-if="selectAllFiltered">
+                        <input type="hidden" name="storage_type" value="{{ $activeType }}">
+                    </template>
+                @endif
+                @if(request()->filled('q'))
+                    <template x-if="selectAllFiltered">
+                        <input type="hidden" name="q" value="{{ request('q') }}">
+                    </template>
+                @endif
+                <template x-for="locId in (selectAllFiltered ? [] : selectedLocationIds)" :key="'bulk-loc-' + locId">
+                    <input type="hidden" name="location_ids[]" :value="locId">
+                </template>
+                <button type="submit"
+                        :disabled="estimatedLabelCount() === 0"
+                        :title="estimatedLabelCount() === 0 ? 'Tidak ada slot terisi pada lokasi terpilih. Ubah mode ke Semua + Kosong.' : 'Buka pratinjau cetak A4 (4x17) & Download PDF'"
+                        class="px-4 py-2 font-extrabold text-xs rounded-xl shadow-md transition flex items-center gap-1.5 whitespace-nowrap"
+                        :class="estimatedLabelCount() === 0 ? 'bg-slate-700 text-slate-400 cursor-not-allowed' : 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'">
+                    <i class="fa-solid fa-print text-amber-300"></i>
+                    <span>Preview &amp; Cetak Kode Rak</span>
+                </button>
+            </form>
+
+            <button type="button"
+                    @click="clearSelection()"
+                    class="text-xs text-slate-400 hover:text-white transition px-2 py-1.5 font-semibold cursor-pointer">
+                Batal
+            </button>
+        </div>
     </div>
 
     <!-- MODAL TAMBAH / EDIT LOKASI RAK (SIMPLE & NETRAL) -->
@@ -663,6 +826,12 @@
             existingRackCodes: Array.isArray(config.existingRackCodes) ? config.existingRackCodes : [],
             storeUrl: config.storeUrl,
             baseUrl: config.baseUrl,
+            bulkPreviewUrl: config.bulkPreviewUrl || '',
+            pagePrintableLocations: Array.isArray(config.pagePrintableLocations) ? config.pagePrintableLocations : [],
+            filteredPrintable: config.filteredPrintable || { count: 0, all_labels: 0, occupied_labels: 0 },
+            selectedLocationIds: [],
+            selectAllFiltered: false,
+            printScope: 'all',
             modalOpen: false,
             isEditing: false,
             formAction: config.storeUrl,
@@ -813,6 +982,106 @@
                 if (field === 'total_levels') {
                     this.syncLevelSlots();
                 }
+            },
+
+            isLocationSelected(id) {
+                const numId = Number(id);
+                return this.selectAllFiltered || this.selectedLocationIds.includes(numId);
+            },
+
+            toggleLocation(id) {
+                const numId = Number(id);
+                if (this.selectAllFiltered) {
+                    this.selectAllFiltered = false;
+                    this.selectedLocationIds = this.pagePrintableLocations
+                        .map(item => Number(item.id))
+                        .filter(itemId => itemId !== numId);
+                    return;
+                }
+
+                if (this.selectedLocationIds.includes(numId)) {
+                    this.selectedLocationIds = this.selectedLocationIds.filter(itemId => itemId !== numId);
+                } else {
+                    this.selectedLocationIds.push(numId);
+                }
+            },
+
+            isAllPageSelected() {
+                if (this.pagePrintableLocations.length === 0) {
+                    return false;
+                }
+                return this.selectAllFiltered || this.pagePrintableLocations.every(item => this.selectedLocationIds.includes(Number(item.id)));
+            },
+
+            isSomePageSelected() {
+                if (this.selectAllFiltered || this.selectedLocationIds.length === 0) {
+                    return false;
+                }
+                return !this.isAllPageSelected();
+            },
+
+            toggleAllPage(checked) {
+                if (checked) {
+                    this.selectedLocationIds = this.pagePrintableLocations.map(item => Number(item.id));
+                    this.selectAllFiltered = false;
+                } else {
+                    this.selectedLocationIds = [];
+                    this.selectAllFiltered = false;
+                }
+            },
+
+            canOfferSelectAllFiltered() {
+                const totalFiltered = Number(this.filteredPrintable.count || 0);
+                return totalFiltered > this.pagePrintableLocations.length && (this.isAllPageSelected() || this.selectAllFiltered);
+            },
+
+            enableSelectAllFiltered() {
+                this.selectAllFiltered = true;
+                this.selectedLocationIds = this.pagePrintableLocations.map(item => Number(item.id));
+            },
+
+            selectedLocationCount() {
+                return this.selectAllFiltered
+                    ? Number(this.filteredPrintable.count || 0)
+                    : this.selectedLocationIds.length;
+            },
+
+            estimatedAllCount() {
+                if (this.selectAllFiltered) {
+                    return Number(this.filteredPrintable.all_labels || 0);
+                }
+                return this.pagePrintableLocations.reduce((sum, item) => {
+                    return this.selectedLocationIds.includes(Number(item.id))
+                        ? sum + Number(item.all_count || 0)
+                        : sum;
+                }, 0);
+            },
+
+            estimatedOccupiedCount() {
+                if (this.selectAllFiltered) {
+                    return Number(this.filteredPrintable.occupied_labels || 0);
+                }
+                return this.pagePrintableLocations.reduce((sum, item) => {
+                    return this.selectedLocationIds.includes(Number(item.id))
+                        ? sum + Number(item.occupied_count || 0)
+                        : sum;
+                }, 0);
+            },
+
+            estimatedLabelCount() {
+                return this.printScope === 'occupied'
+                    ? this.estimatedOccupiedCount()
+                    : this.estimatedAllCount();
+            },
+
+            estimatedPageCount() {
+                const total = this.estimatedLabelCount();
+                return total > 0 ? Math.ceil(total / 68) : 0;
+            },
+
+            clearSelection() {
+                this.selectedLocationIds = [];
+                this.selectAllFiltered = false;
             },
         };
     }

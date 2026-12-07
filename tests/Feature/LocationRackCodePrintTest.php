@@ -261,4 +261,259 @@ class LocationRackCodePrintTest extends TestCase
 
         $response->assertStatus(403);
     }
+
+    public function test_locations_master_index_renders_bulk_print_checkboxes_and_skips_holding(): void
+    {
+        Location::create([
+            'warehouse_id' => $this->location->warehouse_id,
+            'zone_id' => $this->location->zone_id,
+            'rack_number' => 'Rak 2',
+            'storage_type' => 'rack',
+            'rack_code' => 'R2',
+            'total_levels' => 1,
+            'slots_per_level' => 2,
+        ]);
+
+        Location::create([
+            'warehouse_id' => $this->location->warehouse_id,
+            'zone_id' => $this->location->zone_id,
+            'rack_number' => 'Floor 1',
+            'storage_type' => 'floor',
+            'rack_code' => 'Floor 1',
+            'total_levels' => 1,
+            'slots_per_level' => 1,
+        ]);
+
+        Location::create([
+            'warehouse_id' => $this->location->warehouse_id,
+            'zone_id' => $this->location->zone_id,
+            'rack_number' => 'Belum Ditempatkan ke Rak',
+            'storage_type' => 'pallet',
+            'rack_code' => 'HOLDING',
+            'total_levels' => 1,
+            'slots_per_level' => 1,
+        ]);
+
+        $response = $this->actingAs($this->authorizedUser)
+            ->get(route('locations-master.index'));
+
+        $response->assertStatus(200);
+        $response->assertSee(route('locations-master.rack-codes.bulk-preview'), false);
+        $response->assertSee('Pilih Semua Rak dan Floor');
+        $response->assertSee('Pilih lokasi R1 untuk cetak label');
+        $response->assertSee('Pilih lokasi R2 untuk cetak label');
+        $response->assertSee('Pilih lokasi Floor 1 untuk cetak label');
+        $response->assertDontSee('Pilih lokasi HOLDING untuk cetak label');
+        $response->assertSee('Semua + Kosong');
+        $response->assertSee('Hanya Terisi');
+    }
+
+    public function test_bulk_preview_all_scope_prints_all_slots_in_natural_order_and_skips_holding(): void
+    {
+        $rack2 = Location::create([
+            'warehouse_id' => $this->location->warehouse_id,
+            'zone_id' => $this->location->zone_id,
+            'rack_number' => 'Rak 2',
+            'storage_type' => 'rack',
+            'rack_code' => 'R2',
+            'total_levels' => 1,
+            'slots_per_level' => 2,
+        ]);
+
+        $floor1 = Location::create([
+            'warehouse_id' => $this->location->warehouse_id,
+            'zone_id' => $this->location->zone_id,
+            'rack_number' => 'Floor 1',
+            'storage_type' => 'floor',
+            'rack_code' => 'Floor 1',
+            'total_levels' => 1,
+            'slots_per_level' => 1,
+        ]);
+
+        $holding = Location::create([
+            'warehouse_id' => $this->location->warehouse_id,
+            'zone_id' => $this->location->zone_id,
+            'rack_number' => 'Belum Ditempatkan ke Rak',
+            'storage_type' => 'pallet',
+            'rack_code' => 'HOLDING',
+            'total_levels' => 1,
+            'slots_per_level' => 1,
+        ]);
+
+        // Kirim ID secara acak + sertakan HOLDING untuk memastikan urutan natural dan HOLDING tetap dilewati
+        $response = $this->actingAs($this->authorizedUser)
+            ->post(route('locations-master.rack-codes.bulk-preview'), [
+                'print_scope' => 'all',
+                'location_ids' => [$floor1->id, $rack2->id, $this->location->id, $holding->id],
+            ]);
+
+        $response->assertStatus(200);
+        $response->assertSee('Pratinjau Cetak Kode Rak Massal (3 Lokasi)');
+        $response->assertSee('Semua Slot Termasuk Kosong');
+        $response->assertSee('9 Label Terpilih');
+        $response->assertDontSee('HOLDING - TRANSIT');
+
+        $content = $response->getContent();
+        $posR1 = strpos($content, 'R1 - L1 - 01');
+        $posR1Last = strpos($content, 'R1 - L2 - 03');
+        $posR2 = strpos($content, 'R2 - L1 - 01');
+        $posFloor = strpos($content, 'Floor 1');
+
+        $this->assertNotFalse($posR1);
+        $this->assertNotFalse($posR1Last);
+        $this->assertNotFalse($posR2);
+        $this->assertNotFalse($posFloor);
+        $this->assertLessThan($posR1Last, $posR1);
+        $this->assertLessThan($posR2, $posR1Last);
+        $this->assertLessThan($posFloor, $posR2);
+    }
+
+    public function test_bulk_preview_occupied_scope_only_prints_slots_with_positive_stock(): void
+    {
+        $component = Component::firstOrFail();
+
+        // Saldo 0 historis pada R1-L1-02 tidak boleh dianggap terisi
+        StockBalance::create([
+            'component_id' => $component->id,
+            'location_id' => $this->location->id,
+            'quantity' => 0,
+            'shelf_level' => 'L1',
+            'slot_number' => '02',
+            'specific_location_code' => 'R1-L1-02',
+        ]);
+
+        $emptyRack = Location::create([
+            'warehouse_id' => $this->location->warehouse_id,
+            'zone_id' => $this->location->zone_id,
+            'rack_number' => 'Rak 2',
+            'storage_type' => 'rack',
+            'rack_code' => 'R2',
+            'total_levels' => 1,
+            'slots_per_level' => 2,
+        ]);
+
+        $filledFloor = Location::create([
+            'warehouse_id' => $this->location->warehouse_id,
+            'zone_id' => $this->location->zone_id,
+            'rack_number' => 'Floor 1',
+            'storage_type' => 'floor',
+            'rack_code' => 'Floor 1',
+            'total_levels' => 1,
+            'slots_per_level' => 1,
+        ]);
+        StockBalance::create([
+            'component_id' => $component->id,
+            'location_id' => $filledFloor->id,
+            'quantity' => 5,
+            'shelf_level' => 'L1',
+            'slot_number' => '01',
+            'specific_location_code' => 'Floor 1',
+        ]);
+
+        $emptyFloor = Location::create([
+            'warehouse_id' => $this->location->warehouse_id,
+            'zone_id' => $this->location->zone_id,
+            'rack_number' => 'Floor 2',
+            'storage_type' => 'floor',
+            'rack_code' => 'Floor 2',
+            'total_levels' => 1,
+            'slots_per_level' => 1,
+        ]);
+
+        $response = $this->actingAs($this->authorizedUser)
+            ->post(route('locations-master.rack-codes.bulk-preview'), [
+                'print_scope' => 'occupied',
+                'location_ids' => [$this->location->id, $emptyRack->id, $filledFloor->id, $emptyFloor->id],
+            ]);
+
+        $response->assertStatus(200);
+        $response->assertSee('Hanya Slot Terisi');
+        $response->assertSee('2 Label Terpilih');
+        $response->assertSee('R1 - L1 - 01');
+        $response->assertSee('Floor 1');
+        $response->assertDontSee('R1 - L1 - 02');
+        $response->assertDontSee('R1 - L2 - 03');
+        $response->assertDontSee('R2 - L1 - 01');
+        $response->assertDontSee('Floor 2');
+    }
+
+    public function test_bulk_preview_select_all_filtered_respects_active_filters(): void
+    {
+        Location::create([
+            'warehouse_id' => $this->location->warehouse_id,
+            'zone_id' => $this->location->zone_id,
+            'rack_number' => 'Rak 2',
+            'storage_type' => 'rack',
+            'rack_code' => 'R2',
+            'total_levels' => 1,
+            'slots_per_level' => 2,
+        ]);
+
+        Location::create([
+            'warehouse_id' => $this->location->warehouse_id,
+            'zone_id' => $this->location->zone_id,
+            'rack_number' => 'Floor 1',
+            'storage_type' => 'floor',
+            'rack_code' => 'Floor 1',
+            'total_levels' => 1,
+            'slots_per_level' => 1,
+        ]);
+
+        $response = $this->actingAs($this->authorizedUser)
+            ->post(route('locations-master.rack-codes.bulk-preview'), [
+                'print_scope' => 'all',
+                'select_all_filtered' => 1,
+                'storage_type' => 'rack',
+            ]);
+
+        $response->assertStatus(200);
+        $response->assertSee('8 Label Terpilih');
+        $response->assertSee('R1 - L1 - 01');
+        $response->assertSee('R2 - L1 - 02');
+        $response->assertDontSee('Floor 1');
+    }
+
+    public function test_bulk_preview_occupied_on_empty_racks_redirects_with_error(): void
+    {
+        $emptyRack = Location::create([
+            'warehouse_id' => $this->location->warehouse_id,
+            'zone_id' => $this->location->zone_id,
+            'rack_number' => 'Rak 2',
+            'storage_type' => 'rack',
+            'rack_code' => 'R2',
+            'total_levels' => 1,
+            'slots_per_level' => 2,
+        ]);
+
+        $response = $this->actingAs($this->authorizedUser)
+            ->post(route('locations-master.rack-codes.bulk-preview'), [
+                'print_scope' => 'occupied',
+                'location_ids' => [$emptyRack->id],
+            ]);
+
+        $response->assertRedirect(route('locations-master.index'));
+        $response->assertSessionHas('error');
+    }
+
+    public function test_bulk_preview_requires_location_ids_when_select_all_filtered_is_false(): void
+    {
+        $response = $this->actingAs($this->authorizedUser)
+            ->post(route('locations-master.rack-codes.bulk-preview'), [
+                'print_scope' => 'all',
+                'location_ids' => [],
+            ]);
+
+        $response->assertSessionHasErrors('location_ids');
+    }
+
+    public function test_unauthorized_user_cannot_bulk_preview_rack_codes(): void
+    {
+        $response = $this->actingAs($this->unauthorizedUser)
+            ->post(route('locations-master.rack-codes.bulk-preview'), [
+                'print_scope' => 'all',
+                'location_ids' => [$this->location->id],
+            ]);
+
+        $response->assertStatus(403);
+    }
 }
