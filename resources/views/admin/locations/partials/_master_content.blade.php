@@ -15,6 +15,8 @@
     ];
     $activeType = (string) request('storage_type', '');
     $bulkPreviewUrl = route($routePrefix . '.rack-codes.bulk-preview');
+    $customPreviewUrl = route($routePrefix . '.rack-codes.custom-preview');
+    $rackCatalogData = $printableRackCatalog ?? [];
     $pagePrintableLocations = $locations->getCollection()
         ->filter(fn ($loc) => strtoupper((string) $loc->rack_code) !== 'HOLDING')
         ->map(fn ($loc) => [
@@ -38,6 +40,8 @@
     storeUrl: '{{ route($routePrefix . '.store') }}',
     baseUrl: '{{ url($isAdminRoute ? '/admin/locations-master' : '/locations-master') }}',
     bulkPreviewUrl: '{{ $bulkPreviewUrl }}',
+    customPreviewUrl: '{{ $customPreviewUrl }}',
+    rackCatalog: {{ Js::from($rackCatalogData) }},
     pagePrintableLocations: {{ Js::from($pagePrintableLocations) }},
     filteredPrintable: {{ Js::from($filteredPrintable) }}
 })">
@@ -68,10 +72,21 @@
                         Semua perubahan rak &amp; floor di sini otomatis menjadi pilihan di Master Komponen &amp; Transaksi. Centang rak/floor pada tabel untuk cetak label kode rak (A4 4&times;17) secara massal.
                     </p>
                 </div>
-                <div class="flex items-center gap-2 shrink-0">
+                <div class="flex flex-wrap items-center gap-2 shrink-0">
                     <span class="text-xs font-bold text-slate-600 bg-slate-100 px-3 py-1.5 rounded-xl">
                         {{ $locations->total() }} Lokasi
                     </span>
+                    <button type="button"
+                            @click="openCustomPrintModal()"
+                            class="px-3.5 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 text-xs font-bold rounded-xl shadow-2xs transition inline-flex items-center gap-1.5 cursor-pointer"
+                            title="Cetak beberapa slot spesifik lintas rak (misal label rusak) dalam 1 lembar A4">
+                        <i class="fa-solid fa-tags text-[11px] text-indigo-600"></i>
+                        <span>Cetak Slot Pilihan</span>
+                        <span x-show="customQueueTotalLabels() > 0"
+                              x-cloak
+                              class="px-1.5 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-black leading-none"
+                              x-text="customQueueTotalLabels()"></span>
+                    </button>
                     @can('lokasi-rak.create')
                         <button type="button"
                                 @click="openCreateModal()"
@@ -816,6 +831,225 @@
             </form>
         </div>
     </div>
+
+    <!-- MODAL CETAK SLOT PILIHAN / PENGGANTI RUSAK LINTAS RAK (HEMAT KERTAS A4) -->
+    <div x-show="customPrintModalOpen"
+         x-cloak
+         @keydown.escape.window="if (customPrintModalOpen) closeCustomPrintModal()"
+         class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs">
+        <div @click.away="closeCustomPrintModal()"
+             class="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
+            <!-- Header Modal -->
+            <div class="px-6 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between shrink-0">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-xs">
+                        <i class="fa-solid fa-tags"></i>
+                    </div>
+                    <div>
+                        <h4 class="font-extrabold text-sm text-slate-900">Cetak Slot Pilihan / Pengganti Label Rusak</h4>
+                        <p class="text-[11px] text-slate-500">Gabungkan beberapa slot dari rak berbeda untuk dicetak rapat dalam 1 lembar A4 (4&times;17).</p>
+                    </div>
+                </div>
+                <button type="button" @click="closeCustomPrintModal()" class="text-slate-400 hover:text-slate-700 p-1.5 rounded-lg cursor-pointer">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+
+            <!-- Body Modal -->
+            <div class="p-6 space-y-4 overflow-y-auto flex-1">
+                <!-- Bagian A: Ketik / Paste Cepat -->
+                <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                    <div class="flex items-center justify-between gap-2">
+                        <label class="text-[11px] font-bold text-slate-700 uppercase tracking-wider">
+                            <i class="fa-solid fa-bolt text-amber-500 mr-1"></i>
+                            Ketik / Paste Cepat Kode Slot
+                        </label>
+                        <span class="text-[10px] font-medium text-slate-500">Pisahkan dengan koma atau baris baru</span>
+                    </div>
+                    <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                        <input type="text"
+                               x-model="quickCodeInput"
+                               @keydown.enter.prevent="addFromQuickInput()"
+                               placeholder="Contoh: R15-L4-01, R1-L1-09, R7-L2-06"
+                               class="flex-1 px-3 py-2 text-xs font-mono font-bold border border-slate-300 rounded-xl bg-white text-slate-900 focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+                        <button type="button"
+                                @click="addFromQuickInput()"
+                                class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl transition cursor-pointer shrink-0 inline-flex items-center justify-center gap-1.5">
+                            <i class="fa-solid fa-plus text-[10px]"></i>
+                            <span>Tambah</span>
+                        </button>
+                    </div>
+                    <div x-show="quickCodeFeedback.text !== ''"
+                         x-cloak
+                         class="text-[11px] font-semibold px-3 py-1.5 rounded-lg border"
+                         :class="quickCodeFeedback.type === 'error' ? 'bg-rose-50 text-rose-700 border-rose-200' : (quickCodeFeedback.type === 'warning' ? 'bg-amber-50 text-amber-800 border-amber-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200')"
+                         x-text="quickCodeFeedback.text"></div>
+                </div>
+
+                <!-- Bagian B: Pilih Berjenjang Rak / Floor -> Lantai -> Slot -->
+                <div class="p-4 rounded-xl bg-indigo-50/50 border border-indigo-200/80 space-y-3">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="text-[11px] font-bold text-indigo-950 uppercase tracking-wider">
+                            <i class="fa-solid fa-layer-group text-indigo-600 mr-1"></i>
+                            Atau Pilih dari Daftar Master Rak &amp; Floor
+                        </span>
+                        <span class="text-[11px] font-mono font-black text-indigo-800 bg-white px-2 py-0.5 rounded-md border border-indigo-200"
+                              x-text="pickerPreviewCode()"></span>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+                        <div class="sm:col-span-4">
+                            <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">Rak / Floor</label>
+                            <select x-model="pickerRackCode"
+                                    @change="onPickerRackChange()"
+                                    class="w-full px-2.5 py-2 text-xs font-bold border border-slate-300 rounded-xl bg-white text-slate-900 focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+                                <template x-for="r in rackCatalog" :key="'cat-' + r.id">
+                                    <option :value="r.code" x-text="r.code + (r.name && r.name !== r.code ? ' (' + r.name + ')' : '')"></option>
+                                </template>
+                            </select>
+                        </div>
+
+                        <div class="sm:col-span-3" x-show="selectedCatalogRack() && !selectedCatalogRack().is_floor">
+                            <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">Lantai</label>
+                            <select x-model.number="pickerLevel"
+                                    @change="onPickerLevelChange()"
+                                    class="w-full px-2.5 py-2 text-xs font-mono font-bold border border-slate-300 rounded-xl bg-white text-slate-900 focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+                                <template x-for="lvl in pickerLevelOptions()" :key="'pick-lvl-' + lvl">
+                                    <option :value="lvl" x-text="'L' + lvl"></option>
+                                </template>
+                            </select>
+                        </div>
+
+                        <div class="sm:col-span-3" x-show="selectedCatalogRack() && !selectedCatalogRack().is_floor">
+                            <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">Slot</label>
+                            <select x-model.number="pickerSlot"
+                                    class="w-full px-2.5 py-2 text-xs font-mono font-bold border border-slate-300 rounded-xl bg-white text-slate-900 focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+                                <template x-for="s in pickerSlotOptions()" :key="'pick-slot-' + s">
+                                    <option :value="s" x-text="String(s).padStart(2, '0')"></option>
+                                </template>
+                            </select>
+                        </div>
+
+                        <div class="sm:col-span-2">
+                            <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">Copy</label>
+                            <input type="number"
+                                   x-model.number="pickerCopies"
+                                   min="1"
+                                   max="68"
+                                   step="1"
+                                   class="w-full px-2 py-2 text-center text-xs font-mono font-bold border border-slate-300 rounded-xl bg-white text-slate-900 focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+                        </div>
+                    </div>
+
+                    <div class="flex justify-end">
+                        <button type="button"
+                                @click="addFromPicker()"
+                                :disabled="!selectedCatalogRack()"
+                                class="px-4 py-2 bg-[#0a2342] hover:bg-slate-800 disabled:bg-slate-300 text-white text-xs font-bold rounded-xl transition cursor-pointer inline-flex items-center gap-1.5">
+                            <i class="fa-solid fa-plus text-[10px] text-amber-400"></i>
+                            <span>Tambah ke Daftar Cetak</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Bagian C: Daftar Antrean Label Siap Cetak -->
+                <div class="rounded-xl border border-slate-200 overflow-hidden">
+                    <div class="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                        <div class="text-xs font-extrabold text-slate-800 flex items-center gap-2">
+                            <span>Daftar Label Siap Cetak</span>
+                            <span class="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-black"
+                                  x-text="customQueueTotalLabels() + ' Label'"></span>
+                        </div>
+                        <div class="flex items-center gap-2 text-[11px]" x-show="customQueue.length > 0">
+                            <button type="button"
+                                    @click="sortCustomQueueNatural()"
+                                    class="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-bold transition cursor-pointer inline-flex items-center gap-1"
+                                    title="Urutkan daftar secara alami (R1 -> R15 -> Floor)">
+                                <i class="fa-solid fa-arrow-down-short-wide text-[10px]"></i>
+                                <span>Urutkan Alami</span>
+                            </button>
+                            <button type="button"
+                                    @click="clearCustomQueue()"
+                                    class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold transition cursor-pointer">
+                                Kosongkan
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="p-3.5 max-h-56 overflow-y-auto bg-white">
+                        <template x-if="customQueue.length === 0">
+                            <div class="py-6 text-center text-xs text-slate-400">
+                                <i class="fa-solid fa-tags text-lg mb-1.5 block text-slate-300"></i>
+                                Belum ada kode slot ditambahkan. Pilih dari dropdown di atas atau ketik cepat mis. <span class="font-mono font-bold text-slate-500">R15-L4-01</span>.
+                            </div>
+                        </template>
+
+                        <div x-show="customQueue.length > 0" class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <template x-for="(item, idx) in customQueue" :key="'cq-' + item.raw_code">
+                                <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50/70">
+                                    <span class="font-mono font-black text-xs text-slate-900 truncate" x-text="item.display_code"></span>
+                                    <div class="flex items-center gap-1 shrink-0">
+                                        <button type="button"
+                                                @click="updateCustomQueueCopies(idx, -1)"
+                                                class="w-6 h-6 rounded-md bg-white hover:bg-slate-200 border border-slate-300 text-slate-700 font-bold text-xs cursor-pointer"
+                                                title="Kurangi jumlah copy">-</button>
+                                        <span class="min-w-7 text-center font-mono text-[11px] font-extrabold text-indigo-800"
+                                              x-text="'×' + item.copies"></span>
+                                        <button type="button"
+                                                @click="updateCustomQueueCopies(idx, 1)"
+                                                class="w-6 h-6 rounded-md bg-white hover:bg-slate-200 border border-slate-300 text-slate-700 font-bold text-xs cursor-pointer"
+                                                title="Tambah jumlah copy">+</button>
+                                        <button type="button"
+                                                @click="removeCustomQueueItem(idx)"
+                                                class="ml-1 w-6 h-6 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-[10px] cursor-pointer"
+                                                title="Hapus dari daftar">
+                                            <i class="fa-solid fa-xmark"></i>
+                                        </button>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+
+                    <!-- Info Efisiensi Kertas A4 -->
+                    <div class="px-4 py-2 bg-emerald-50/70 border-t border-emerald-200/80 text-[11px] text-emerald-900 font-semibold flex flex-wrap items-center justify-between gap-2"
+                         x-show="customQueueTotalLabels() > 0">
+                        <span>
+                            <i class="fa-solid fa-leaf text-emerald-600 mr-1"></i>
+                            Total: <strong x-text="customQueueTotalLabels()"></strong> Label &bull;
+                            <strong x-text="customQueuePageCount()"></strong> Halaman A4 (Grid 4&times;17)
+                        </span>
+                        <span class="text-emerald-700" x-show="customQueueRemainingOnLastPage() > 0">
+                            Masih muat <strong x-text="customQueueRemainingOnLastPage()"></strong> label lagi di halaman terakhir
+                        </span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Footer Modal + Submit Form -->
+            <div class="px-6 py-4 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
+                <button type="button"
+                        @click="closeCustomPrintModal()"
+                        class="px-4 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-semibold rounded-xl cursor-pointer">
+                    Tutup
+                </button>
+
+                <form method="POST" action="{{ $customPreviewUrl }}" target="_blank" class="flex items-center">
+                    @csrf
+                    <template x-for="(code, cIdx) in expandedCustomCodes()" :key="'custom-code-' + cIdx">
+                        <input type="hidden" name="codes[]" :value="code">
+                    </template>
+                    <button type="submit"
+                            :disabled="customQueueTotalLabels() === 0"
+                            class="px-5 py-2 font-extrabold text-xs rounded-xl shadow-xs transition inline-flex items-center gap-1.5"
+                            :class="customQueueTotalLabels() === 0 ? 'bg-slate-300 text-slate-500 cursor-not-allowed' : 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'">
+                        <i class="fa-solid fa-print text-amber-300"></i>
+                        <span>Preview &amp; Cetak Kode Rak (<span x-text="customQueueTotalLabels()"></span>)</span>
+                    </button>
+                </form>
+            </div>
+        </div>
+    </div>
 </div>
 
 <script>
@@ -827,11 +1061,22 @@
             storeUrl: config.storeUrl,
             baseUrl: config.baseUrl,
             bulkPreviewUrl: config.bulkPreviewUrl || '',
+            customPreviewUrl: config.customPreviewUrl || '',
+            rackCatalog: Array.isArray(config.rackCatalog) ? config.rackCatalog : [],
             pagePrintableLocations: Array.isArray(config.pagePrintableLocations) ? config.pagePrintableLocations : [],
             filteredPrintable: config.filteredPrintable || { count: 0, all_labels: 0, occupied_labels: 0 },
             selectedLocationIds: [],
             selectAllFiltered: false,
             printScope: 'all',
+            customPrintModalOpen: false,
+            customQueueStorageKey: 'hpk_custom_rack_label_queue_v1',
+            customQueue: [],
+            quickCodeInput: '',
+            quickCodeFeedback: { type: 'info', text: '' },
+            pickerRackCode: '',
+            pickerLevel: 1,
+            pickerSlot: 1,
+            pickerCopies: 1,
             modalOpen: false,
             isEditing: false,
             formAction: config.storeUrl,
@@ -1082,6 +1327,308 @@
             clearSelection() {
                 this.selectedLocationIds = [];
                 this.selectAllFiltered = false;
+            },
+
+            init() {
+                if (this.rackCatalog.length > 0 && !this.pickerRackCode) {
+                    this.pickerRackCode = this.rackCatalog[0].code;
+                }
+                this.loadCustomQueue();
+            },
+
+            openCustomPrintModal() {
+                this.quickCodeFeedback = { type: 'info', text: '' };
+                if (this.rackCatalog.length > 0 && !this.selectedCatalogRack()) {
+                    this.pickerRackCode = this.rackCatalog[0].code;
+                    this.pickerLevel = 1;
+                    this.pickerSlot = 1;
+                }
+                this.customPrintModalOpen = true;
+            },
+
+            closeCustomPrintModal() {
+                this.customPrintModalOpen = false;
+            },
+
+            loadCustomQueue() {
+                try {
+                    const raw = window.localStorage.getItem(this.customQueueStorageKey);
+                    if (!raw) return;
+                    const parsed = JSON.parse(raw);
+                    if (!Array.isArray(parsed)) return;
+                    this.customQueue = parsed
+                        .filter(item => item && typeof item.raw_code === 'string' && item.raw_code.trim() !== '')
+                        .map(item => ({
+                            raw_code: item.raw_code.trim(),
+                            display_code: this.formatDisplaySlotCode(item.raw_code.trim()),
+                            copies: Math.max(1, Math.min(68, Number(item.copies || 1))),
+                        }));
+                } catch (e) {
+                    this.customQueue = [];
+                }
+            },
+
+            saveCustomQueue() {
+                try {
+                    if (this.customQueue.length === 0) {
+                        window.localStorage.removeItem(this.customQueueStorageKey);
+                    } else {
+                        window.localStorage.setItem(this.customQueueStorageKey, JSON.stringify(this.customQueue));
+                    }
+                } catch (e) {
+                    // Abaikan jika storage browser dibatasi
+                }
+            },
+
+            formatDisplaySlotCode(code) {
+                return String(code || '').trim().replace(/\s*-\s*/g, ' - ');
+            },
+
+            selectedCatalogRack() {
+                return this.rackCatalog.find(r => r.code === this.pickerRackCode) || null;
+            },
+
+            onPickerRackChange() {
+                this.pickerLevel = 1;
+                this.pickerSlot = 1;
+            },
+
+            pickerLevelOptions() {
+                const rack = this.selectedCatalogRack();
+                if (!rack || rack.is_floor) return [1];
+                const total = Math.max(1, Number(rack.levels || 1));
+                return Array.from({ length: total }, (_, idx) => idx + 1);
+            },
+
+            pickerSlotOptions() {
+                const rack = this.selectedCatalogRack();
+                if (!rack || rack.is_floor) return [1];
+                const lvlKey = String(this.pickerLevel || 1);
+                const maxSlot = Math.max(1, Number((rack.level_slots && rack.level_slots[lvlKey]) || 1));
+                return Array.from({ length: maxSlot }, (_, idx) => idx + 1);
+            },
+
+            onPickerLevelChange() {
+                const slots = this.pickerSlotOptions();
+                if (!slots.includes(Number(this.pickerSlot))) {
+                    this.pickerSlot = 1;
+                }
+            },
+
+            pickerPreviewCode() {
+                const rack = this.selectedCatalogRack();
+                if (!rack) return '-';
+                if (rack.is_floor) return rack.code;
+                const lvl = Math.max(1, Number(this.pickerLevel || 1));
+                const slot = String(Math.max(1, Number(this.pickerSlot || 1))).padStart(2, '0');
+                return `${rack.code} - L${lvl} - ${slot}`;
+            },
+
+            addFromPicker() {
+                const rack = this.selectedCatalogRack();
+                if (!rack) return;
+                const copies = Math.max(1, Math.min(68, Number(this.pickerCopies || 1)));
+                let rawCode = rack.code;
+                if (!rack.is_floor) {
+                    const lvl = Math.max(1, Number(this.pickerLevel || 1));
+                    const slot = String(Math.max(1, Number(this.pickerSlot || 1))).padStart(2, '0');
+                    rawCode = `${rack.code}-L${lvl}-${slot}`;
+                }
+                const added = this.addToCustomQueue(rawCode, copies);
+                if (added) {
+                    this.quickCodeFeedback = {
+                        type: 'success',
+                        text: `Berhasil menambahkan ${this.formatDisplaySlotCode(rawCode)} (×${copies}).`,
+                    };
+                }
+            },
+
+            parseAndValidateSlotToken(token) {
+                const cleaned = String(token || '').trim().replace(/\s+/g, ' ');
+                if (!cleaned) return null;
+
+                // 1. Cek kecocokan Floor (case-insensitive)
+                const floorMatch = this.rackCatalog.find(r => r.is_floor && r.code.toLowerCase() === cleaned.toLowerCase());
+                if (floorMatch) {
+                    return { ok: true, rawCode: floorMatch.code };
+                }
+
+                // 2. Cek pola kode Rak: R15-L4-01 / R15 - L4 - 1 / R15-4-1
+                const m = cleaned.match(/^([A-Za-z0-9]+)\s*-\s*L?(\d+)\s*-\s*(\d+)$/i);
+                if (!m) {
+                    return { ok: false, reason: `"${cleaned}" format tidak valid (gunakan contoh R15-L4-01 atau nama Floor).` };
+                }
+
+                const rackCodePart = m[1].toUpperCase();
+                const lvlNum = parseInt(m[2], 10);
+                const slotNum = parseInt(m[3], 10);
+
+                const rackMatch = this.rackCatalog.find(r => !r.is_floor && r.code.toUpperCase() === rackCodePart);
+                if (!rackMatch) {
+                    return { ok: false, reason: `"${cleaned}" tidak ditemukan (kode rak ${rackCodePart} belum terdaftar).` };
+                }
+
+                if (lvlNum < 1 || lvlNum > Number(rackMatch.levels || 1)) {
+                    return { ok: false, reason: `"${cleaned}" di luar rentang (${rackMatch.code} hanya punya L1–L${rackMatch.levels}).` };
+                }
+
+                const maxSlot = Number((rackMatch.level_slots && rackMatch.level_slots[String(lvlNum)]) || 0);
+                if (slotNum < 1 || slotNum > maxSlot) {
+                    return { ok: false, reason: `"${cleaned}" di luar kapasitas (${rackMatch.code} L${lvlNum} hanya punya slot 01–${String(maxSlot).padStart(2, '0')}).` };
+                }
+
+                const normalized = `${rackMatch.code}-L${lvlNum}-${String(slotNum).padStart(2, '0')}`;
+                return { ok: true, rawCode: normalized };
+            },
+
+            addFromQuickInput() {
+                const rawInput = String(this.quickCodeInput || '').trim();
+                if (!rawInput) {
+                    this.quickCodeFeedback = { type: 'error', text: 'Ketik minimal satu kode slot (contoh: R15-L4-01).' };
+                    return;
+                }
+
+                const tokens = rawInput
+                    .split(/[\n,;]+/)
+                    .map(t => t.trim())
+                    .filter(Boolean);
+
+                let addedCount = 0;
+                const invalidTokens = [];
+                const reasons = [];
+
+                for (const token of tokens) {
+                    const res = this.parseAndValidateSlotToken(token);
+                    if (!res) continue;
+                    if (res.ok) {
+                        if (this.addToCustomQueue(res.rawCode, 1)) {
+                            addedCount++;
+                        }
+                    } else {
+                        invalidTokens.push(token);
+                        reasons.push(res.reason);
+                    }
+                }
+
+                if (invalidTokens.length === 0) {
+                    this.quickCodeInput = '';
+                    this.quickCodeFeedback = {
+                        type: 'success',
+                        text: `Berhasil menambahkan ${addedCount} kode slot ke daftar cetak.`,
+                    };
+                } else if (addedCount > 0) {
+                    this.quickCodeInput = invalidTokens.join(', ');
+                    this.quickCodeFeedback = {
+                        type: 'warning',
+                        text: `${addedCount} kode ditambahkan, namun sebagian gagal: ${reasons[0]}`,
+                    };
+                } else {
+                    this.quickCodeFeedback = {
+                        type: 'error',
+                        text: reasons[0] || 'Kode slot tidak ditemukan di Master Rak.',
+                    };
+                }
+            },
+
+            addToCustomQueue(rawCode, copies = 1) {
+                const maxTotal = 500;
+                const currentTotal = this.customQueueTotalLabels();
+                const qty = Math.max(1, Math.min(68, Number(copies || 1)));
+                if (currentTotal + qty > maxTotal) {
+                    this.quickCodeFeedback = {
+                        type: 'error',
+                        text: `Maksimal ${maxTotal} label dalam satu batch cetak slot pilihan.`,
+                    };
+                    return false;
+                }
+
+                const existing = this.customQueue.find(item => item.raw_code.toUpperCase() === rawCode.toUpperCase());
+                if (existing) {
+                    existing.copies = Math.min(68, Number(existing.copies || 1) + qty);
+                } else {
+                    this.customQueue.push({
+                        raw_code: rawCode,
+                        display_code: this.formatDisplaySlotCode(rawCode),
+                        copies: qty,
+                    });
+                }
+                this.saveCustomQueue();
+                return true;
+            },
+
+            updateCustomQueueCopies(index, delta) {
+                const item = this.customQueue[index];
+                if (!item) return;
+                const next = Number(item.copies || 1) + Number(delta || 0);
+                if (next < 1) {
+                    this.customQueue.splice(index, 1);
+                } else {
+                    if (delta > 0 && this.customQueueTotalLabels() + delta > 500) {
+                        this.quickCodeFeedback = { type: 'error', text: 'Maksimal 500 label dalam satu batch cetak.' };
+                        return;
+                    }
+                    item.copies = Math.min(68, next);
+                }
+                this.saveCustomQueue();
+            },
+
+            removeCustomQueueItem(index) {
+                this.customQueue.splice(index, 1);
+                this.saveCustomQueue();
+            },
+
+            sortCustomQueueNatural() {
+                const parseKey = (code) => {
+                    const m = String(code || '').match(/^R(\d+)-L(\d+)-(\d+)$/i);
+                    if (m) {
+                        return [0, parseInt(m[1], 10), parseInt(m[2], 10), parseInt(m[3], 10), code];
+                    }
+                    return [1, 0, 0, 0, String(code || '').toUpperCase()];
+                };
+
+                this.customQueue.sort((a, b) => {
+                    const ka = parseKey(a.raw_code);
+                    const kb = parseKey(b.raw_code);
+                    for (let i = 0; i < 4; i++) {
+                        if (ka[i] !== kb[i]) return ka[i] - kb[i];
+                    }
+                    return String(ka[4]).localeCompare(String(kb[4]), 'id', { numeric: true });
+                });
+                this.saveCustomQueue();
+            },
+
+            clearCustomQueue() {
+                this.customQueue = [];
+                this.quickCodeFeedback = { type: 'info', text: '' };
+                this.saveCustomQueue();
+            },
+
+            customQueueTotalLabels() {
+                return this.customQueue.reduce((sum, item) => sum + Math.max(1, Number(item.copies || 1)), 0);
+            },
+
+            customQueuePageCount() {
+                const total = this.customQueueTotalLabels();
+                return total > 0 ? Math.ceil(total / 68) : 0;
+            },
+
+            customQueueRemainingOnLastPage() {
+                const total = this.customQueueTotalLabels();
+                if (total === 0) return 68;
+                const rem = total % 68;
+                return rem === 0 ? 0 : 68 - rem;
+            },
+
+            expandedCustomCodes() {
+                const out = [];
+                for (const item of this.customQueue) {
+                    const qty = Math.max(1, Math.min(68, Number(item.copies || 1)));
+                    for (let i = 0; i < qty; i++) {
+                        if (out.length >= 500) break;
+                        out.push(item.raw_code);
+                    }
+                }
+                return out;
             },
         };
     }

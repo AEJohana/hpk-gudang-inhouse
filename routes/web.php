@@ -128,12 +128,24 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::post('/', [LocationMasterController::class, 'store'])
             ->middleware('can:lokasi-rak.create')
             ->name('store');
+        Route::get('/rack-codes/preview-sheet/{token}', [LocationMasterController::class, 'showRackCodePreviewSheet'])
+            ->middleware('can:lokasi-rak.view')
+            ->name('rack-codes.preview-sheet');
+        Route::get('/rack-codes/bulk-preview', [LocationMasterController::class, 'redirectInvalidPreviewGet'])
+            ->middleware('can:lokasi-rak.view');
         Route::post('/rack-codes/bulk-preview', [LocationMasterController::class, 'previewBulkRackCodes'])
             ->middleware('can:lokasi-rak.view')
             ->name('rack-codes.bulk-preview');
+        Route::get('/rack-codes/custom-preview', [LocationMasterController::class, 'redirectInvalidPreviewGet'])
+            ->middleware('can:lokasi-rak.view');
+        Route::post('/rack-codes/custom-preview', [LocationMasterController::class, 'previewCustomRackCodes'])
+            ->middleware('can:lokasi-rak.view')
+            ->name('rack-codes.custom-preview');
         Route::get('/{location}', [LocationMasterController::class, 'show'])
             ->middleware('can:lokasi-rak.view')
             ->name('show');
+        Route::get('/{location}/rack-codes/preview', [LocationMasterController::class, 'redirectInvalidSinglePreviewGet'])
+            ->middleware('can:lokasi-rak.view');
         Route::post('/{location}/rack-codes/preview', [LocationMasterController::class, 'previewRackCodes'])
             ->middleware('can:lokasi-rak.view')
             ->name('rack-codes.preview');
@@ -240,10 +252,20 @@ Route::middleware(['auth', 'verified'])->group(function () {
             ->middleware('can:lokasi-rak.view')->name('locations-master.index');
         Route::post('locations-master', [LocationMasterController::class, 'store'])
             ->middleware('can:lokasi-rak.create')->name('locations-master.store');
+        Route::get('locations-master/rack-codes/preview-sheet/{token}', [LocationMasterController::class, 'showRackCodePreviewSheet'])
+            ->middleware('can:lokasi-rak.view')->name('locations-master.rack-codes.preview-sheet');
+        Route::get('locations-master/rack-codes/bulk-preview', [LocationMasterController::class, 'redirectInvalidPreviewGet'])
+            ->middleware('can:lokasi-rak.view');
         Route::post('locations-master/rack-codes/bulk-preview', [LocationMasterController::class, 'previewBulkRackCodes'])
             ->middleware('can:lokasi-rak.view')->name('locations-master.rack-codes.bulk-preview');
+        Route::get('locations-master/rack-codes/custom-preview', [LocationMasterController::class, 'redirectInvalidPreviewGet'])
+            ->middleware('can:lokasi-rak.view');
+        Route::post('locations-master/rack-codes/custom-preview', [LocationMasterController::class, 'previewCustomRackCodes'])
+            ->middleware('can:lokasi-rak.view')->name('locations-master.rack-codes.custom-preview');
         Route::get('locations-master/{location}', [LocationMasterController::class, 'show'])
             ->middleware('can:lokasi-rak.view')->name('locations-master.show');
+        Route::get('locations-master/{location}/rack-codes/preview', [LocationMasterController::class, 'redirectInvalidSinglePreviewGet'])
+            ->middleware('can:lokasi-rak.view');
         Route::post('locations-master/{location}/rack-codes/preview', [LocationMasterController::class, 'previewRackCodes'])
             ->middleware('can:lokasi-rak.view')->name('locations-master.rack-codes.preview');
         Route::put('locations-master/{location}', [LocationMasterController::class, 'update'])

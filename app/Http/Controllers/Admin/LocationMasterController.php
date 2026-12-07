@@ -12,6 +12,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class LocationMasterController extends Controller
@@ -21,7 +22,7 @@ class LocationMasterController extends Controller
         $isAdminRoute = $request->routeIs('admin.*');
         $routePrefix = $isAdminRoute ? 'admin.locations-master' : 'locations-master';
 
-        [$kpiSummary, $slotMetricsMap, $availableRackIds] = $this->buildLocationMetrics();
+        [$kpiSummary, $slotMetricsMap, $availableRackIds, $printableRackCatalog] = $this->buildLocationMetrics();
 
         $query = Location::withCount(['components', 'stockBalances'])
             ->withSum('stockBalances as total_stored_qty', 'quantity');
@@ -83,6 +84,7 @@ class LocationMasterController extends Controller
             'locations',
             'kpiSummary',
             'filteredPrintableSummary',
+            'printableRackCatalog',
             'nextRackNumber',
             'nextFloorNumber',
             'existingRackCodes',
@@ -213,15 +215,14 @@ class LocationMasterController extends Controller
             return back()->with('error', 'Tidak ada kode rak valid yang dipilih.');
         }
 
-        $isAdminRoute = $request->routeIs('admin.*');
-        $routePrefix = $isAdminRoute ? 'admin.locations-master' : 'locations-master';
+        $safeRackCode = preg_replace('/[^A-Za-z0-9\-_]+/', '-', (string) $location->clean_rack_code);
 
-        return view('locations.print_rack_codes', compact(
-            'location',
-            'formattedCodes',
-            'isAdminRoute',
-            'routePrefix'
-        ));
+        return $this->storeRackCodePreviewAndRedirect($request, [
+            'formattedCodes' => $formattedCodes,
+            'printTitle' => 'Pratinjau Cetak Kode Rak: ' . $location->clean_rack_code,
+            'printSubtitle' => null,
+            'pdfFilename' => 'kode-rak-' . strtolower(trim((string) $safeRackCode, '-') ?: 'label') . '.pdf',
+        ]);
     }
 
     public function previewBulkRackCodes(Request $request)
@@ -353,6 +354,64 @@ class LocationMasterController extends Controller
         }
         $printSubtitle = $scopeLabel;
 
+        return $this->storeRackCodePreviewAndRedirect($request, compact(
+            'formattedCodes',
+            'printTitle',
+            'printSubtitle',
+            'pdfFilename'
+        ));
+    }
+
+    public function previewCustomRackCodes(Request $request)
+    {
+        $validated = $request->validate([
+            'codes' => 'required|array|min:1|max:500',
+            'codes.*' => 'required|string|max:80',
+        ], [
+            'codes.required' => 'Tambahkan minimal satu kode slot rak untuk dicetak.',
+            'codes.min' => 'Tambahkan minimal satu kode slot rak untuk dicetak.',
+            'codes.max' => 'Maksimal 500 label dapat dicetak dalam satu batch cetak slot pilihan.',
+        ]);
+
+        $formattedCodes = collect($validated['codes'])
+            ->map(fn ($code) => $this->formatDisplayRackCode((string) $code))
+            ->filter(fn ($code) => $code !== '')
+            ->values()
+            ->all();
+
+        if (empty($formattedCodes)) {
+            return redirect()->route($this->resolveRouteName($request, 'index'))
+                ->with('error', 'Tidak ada kode slot rak valid yang dipilih.');
+        }
+
+        $labelCount = count($formattedCodes);
+        $printTitle = 'Pratinjau Cetak Label Slot Pilihan';
+        $printSubtitle = 'Pilihan Lintas Rak / Pengganti Rusak';
+        $pdfFilename = "kode-rak-slot-pilihan-{$labelCount}-label.pdf";
+
+        return $this->storeRackCodePreviewAndRedirect($request, compact(
+            'formattedCodes',
+            'printTitle',
+            'printSubtitle',
+            'pdfFilename'
+        ));
+    }
+
+    public function showRackCodePreviewSheet(Request $request, string $token)
+    {
+        $previews = $request->session()->get('rack_code_print_previews', []);
+        $payload = is_array($previews) ? ($previews[$token] ?? null) : null;
+
+        if (!is_array($payload) || empty($payload['formattedCodes'])) {
+            return redirect()->route($this->resolveRouteName($request, 'index'))
+                ->with('error', 'Sesi pratinjau cetak kode rak sudah kedaluwarsa atau tidak ditemukan. Silakan pilih kembali kode rak yang ingin dicetak.');
+        }
+
+        $location = null;
+        $formattedCodes = $payload['formattedCodes'];
+        $printTitle = $payload['printTitle'] ?? 'Pratinjau Cetak Kode Rak';
+        $printSubtitle = $payload['printSubtitle'] ?? null;
+        $pdfFilename = $payload['pdfFilename'] ?? 'kode-rak.pdf';
         $isAdminRoute = $request->routeIs('admin.*');
         $routePrefix = $isAdminRoute ? 'admin.locations-master' : 'locations-master';
 
@@ -365,6 +424,38 @@ class LocationMasterController extends Controller
             'isAdminRoute',
             'routePrefix'
         ));
+    }
+
+    public function redirectInvalidPreviewGet(Request $request)
+    {
+        return redirect()->route($this->resolveRouteName($request, 'index'))
+            ->with('error', 'Halaman pratinjau cetak tidak dapat dibuka langsung lewat tautan. Silakan pilih lokasi/slot terlebih dahulu lalu klik Preview & Cetak Kode Rak.');
+    }
+
+    public function redirectInvalidSinglePreviewGet(Request $request, Location $location)
+    {
+        return redirect()->route($this->resolveRouteName($request, 'show'), $location)
+            ->with('error', 'Halaman pratinjau cetak tidak dapat dibuka langsung lewat tautan. Silakan pilih kode rak terlebih dahulu lalu klik Preview & Cetak Kode Rak.');
+    }
+
+    private function storeRackCodePreviewAndRedirect(Request $request, array $payload)
+    {
+        $token = Str::random(24);
+        $previews = $request->session()->get('rack_code_print_previews', []);
+        if (!is_array($previews)) {
+            $previews = [];
+        }
+
+        $previews[$token] = $payload;
+        if (count($previews) > 3) {
+            $previews = array_slice($previews, -3, null, true);
+        }
+
+        $request->session()->put('rack_code_print_previews', $previews);
+
+        return redirect()->route($this->resolveRouteName($request, 'rack-codes.preview-sheet'), [
+            'token' => $token,
+        ]);
     }
 
     public function update(Request $request, Location $location)
@@ -738,9 +829,10 @@ class LocationMasterController extends Controller
             $uniqueSlotsByLocation[$locId][$slotKey] = true;
         }
 
-        $allLocations = Location::withCount(['stockBalances' => fn ($q) => $q->where('quantity', '>', 0)])
-            ->withSum('stockBalances as total_stored_qty', 'quantity')
-            ->get();
+        $allLocationsQuery = Location::withCount(['stockBalances' => fn ($q) => $q->where('quantity', '>', 0)])
+            ->withSum('stockBalances as total_stored_qty', 'quantity');
+        $this->applyDefaultLocationOrdering($allLocationsQuery);
+        $allLocations = $allLocationsQuery->get();
 
         $rackCount = 0;
         $floorCount = 0;
@@ -754,6 +846,7 @@ class LocationMasterController extends Controller
         $holdingLocationId = null;
 
         $slotMetricsMap = [];
+        $printableRackCatalog = [];
 
         foreach ($allLocations as $loc) {
             $isHolding = strtoupper((string) $loc->rack_code) === 'HOLDING';
@@ -784,14 +877,25 @@ class LocationMasterController extends Controller
                     'print_all_count' => 1,
                     'print_occupied_count' => $hasActiveStock ? 1 : 0,
                 ];
+                $printableRackCatalog[] = [
+                    'id' => (int) $loc->id,
+                    'code' => (string) $loc->clean_rack_code,
+                    'name' => (string) ($loc->rack_number ?: $loc->display_rack_name),
+                    'is_floor' => true,
+                    'levels' => 1,
+                    'level_slots' => [],
+                ];
                 continue;
             }
 
             $rackCount++;
             $levels = max(1, (int) ($loc->total_levels ?? 1));
             $totalSlots = 0;
+            $levelSlotsMap = [];
             for ($lvl = 1; $lvl <= $levels; $lvl++) {
-                $totalSlots += $loc->getSlotsForLevel($lvl);
+                $lvlSlots = $loc->getSlotsForLevel($lvl);
+                $totalSlots += $lvlSlots;
+                $levelSlotsMap[(string) $lvl] = $lvlSlots;
             }
 
             $uniqueActiveSlotsCount = count($uniqueSlotsByLocation[$loc->id] ?? []);
@@ -815,6 +919,14 @@ class LocationMasterController extends Controller
                 'print_all_count' => $totalSlots,
                 'print_occupied_count' => $uniqueActiveSlotsCount,
             ];
+            $printableRackCatalog[] = [
+                'id' => (int) $loc->id,
+                'code' => (string) $loc->clean_rack_code,
+                'name' => (string) ($loc->rack_number ?: $loc->display_rack_name),
+                'is_floor' => false,
+                'levels' => $levels,
+                'level_slots' => $levelSlotsMap,
+            ];
         }
 
         $kpiSummary = [
@@ -833,7 +945,7 @@ class LocationMasterController extends Controller
             'holding_location_id' => $holdingLocationId,
         ];
 
-        return [$kpiSummary, $slotMetricsMap, $availableRackIds];
+        return [$kpiSummary, $slotMetricsMap, $availableRackIds, $printableRackCatalog];
     }
 
     private function applyLocationFilters($query, Request $request, array $availableRackIds): void

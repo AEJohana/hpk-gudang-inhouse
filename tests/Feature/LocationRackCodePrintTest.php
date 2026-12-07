@@ -213,6 +213,7 @@ class LocationRackCodePrintTest extends TestCase
     public function test_preview_rack_codes_formats_and_orders_selected_codes(): void
     {
         $response = $this->actingAs($this->authorizedUser)
+            ->followingRedirects()
             ->post(route('locations-master.rack-codes.preview', $this->location), [
                 'codes' => ['R1-L1-01', 'R1-L1-02'],
             ]);
@@ -232,6 +233,7 @@ class LocationRackCodePrintTest extends TestCase
         }
 
         $response = $this->actingAs($this->authorizedUser)
+            ->followingRedirects()
             ->post(route('locations-master.rack-codes.preview', $this->location), [
                 'codes' => $codes,
             ]);
@@ -342,6 +344,7 @@ class LocationRackCodePrintTest extends TestCase
 
         // Kirim ID secara acak + sertakan HOLDING untuk memastikan urutan natural dan HOLDING tetap dilewati
         $response = $this->actingAs($this->authorizedUser)
+            ->followingRedirects()
             ->post(route('locations-master.rack-codes.bulk-preview'), [
                 'print_scope' => 'all',
                 'location_ids' => [$floor1->id, $rack2->id, $this->location->id, $holding->id],
@@ -421,6 +424,7 @@ class LocationRackCodePrintTest extends TestCase
         ]);
 
         $response = $this->actingAs($this->authorizedUser)
+            ->followingRedirects()
             ->post(route('locations-master.rack-codes.bulk-preview'), [
                 'print_scope' => 'occupied',
                 'location_ids' => [$this->location->id, $emptyRack->id, $filledFloor->id, $emptyFloor->id],
@@ -460,6 +464,7 @@ class LocationRackCodePrintTest extends TestCase
         ]);
 
         $response = $this->actingAs($this->authorizedUser)
+            ->followingRedirects()
             ->post(route('locations-master.rack-codes.bulk-preview'), [
                 'print_scope' => 'all',
                 'select_all_filtered' => 1,
@@ -515,5 +520,114 @@ class LocationRackCodePrintTest extends TestCase
             ]);
 
         $response->assertStatus(403);
+    }
+
+    public function test_locations_master_index_renders_custom_slot_print_button_and_modal(): void
+    {
+        $response = $this->actingAs($this->authorizedUser)
+            ->get(route('locations-master.index'));
+
+        $response->assertStatus(200);
+        $response->assertSee('Cetak Slot Pilihan');
+        $response->assertSee('Cetak Slot Pilihan / Pengganti Label Rusak');
+        $response->assertSee(route('locations-master.rack-codes.custom-preview'), false);
+    }
+
+    public function test_custom_preview_combines_slots_from_different_racks_on_one_a4_page(): void
+    {
+        $response = $this->actingAs($this->authorizedUser)
+            ->followingRedirects()
+            ->post(route('locations-master.rack-codes.custom-preview'), [
+                'codes' => ['R15-L4-01', 'R1-L1-09', 'R7-L2-06'],
+            ]);
+
+        $response->assertStatus(200);
+        $response->assertSee('Pratinjau Cetak Label Slot Pilihan');
+        $response->assertSee('Pilihan Lintas Rak / Pengganti Rusak');
+        $response->assertSee('3 Label Terpilih');
+        $response->assertSee('1 Halaman A4');
+        $response->assertSee('R15 - L4 - 01');
+        $response->assertSee('R1 - L1 - 09');
+        $response->assertSee('R7 - L2 - 06');
+        $this->assertSame(1, substr_count($response->getContent(), '<div class="page-sheet">'));
+    }
+
+    public function test_custom_preview_preserves_duplicate_copies_when_requested(): void
+    {
+        $response = $this->actingAs($this->authorizedUser)
+            ->followingRedirects()
+            ->post(route('locations-master.rack-codes.custom-preview'), [
+                'codes' => ['R1-L1-09', 'R1-L1-09', 'R7-L2-06'],
+            ]);
+
+        $response->assertStatus(200);
+        $response->assertSee('3 Label Terpilih');
+        $this->assertSame(
+            2,
+            preg_match_all('/<div class="rack-code-box[^"]*">\s*R1 - L1 - 09\s*<\/div>/', $response->getContent())
+        );
+    }
+
+    public function test_custom_preview_requires_at_least_one_code(): void
+    {
+        $response = $this->actingAs($this->authorizedUser)
+            ->post(route('locations-master.rack-codes.custom-preview'), [
+                'codes' => [],
+            ]);
+
+        $response->assertSessionHasErrors('codes');
+    }
+
+    public function test_unauthorized_user_cannot_custom_preview_rack_codes(): void
+    {
+        $response = $this->actingAs($this->unauthorizedUser)
+            ->post(route('locations-master.rack-codes.custom-preview'), [
+                'codes' => ['R15-L4-01'],
+            ]);
+
+        $response->assertStatus(403);
+    }
+
+    public function test_prg_preview_sheet_supports_repeated_get_refreshes_without_405(): void
+    {
+        $postResponse = $this->actingAs($this->authorizedUser)
+            ->post(route('locations-master.rack-codes.preview', $this->location), [
+                'codes' => ['R1-L1-01', 'R1-L1-02'],
+            ]);
+
+        $postResponse->assertStatus(302);
+        $previewUrl = $postResponse->headers->get('Location');
+        $this->assertNotEmpty($previewUrl);
+        $this->assertStringContainsString('/locations-master/rack-codes/preview-sheet/', (string) $previewUrl);
+
+        // Simulasi user menekan Refresh / F5 berkali-kali pada tab pratinjau
+        $firstGet = $this->actingAs($this->authorizedUser)->get((string) $previewUrl);
+        $firstGet->assertStatus(200)->assertSee('R1 - L1 - 01');
+
+        $secondGet = $this->actingAs($this->authorizedUser)->get((string) $previewUrl);
+        $secondGet->assertStatus(200)->assertSee('R1 - L1 - 02');
+    }
+
+    public function test_direct_get_to_post_preview_urls_and_expired_token_redirect_gracefully(): void
+    {
+        $this->actingAs($this->authorizedUser)
+            ->get(route('locations-master.rack-codes.preview', $this->location))
+            ->assertRedirect(route('locations-master.show', $this->location))
+            ->assertSessionHas('error');
+
+        $this->actingAs($this->authorizedUser)
+            ->get(route('locations-master.rack-codes.bulk-preview'))
+            ->assertRedirect(route('locations-master.index'))
+            ->assertSessionHas('error');
+
+        $this->actingAs($this->authorizedUser)
+            ->get(route('locations-master.rack-codes.custom-preview'))
+            ->assertRedirect(route('locations-master.index'))
+            ->assertSessionHas('error');
+
+        $this->actingAs($this->authorizedUser)
+            ->get(route('locations-master.rack-codes.preview-sheet', ['token' => 'expired-token-123']))
+            ->assertRedirect(route('locations-master.index'))
+            ->assertSessionHas('error');
     }
 }
