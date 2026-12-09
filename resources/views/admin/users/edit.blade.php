@@ -28,18 +28,25 @@
                     this.departmentId = this.gudangDeptId;
                 } else {
                     if (this.workArea === 'semua') {
-                        this.workArea = 'gudang';
+                        this.workArea = this.role === 'kepala' ? 'engineering' : 'gudang';
                     }
                     if (this.workArea === 'gudang' || this.workArea === 'material_handling') {
                         this.departmentId = this.gudangDeptId;
+                    } else if (this.workArea === 'engineering') {
+                        this.departmentId = '';
                     }
                 }
                 this.applyPreset();
             },
 
             onWorkAreaChange() {
+                if (this.workArea !== 'engineering' && this.role === 'kepala') {
+                    this.role = 'staff';
+                }
                 if (this.workArea === 'gudang' || this.workArea === 'material_handling') {
                     this.departmentId = this.gudangDeptId;
+                } else if (this.workArea === 'engineering') {
+                    this.departmentId = '';
                 } else if (this.workArea === 'mesin_center' && this.departmentId == this.gudangDeptId) {
                     this.departmentId = '';
                 }
@@ -48,12 +55,16 @@
 
             applyPreset() {
                 if (this.isGlobalRole()) {
-                    this.selectedPermissions = [...this.presets.all];
+                    const globalPerms = this.role === 'supervisor' ? this.presets.supervisor : this.presets.admin_gudang;
+                    this.selectedPermissions = [...(globalPerms || this.presets.all)];
+                } else if (this.role === 'kepala') {
+                    const areaPerms = (this.presets.kepala && this.presets.kepala[this.workArea]) || [];
+                    this.selectedPermissions = [...areaPerms];
                 } else if (this.role === 'staff') {
-                    const areaPerms = this.presets.staff[this.workArea] || [];
+                    const areaPerms = (this.presets.staff && this.presets.staff[this.workArea]) || [];
                     this.selectedPermissions = [...areaPerms];
                 } else if (this.role === 'operator') {
-                    const areaPerms = this.presets.operator[this.workArea] || [];
+                    const areaPerms = (this.presets.operator && this.presets.operator[this.workArea]) || [];
                     this.selectedPermissions = [...areaPerms];
                 }
             },
@@ -282,12 +293,14 @@
                                     $roleIcon = match($key) {
                                         'supervisor' => 'fa-user-tie text-purple-600',
                                         'admin_gudang' => 'fa-user-shield text-amber-600',
+                                        'kepala' => 'fa-user-check text-indigo-600',
                                         'staff' => 'fa-clipboard-user text-blue-600',
                                         'operator' => 'fa-helmet-safety text-emerald-600',
                                         default => 'fa-user text-slate-600',
                                     };
                                 @endphp
-                                <label class="flex items-center p-3 rounded-xl border cursor-pointer transition select-none"
+                                <label @if($key === 'kepala') x-show="workArea === 'engineering'" x-cloak @endif
+                                       class="flex items-center p-3 rounded-xl border cursor-pointer transition select-none"
                                        :class="role === '{{ $key }}' ? 'border-amber-500 bg-amber-50/50 ring-2 ring-amber-400/40' : 'border-slate-200 hover:border-slate-300 bg-slate-50/50'">
                                     <input type="radio" 
                                            name="role" 
@@ -338,12 +351,14 @@
                                             'gudang' => 'fa-warehouse text-amber-600',
                                             'mesin_center' => 'fa-gears text-blue-600',
                                             'material_handling' => 'fa-truck-ramp-box text-emerald-600',
+                                            'engineering' => 'fa-compass-drafting text-indigo-600',
                                             default => 'fa-industry text-slate-600',
                                         };
                                         $areaDesc = match($areaKey) {
                                             'gudang' => 'Gudang Pusat Karoseri, rak penyimpanan, stok & pengeluaran part',
                                             'mesin_center' => 'Pusat Mesin (Laser, M1, UNP, Sharing, Saw, Press, CNC, Robot, dll)',
                                             'material_handling' => 'Armada forklift, pemindahan barang antar-stasiun & transit',
+                                            'engineering' => 'Divisi Engineering karoseri: verifikasi kode, gambar CAD, eliminasi duplikat & approval part',
                                             default => '',
                                         };
                                     @endphp
@@ -426,6 +441,20 @@
                         Pengguna bertugas sebagai armada operasional pemindahan barang (MH) yang menghubungkan Gudang dan seluruh Pusat Mesin Pabrik.
                     </p>
                     <input type="hidden" name="department_id" :value="gudangDeptId">
+                </div>
+
+                <!-- JIKA KEPALA / STAFF / OPERATOR ENGINEERING -->
+                <div x-show="!isGlobalRole() && workArea === 'engineering'" class="p-4 rounded-xl bg-indigo-50/60 border border-indigo-200 text-xs space-y-2">
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center space-x-2 text-indigo-900 font-bold">
+                            <i class="fa-solid fa-compass-drafting text-indigo-600"></i>
+                            <span>Divisi Teknis: Dept Engineering Karoseri</span>
+                        </div>
+                        <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-indigo-200 text-indigo-900">TERKUNCI OTOMATIS</span>
+                    </div>
+                    <p class="text-[11px] text-indigo-800">
+                        Pengguna bertugas di <strong>Dept Engineering</strong>. Default hak akses <strong>Staff Engineering</strong> adalah verifikasi / cross-check &amp; eliminasi kode komponen, sedangkan <strong>Kepala Engineering</strong> adalah otorisasi approval.
+                    </p>
                 </div>
 
                 <!-- JIKA STAFF / OPERATOR MESIN CENTER (TAMPILKAN DROPDOWN 14 MESIN FABRIKASI) -->

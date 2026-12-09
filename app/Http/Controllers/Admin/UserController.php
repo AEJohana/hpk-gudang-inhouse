@@ -15,22 +15,24 @@ use Spatie\Permission\Models\Role;
 class UserController extends Controller
 {
     /**
-     * Define the 4 standard display roles and their system role names.
+     * Define the standard display roles and their system role names.
      */
     protected array $standardRoles = [
         'supervisor' => 'Supervisor',
         'admin_gudang' => 'Admin',
+        'kepala' => 'Kepala',
         'staff' => 'Staff',
         'operator' => 'Operator',
     ];
 
     /**
-     * Define the 3 operational work areas.
+     * Define the operational work areas.
      */
     protected array $workAreas = [
         'gudang' => 'Gudang',
         'mesin_center' => 'Mesin Center',
         'material_handling' => 'Material Handling',
+        'engineering' => 'Engineering',
     ];
 
     public function index(Request $request)
@@ -105,7 +107,7 @@ class UserController extends Controller
             'name' => 'required|string|max:255',
             'username' => 'required|string|max:255|unique:users,username',
             'password' => 'required|string|min:8|confirmed',
-            'role' => 'required|string|in:supervisor,admin_gudang,admin,staff,operator',
+            'role' => 'required|string|in:supervisor,admin_gudang,admin,kepala,staff,operator',
             'can_access_all_departments' => 'nullable|boolean',
             'signature_file' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:2048',
             'phone' => 'nullable|string|max:20',
@@ -117,8 +119,11 @@ class UserController extends Controller
         if ($isGlobalRole) {
             $rules['work_area'] = 'nullable|string';
             $rules['department_id'] = 'nullable';
+        } elseif ($request->role === 'kepala') {
+            $rules['work_area'] = 'required|string|in:engineering';
+            $rules['department_id'] = 'nullable';
         } else {
-            $rules['work_area'] = 'required|string|in:gudang,mesin_center,material_handling';
+            $rules['work_area'] = 'required|string|in:gudang,mesin_center,material_handling,engineering';
             if ($request->work_area === 'mesin_center') {
                 $rules['department_id'] = 'required|exists:departments,id';
             } else {
@@ -142,6 +147,10 @@ class UserController extends Controller
                 $finalDeptId = $validated['department_id'];
                 $deptModel = Department::find($finalDeptId);
                 $deptName = $deptModel?->name ?? 'Dept Mesin Center';
+                $canAccessAll = $request->boolean('can_access_all_departments');
+            } elseif ($finalWorkArea === 'engineering') {
+                $finalDeptId = null;
+                $deptName = 'Dept Engineering';
                 $canAccessAll = $request->boolean('can_access_all_departments');
             } else {
                 $finalDeptId = $gudangDept?->id;
@@ -168,7 +177,8 @@ class UserController extends Controller
             'is_active' => $request->has('is_active'),
         ]);
 
-        // Sync Spatie role
+        // Sync Spatie role (pastikan role sudah terdaftar)
+        Role::firstOrCreate(['name' => $roleName, 'guard_name' => 'web']);
         $user->syncRoles([$roleName]);
 
         // Sync Direct Permissions selected in checklist
@@ -211,7 +221,7 @@ class UserController extends Controller
             'name' => 'required|string|max:255',
             'username' => 'required|string|max:255|unique:users,username,'.$user->id,
             'password' => 'nullable|string|min:8|confirmed',
-            'role' => 'required|string|in:supervisor,admin_gudang,admin,staff,operator',
+            'role' => 'required|string|in:supervisor,admin_gudang,admin,kepala,staff,operator',
             'can_access_all_departments' => 'nullable|boolean',
             'signature_file' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:2048',
             'phone' => 'nullable|string|max:20',
@@ -223,8 +233,11 @@ class UserController extends Controller
         if ($isGlobalRole) {
             $rules['work_area'] = 'nullable|string';
             $rules['department_id'] = 'nullable';
+        } elseif ($request->role === 'kepala') {
+            $rules['work_area'] = 'required|string|in:engineering';
+            $rules['department_id'] = 'nullable';
         } else {
-            $rules['work_area'] = 'required|string|in:gudang,mesin_center,material_handling';
+            $rules['work_area'] = 'required|string|in:gudang,mesin_center,material_handling,engineering';
             if ($request->work_area === 'mesin_center') {
                 $rules['department_id'] = 'required|exists:departments,id';
             } else {
@@ -252,6 +265,10 @@ class UserController extends Controller
                 $finalDeptId = $validated['department_id'];
                 $deptModel = Department::find($finalDeptId);
                 $deptName = $deptModel?->name ?? 'Dept Mesin Center';
+                $canAccessAll = $request->boolean('can_access_all_departments');
+            } elseif ($finalWorkArea === 'engineering') {
+                $finalDeptId = null;
+                $deptName = 'Dept Engineering';
                 $canAccessAll = $request->boolean('can_access_all_departments');
             } else {
                 $finalDeptId = $gudangDept?->id;
@@ -284,7 +301,8 @@ class UserController extends Controller
 
         $user->update($updateData);
 
-        // Sync Spatie role
+        // Sync Spatie role (pastikan role sudah terdaftar)
+        Role::firstOrCreate(['name' => $roleName, 'guard_name' => 'web']);
         $user->syncRoles([$roleName]);
 
         // Sync Direct Permissions selected in checklist
@@ -357,6 +375,15 @@ class UserController extends Controller
             'all' => $allPermissions,
             'supervisor' => $supervisorDefaultPermissions,
             'admin_gudang' => $allPermissions,
+            'kepala' => [
+                'engineering' => [
+                    'master-komponen.view',
+                    'generator-komponen.view', 'generator-komponen.approve',
+                    'ecr.view', 'ecr.create', 'ecr.approve',
+                    'work-request.view',
+                    'audit-log.view',
+                ],
+            ],
             'staff' => [
                 'gudang' => [
                     'master-komponen.view', 'master-komponen.create', 'master-komponen.edit', 'master-komponen.export',
@@ -377,6 +404,12 @@ class UserController extends Controller
                     'work-request.view',
                     'label-qr.view', 'label-qr.print',
                 ],
+                'engineering' => [
+                    'master-komponen.view',
+                    'generator-komponen.view', 'generator-komponen.verify',
+                    'ecr.view', 'ecr.create',
+                    'work-request.view',
+                ],
             ],
             'operator' => [
                 'gudang' => [
@@ -395,6 +428,11 @@ class UserController extends Controller
                     'material-handling.view', 'material-handling.manage', 'material-handling.process',
                     'work-request.view',
                     'label-qr.view', 'label-qr.print',
+                ],
+                'engineering' => [
+                    'master-komponen.view',
+                    'generator-komponen.view',
+                    'work-request.view',
                 ],
             ],
         ];

@@ -173,6 +173,7 @@
                         $avatarBg = match($roleSlug) {
                             'supervisor' => 'bg-purple-600 text-white font-black',
                             'admin_gudang', 'admin' => 'bg-amber-500 text-slate-950 font-black',
+                            'kepala' => 'bg-indigo-600 text-white font-black',
                             'staff' => 'bg-blue-600 text-white font-black',
                             'operator' => 'bg-emerald-600 text-white font-black',
                             default => 'bg-slate-700 text-white font-black',
@@ -180,6 +181,7 @@
                         $roleBadgeClass = match($roleSlug) {
                             'supervisor' => 'bg-purple-100 text-purple-800 border-purple-300/60',
                             'admin_gudang', 'admin' => 'bg-amber-100 text-amber-800 border-amber-300/60',
+                            'kepala' => 'bg-indigo-100 text-indigo-800 border-indigo-300/60',
                             'staff' => 'bg-blue-100 text-blue-800 border-blue-300/60',
                             'operator' => 'bg-emerald-100 text-emerald-800 border-emerald-300/60',
                             default => 'bg-slate-100 text-slate-800 border-slate-300/60',
@@ -188,6 +190,7 @@
                             'gudang' => 'bg-amber-50 text-amber-700 border-amber-200',
                             'mesin_center' => 'bg-blue-50 text-blue-700 border-blue-200',
                             'material_handling' => 'bg-emerald-50 text-emerald-700 border-emerald-200',
+                            'engineering' => 'bg-indigo-50 text-indigo-700 border-indigo-200',
                             'semua', 'global' => 'bg-purple-50 text-purple-700 border-purple-200',
                             default => 'bg-slate-50 text-slate-700 border-slate-200',
                         };
@@ -324,6 +327,7 @@
                             $avatarBg = match($roleSlug) {
                                 'supervisor' => 'bg-purple-600 text-white font-black',
                                 'admin_gudang', 'admin' => 'bg-amber-500 text-slate-950 font-black',
+                                'kepala' => 'bg-indigo-600 text-white font-black',
                                 'staff' => 'bg-blue-600 text-white font-black',
                                 'operator' => 'bg-emerald-600 text-white font-black',
                                 default => 'bg-slate-700 text-white font-black',
@@ -331,6 +335,7 @@
                             $roleBadgeClass = match($roleSlug) {
                                 'supervisor' => 'bg-purple-100 text-purple-800 border-purple-300/60',
                                 'admin_gudang', 'admin' => 'bg-amber-100 text-amber-800 border-amber-300/60',
+                                'kepala' => 'bg-indigo-100 text-indigo-800 border-indigo-300/60',
                                 'staff' => 'bg-blue-100 text-blue-800 border-blue-300/60',
                                 'operator' => 'bg-emerald-100 text-emerald-800 border-emerald-300/60',
                                 default => 'bg-slate-100 text-slate-800 border-slate-300/60',
@@ -339,6 +344,7 @@
                                 'gudang' => 'bg-amber-50 text-amber-700 border-amber-200',
                                 'mesin_center' => 'bg-blue-50 text-blue-700 border-blue-200',
                                 'material_handling' => 'bg-emerald-50 text-emerald-700 border-emerald-200',
+                                'engineering' => 'bg-indigo-50 text-indigo-700 border-indigo-200',
                                 'semua', 'global' => 'bg-purple-50 text-purple-700 border-purple-200',
                                 default => 'bg-slate-50 text-slate-700 border-slate-200',
                             };

@@ -78,6 +78,7 @@ class ComponentGeneratorWorkflowTest extends TestCase
             $table->string('department')->nullable();
             $table->unsignedBigInteger('department_id')->nullable();
             $table->boolean('can_access_all_departments')->default(false);
+            $table->string('signature_path')->nullable();
             $table->boolean('is_active')->default(true);
             $table->rememberToken();
             $table->softDeletes();
@@ -247,6 +248,70 @@ class ComponentGeneratorWorkflowTest extends TestCase
         $this->assertNotContains('generator-komponen.view', $presets['supervisor']);
         $this->assertNotContains('generator-komponen.create', $presets['staff']['gudang']);
         $this->assertNotContains('generator-komponen.create', $presets['operator']['gudang']);
+
+        // Default preset Engineering: Staff -> verify (eliminasi/cross-check), Kepala -> approve
+        $this->assertContains('generator-komponen.view', $presets['staff']['engineering']);
+        $this->assertContains('generator-komponen.verify', $presets['staff']['engineering']);
+        $this->assertNotContains('generator-komponen.approve', $presets['staff']['engineering']);
+
+        $this->assertContains('generator-komponen.view', $presets['kepala']['engineering']);
+        $this->assertContains('generator-komponen.approve', $presets['kepala']['engineering']);
+        $this->assertNotContains('generator-komponen.verify', $presets['kepala']['engineering']);
+
+        // Admin dapat membuat akun Staff Engineering & Kepala Engineering lewat Manajemen User
+        $this->actingAs($this->admin)->post(route('admin.users.store'), [
+            'name' => 'Andi Staff Eng',
+            'username' => 'andi_eng_staff',
+            'password' => 'password123',
+            'password_confirmation' => 'password123',
+            'role' => 'staff',
+            'work_area' => 'engineering',
+            'is_active' => 1,
+            'permissions' => ['master-komponen.view', 'generator-komponen.view', 'generator-komponen.verify'],
+        ])->assertRedirect(route('admin.users.index'));
+
+        $this->actingAs($this->admin)->post(route('admin.users.store'), [
+            'name' => 'Budi Kepala Eng',
+            'username' => 'budi_eng_kepala',
+            'password' => 'password123',
+            'password_confirmation' => 'password123',
+            'role' => 'kepala',
+            'work_area' => 'engineering',
+            'is_active' => 1,
+            'permissions' => ['master-komponen.view', 'generator-komponen.view', 'generator-komponen.approve'],
+        ])->assertRedirect(route('admin.users.index'));
+
+        $staffEng = User::where('username', 'andi_eng_staff')->firstOrFail();
+        $kepalaEng = User::where('username', 'budi_eng_kepala')->firstOrFail();
+
+        $this->assertSame('engineering', $staffEng->work_area);
+        $this->assertSame('Engineering', $staffEng->work_area_label);
+        $this->assertSame('Staff Engineering', $staffEng->role_badge);
+        $this->assertTrue($staffEng->can('generator-komponen.verify'));
+        $this->assertFalse($staffEng->can('generator-komponen.approve'));
+
+        $this->assertSame('engineering', $kepalaEng->work_area);
+        $this->assertSame('Engineering', $kepalaEng->work_area_label);
+        $this->assertSame('Kepala Engineering', $kepalaEng->role_badge);
+        $this->assertTrue($kepalaEng->can('generator-komponen.approve'));
+        $this->assertFalse($kepalaEng->can('generator-komponen.verify'));
+
+        // Role kepala ditolak jika work_area bukan engineering
+        $this->actingAs($this->admin)->post(route('admin.users.store'), [
+            'name' => 'Invalid Kepala Gudang',
+            'username' => 'invalid_kepala_gudang',
+            'password' => 'password123',
+            'password_confirmation' => 'password123',
+            'role' => 'kepala',
+            'work_area' => 'gudang',
+            'is_active' => 1,
+        ])->assertSessionHasErrors('work_area');
+
+        // UI Tambah User menyembunyikan role Kepala kecuali saat workArea === 'engineering'
+        $this->actingAs($this->admin)
+            ->get(route('admin.users.create'))
+            ->assertStatus(200)
+            ->assertSee("x-show=\"workArea === 'engineering'\"", false);
     }
 
     public function test_full_4_stage_multi_component_generator_workflow_to_master_component(): void

@@ -161,6 +161,10 @@ class AdminSeeder extends Seeder
             'work-request.view',
         ]);
 
+        // Role: Kepala (Hak akses spesifik diberikan per-user via checklist matrix berdasarkan area kerja)
+        $roleKepala = Role::firstOrCreate(['name' => 'kepala', 'guard_name' => 'web']);
+        $roleKepala->syncPermissions([]);
+
         // Role: Staff (Hak akses spesifik diberikan per-user via checklist matrix berdasarkan area kerja)
         $roleStaff = Role::firstOrCreate(['name' => 'staff', 'guard_name' => 'web']);
         $roleStaff->syncPermissions([]);

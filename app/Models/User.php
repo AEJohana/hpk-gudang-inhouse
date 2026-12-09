@@ -100,6 +100,7 @@ class User extends Authenticatable
         return match($this->work_area) {
             'mesin_center' => 'Mesin Center',
             'material_handling' => 'Material Handling',
+            'engineering' => 'Engineering',
             'semua', 'global' => 'Seluruh Area',
             'gudang' => 'Gudang',
             default => 'Gudang',
@@ -161,18 +162,25 @@ class User extends Authenticatable
 
     public function isEngineering(): bool
     {
-        return $this->hasAnyRole(['engineering', 'qc', 'supervisor']);
+        return $this->work_area === 'engineering' || $this->hasAnyRole(['engineering', 'qc', 'supervisor']);
     }
 
     public function getRoleBadgeAttribute(): string
     {
         $roleName = $this->roles->first()->name ?? $this->role ?? 'staff';
-        
+        $areaShort = match($this->work_area) {
+            'mesin_center' => 'Mesin',
+            'material_handling' => 'MH',
+            'engineering' => 'Engineering',
+            default => 'Gudang',
+        };
+
         return match($roleName) {
             'admin_gudang', 'admin' => 'Admin',
             'supervisor' => 'Supervisor',
-            'staff' => 'Staff ' . ($this->work_area === 'mesin_center' ? 'Mesin' : ($this->work_area === 'material_handling' ? 'MH' : 'Gudang')),
-            'operator' => 'Operator ' . ($this->work_area === 'mesin_center' ? 'Mesin' : ($this->work_area === 'material_handling' ? 'MH' : 'Gudang')),
+            'kepala' => 'Kepala ' . $areaShort,
+            'staff' => 'Staff ' . $areaShort,
+            'operator' => 'Operator ' . $areaShort,
             'operator_mesin' => 'Operator Mesin',
             'operator_mh' => 'Operator Material Handling',
             'engineering' => 'Staff Engineering',
