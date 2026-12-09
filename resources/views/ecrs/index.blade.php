@@ -39,19 +39,19 @@
                 'search' => request('search'),
                 'revision_type' => $revisionTypeFilter !== 'all' ? $revisionTypeFilter : null,
             ]);
-            $isPendingActive = in_array($statusFilter, ['pending', 'submitted', 'reviewed_qc'], true);
+            $isPendingActive = in_array($statusFilter, ['pending', 'submitted'], true);
         @endphp
 
         {{-- 4 Kartu Indikator KPI Interaktif (Gaya Cetak Label QR) --}}
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {{-- Kartu 1: Menunggu Review --}}
+            {{-- Kartu 1: Menunggu Persetujuan --}}
             <a href="{{ route('ecrs.index', ['status' => 'pending'] + $baseQuery) }}"
                class="group relative overflow-hidden rounded-2xl p-5 bg-white border transition-all duration-200 shadow-xs hover:shadow-md {{ $isPendingActive ? 'border-amber-400 ring-2 ring-amber-400/30 bg-amber-50/20' : 'border-slate-200 hover:border-amber-300' }}">
                 <div class="flex items-center justify-between gap-3">
                     <div class="min-w-0">
                         <p class="text-xs font-bold uppercase tracking-wider text-amber-700 truncate">Menunggu Review</p>
                         <h3 class="text-3xl font-extrabold text-slate-900 mt-1">{{ number_format($summary['pending_count']) }}</h3>
-                        <p class="text-[11px] text-slate-500 mt-0.5 truncate">Menunggu review QC / approval</p>
+                        <p class="text-[11px] text-slate-500 mt-0.5 truncate">Menunggu persetujuan revisi part</p>
                     </div>
                     <div class="w-12 h-12 rounded-xl flex items-center justify-center shrink-0 transition-transform group-hover:scale-110 {{ $isPendingActive ? 'bg-amber-500 text-slate-950 shadow-sm' : 'bg-amber-100 text-amber-700' }}">
                         <i class="fa-solid fa-clock text-xl"></i>
@@ -168,9 +168,9 @@
                     <input type="hidden" name="status" value="{{ $statusFilter }}" data-default-value="{{ $statusFilter }}">
 
                     <select name="revision_type"
-                            class="w-full sm:w-40 py-1.5 px-3 text-xs rounded-xl lg:rounded-full border border-slate-200 bg-slate-50/80 hover:bg-slate-100/60 focus:bg-white focus:outline-hidden focus:border-[#0a2342] focus:ring-1 focus:ring-[#0a2342] text-slate-700 font-semibold transition cursor-pointer">
+                            class="w-full sm:w-44 py-1.5 px-3 text-xs rounded-xl lg:rounded-full border border-slate-200 bg-slate-50/80 hover:bg-slate-100/60 focus:bg-white focus:outline-hidden focus:border-[#0a2342] focus:ring-1 focus:ring-[#0a2342] text-slate-700 font-semibold transition cursor-pointer">
                         <option value="all" {{ $revisionTypeFilter === 'all' ? 'selected' : '' }}>Semua Jenis</option>
-                        <option value="spec_change" {{ $revisionTypeFilter === 'spec_change' ? 'selected' : '' }}>Ubah Spesifikasi</option>
+                        <option value="spec_change" {{ $revisionTypeFilter === 'spec_change' ? 'selected' : '' }}>Nama / Dimensi / CAD</option>
                         <option value="part_replacement" {{ $revisionTypeFilter === 'part_replacement' ? 'selected' : '' }}>Ganti Part</option>
                         <option value="discontinue" {{ $revisionTypeFilter === 'discontinue' ? 'selected' : '' }}>Discontinue</option>
                     </select>
@@ -236,8 +236,13 @@
                             @endphp
                             <tr class="hover:bg-slate-50/70 transition">
                                 <td class="py-2.5 px-3 whitespace-nowrap">
-                                    <span class="font-mono font-semibold text-purple-900 block">{{ $ecr->ecr_number }}</span>
-                                    <span class="text-[10px] text-slate-400">{{ $ecr->created_at?->format('d M Y') ?? '-' }}</span>
+                                    <div class="flex items-center gap-1.5">
+                                        <span class="font-mono font-semibold text-purple-900">{{ $ecr->ecr_number }}</span>
+                                        @if ($ecr->revision_code)
+                                            <span class="font-mono text-[9px] font-bold px-1.5 py-0.5 rounded bg-purple-100 text-purple-800">{{ $ecr->revision_code }}</span>
+                                        @endif
+                                    </div>
+                                    <span class="text-[10px] text-slate-400 block">{{ $ecr->created_at?->format('d M Y') ?? '-' }}</span>
                                 </td>
 
                                 <td class="py-2.5 px-3">
@@ -277,7 +282,7 @@
                                 <td class="py-2.5 px-3 text-right whitespace-nowrap">
                                     <a href="{{ route('ecrs.show', $ecr) }}"
                                        class="px-2.5 py-1 bg-slate-100 hover:bg-purple-50 hover:text-purple-700 text-slate-700 text-[11px] font-medium rounded-lg transition inline-flex items-center space-x-1">
-                                        <span>{{ in_array($ecr->status, ['submitted', 'reviewed_qc'], true) ? 'Review' : 'Detail' }}</span>
+                                        <span>{{ $ecr->status === 'submitted' ? 'Review' : 'Detail' }}</span>
                                         <i class="fa-solid fa-chevron-right text-[9px]"></i>
                                     </a>
                                 </td>
@@ -344,7 +349,7 @@
                         <span class="text-[10px] text-slate-400 truncate pr-2">Oleh: {{ $ecr->requestedBy?->name ?? 'User Dihapus' }}</span>
                         <a href="{{ route('ecrs.show', $ecr) }}"
                            class="px-2.5 py-1 bg-slate-100 hover:bg-purple-50 hover:text-purple-700 text-slate-700 font-medium text-[11px] rounded-lg transition shrink-0">
-                            {{ in_array($ecr->status, ['submitted', 'reviewed_qc'], true) ? 'Review' : 'Detail' }} &rarr;
+                            {{ $ecr->status === 'submitted' ? 'Review' : 'Detail' }} &rarr;
                         </a>
                     </div>
                 </div>

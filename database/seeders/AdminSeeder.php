@@ -94,7 +94,7 @@ class AdminSeeder extends Seeder
             'lokasi-rak.view', 'lokasi-rak.create', 'lokasi-rak.edit', 'lokasi-rak.delete',
             'master-komponen.view',
             'transaksi-komponen.view',
-            'ecr.view', 'ecr.approve',
+            'ecr.view', 'ecr.create', 'ecr.approve',
             'disposal.view', 'disposal.approve',
             'label-qr.view', 'label-qr.print',
             'cycle-count.view', 'cycle-count.approve',
@@ -141,7 +141,7 @@ class AdminSeeder extends Seeder
         $roleQC = Role::firstOrCreate(['name' => 'qc', 'guard_name' => 'web']);
         $roleQC->syncPermissions([
             'master-komponen.view',
-            'ecr.view', 'ecr.approve',
+            'ecr.view', 'ecr.create', 'ecr.approve',
             'disposal.view', 'disposal.approve',
             'work-request.view',
         ]);

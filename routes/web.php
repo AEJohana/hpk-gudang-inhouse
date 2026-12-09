@@ -82,8 +82,13 @@ Route::middleware(['auth', 'verified'])->group(function () {
     // 4. ECR (Engineering Change Request) - Revisi Komponen
     Route::middleware(['can:ecr.view'])->group(function () {
         Route::get('/ecrs', [EcrController::class, 'index'])->name('ecrs.index');
+        Route::get('/ecrs/component-impact/{component}', [EcrController::class, 'componentImpact'])->name('ecrs.component-impact');
         Route::get('/ecrs/create', [EcrController::class, 'create'])->middleware('can:ecr.create')->name('ecrs.create');
         Route::post('/ecrs', [EcrController::class, 'store'])->middleware('can:ecr.create')->name('ecrs.store');
+        Route::get('/ecrs/{ecr}/edit', [EcrController::class, 'edit'])->middleware('can:ecr.create')->name('ecrs.edit');
+        Route::put('/ecrs/{ecr}', [EcrController::class, 'update'])->middleware('can:ecr.create')->name('ecrs.update');
+        Route::delete('/ecrs/{ecr}', [EcrController::class, 'destroy'])->middleware('can:ecr.create')->name('ecrs.destroy');
+        Route::get('/ecrs/{ecr}/print', [EcrController::class, 'print'])->name('ecrs.print');
         Route::get('/ecrs/{ecr}', [EcrController::class, 'show'])->name('ecrs.show');
         Route::post('/ecrs/{ecr}/approve', [EcrController::class, 'approve'])->middleware('can:ecr.approve')->name('ecrs.approve');
         Route::post('/ecrs/{ecr}/reject', [EcrController::class, 'reject'])->middleware('can:ecr.approve')->name('ecrs.reject');

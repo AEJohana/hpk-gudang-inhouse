@@ -358,6 +358,7 @@ class UserController extends Controller
                     'transaksi-komponen.view', 'transaksi-komponen.create',
                     'lokasi-rak.view', 'lokasi-rak.create', 'lokasi-rak.edit', 'lokasi-rak.delete',
                     'label-qr.view', 'label-qr.create', 'label-qr.print',
+                    'ecr.view', 'ecr.create', 'ecr.approve',
                     'cycle-count.view', 'cycle-count.create',
                     'audit-log.view',
                     'work-request.view', 'work-request.create', 'work-request.print',
@@ -376,6 +377,7 @@ class UserController extends Controller
                 'gudang' => [
                     'master-komponen.view',
                     'transaksi-komponen.view', 'transaksi-komponen.create',
+                    'ecr.view', 'ecr.create',
                     'cycle-count.view', 'cycle-count.create',
                     'label-qr.view', 'label-qr.create', 'label-qr.print',
                     'work-request.view', 'work-request.create', 'work-request.print',

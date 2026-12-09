@@ -24,6 +24,8 @@ class Component extends Model
         'thickness_or_height_mm',
         'uom_id',
         'specification',
+        'current_revision',
+        'replaced_by_component_id',
         'minimum_stock',
         'maximum_stock',
         'default_location_id',
@@ -69,6 +71,11 @@ class Component extends Model
     public function ecrs(): HasMany
     {
         return $this->hasMany(Ecr::class);
+    }
+
+    public function replacedByComponent(): BelongsTo
+    {
+        return $this->belongsTo(Component::class, 'replaced_by_component_id');
     }
 
     public function workRequests(): HasMany

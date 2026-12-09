@@ -182,8 +182,11 @@ class ComponentController extends Controller
     public function show(Component $component)
     {
         $relations = ['defaultLocation', 'stockBalances.location'];
+        if (Schema::hasColumn('components', 'replaced_by_component_id')) {
+            $relations[] = 'replacedByComponent';
+        }
         if (Schema::hasTable('ecrs')) {
-            $relations[] = 'ecrs.requestedBy';
+            $relations['ecrs'] = fn ($q) => $q->latest('id')->with(['requestedBy', 'approvedBy']);
         }
         $component->load($relations);
 
@@ -280,13 +283,14 @@ class ComponentController extends Controller
 
     public function update(Request $request, Component $component)
     {
-        $validated = $request->validate([
-            'name' => 'required|string|max:255',
+        $user = auth()->user();
+        $isAdmin = $user && $user->hasRole('admin_gudang');
+        $isAdminTypoOverride = $isAdmin && $request->boolean('admin_typo_override');
+        $hasExistingPhoto = !empty($component->image_path);
+
+        $rules = [
             'category' => 'nullable|string',
             'uom' => 'required|string|max:20',
-            'length_mm' => 'nullable|string|max:100',
-            'width_or_diameter_mm' => 'nullable|string|max:100',
-            'thickness_or_height_mm' => 'nullable|string|max:100',
             'specification' => 'nullable|string',
             'minimum_stock' => 'nullable|integer|min:0',
             'default_location_id' => 'nullable|exists:locations,id',
@@ -294,25 +298,48 @@ class ComponentController extends Controller
             'default_slot_number' => 'nullable|string|max:15',
             'image' => 'nullable|file|mimes:jpg,jpeg,png,webp,svg,pdf|max:15360',
             'camera_snapshot' => 'nullable|string',
-        ], [
+            'admin_typo_override' => 'nullable|boolean',
+            'correction_reason' => 'nullable|string|max:500',
+        ];
+
+        if ($isAdminTypoOverride) {
+            $rules['name'] = 'required|string|max:255';
+            $rules['length_mm'] = 'nullable|string|max:100';
+            $rules['width_or_diameter_mm'] = 'nullable|string|max:100';
+            $rules['thickness_or_height_mm'] = 'nullable|string|max:100';
+            $rules['correction_reason'] = 'required|string|min:5|max:500';
+        } else {
+            $rules['name'] = 'nullable|string|max:255';
+            $rules['length_mm'] = 'nullable|string|max:100';
+            $rules['width_or_diameter_mm'] = 'nullable|string|max:100';
+            $rules['thickness_or_height_mm'] = 'nullable|string|max:100';
+        }
+
+        $validated = $request->validate($rules, [
             'name.required' => 'Nama lengkap komponen wajib diisi sesuai standar Engineering.',
+            'correction_reason.required' => 'Alasan koreksi data awal (typo) wajib diisi saat Mode Koreksi Admin aktif.',
+            'correction_reason.min' => 'Alasan koreksi data awal minimal 5 karakter.',
             'image.mimes' => 'Format file harus berupa gambar (JPG, PNG, WEBP, SVG) atau dokumen CAD (PDF).',
             'image.max' => 'Ukuran file gambar teknik / foto maksimal 15MB.',
         ]);
 
+        // Opsi 1A: Penggantian foto/CAD yang sudah ada dikontrol ECR, kecuali komponen belum punya foto atau Admin Typo Override
+        $canUpdatePhoto = !$hasExistingPhoto || $isAdminTypoOverride;
         $imagePath = $component->image_path;
         /** @var \App\Services\ComponentPhotoStorageService $storageService */
         $storageService = app(\App\Services\ComponentPhotoStorageService::class);
 
         $photoUpdated = false;
-        if ($request->hasFile('image')) {
-            $imagePath = $storageService->storeUploadedFile($request->file('image'), $component->part_number);
-            $photoUpdated = true;
-        } elseif (!empty($request->camera_snapshot)) {
-            $newPath = $storageService->storeBase64($request->camera_snapshot, $component->part_number);
-            if ($newPath) {
-                $imagePath = $newPath;
+        if ($canUpdatePhoto) {
+            if ($request->hasFile('image')) {
+                $imagePath = $storageService->storeUploadedFile($request->file('image'), $component->part_number);
                 $photoUpdated = true;
+            } elseif (!empty($request->camera_snapshot)) {
+                $newPath = $storageService->storeBase64($request->camera_snapshot, $component->part_number);
+                if ($newPath) {
+                    $imagePath = $newPath;
+                    $photoUpdated = true;
+                }
             }
         }
 
@@ -324,20 +351,35 @@ class ComponentController extends Controller
             ? $this->normalizeShelfAndSlot($validated['default_shelf_level'] ?? null, $validated['default_slot_number'] ?? null)
             : [null, null];
 
-        $component->update([
-            'name' => $validated['name'],
+        // Server-side enforcement Opsi 1A: field teknis hanya berubah via Admin Typo Override (selain ECR)
+        $updatePayload = [
             'category' => $validated['category'] ?? null,
             'uom' => $validated['uom'],
-            'length_mm' => $validated['length_mm'] ?? null,
-            'width_or_diameter_mm' => $validated['width_or_diameter_mm'] ?? null,
-            'thickness_or_height_mm' => $validated['thickness_or_height_mm'] ?? null,
             'specification' => $validated['specification'] ?? null,
             'minimum_stock' => $validated['minimum_stock'] ?? 0,
             'default_location_id' => $newLocationId,
             'default_shelf_level' => $shelfLevel,
             'default_slot_number' => $slotNumber,
             'image_path' => $imagePath,
-        ]);
+        ];
+
+        $typoChanges = [];
+        if ($isAdminTypoOverride) {
+            $techFields = [
+                'name' => $validated['name'],
+                'length_mm' => $validated['length_mm'] ?? null,
+                'width_or_diameter_mm' => $validated['width_or_diameter_mm'] ?? null,
+                'thickness_or_height_mm' => $validated['thickness_or_height_mm'] ?? null,
+            ];
+            foreach ($techFields as $field => $newVal) {
+                if ((string) ($component->{$field} ?? '') !== (string) ($newVal ?? '')) {
+                    $typoChanges[$field] = ['from' => $component->{$field}, 'to' => $newVal];
+                }
+                $updatePayload[$field] = $newVal;
+            }
+        }
+
+        $component->update($updatePayload);
 
         // Ensure updated_at always advances when photo is replaced (even if image_path string stays identical)
         if ($photoUpdated) {
@@ -425,6 +467,20 @@ class ComponentController extends Controller
                     'to_location' => $newFullCode,
                     'moved_qty' => $movedQty,
                     'source' => 'Edit Komponen',
+                ]
+            );
+        }
+
+        if ($isAdminTypoOverride) {
+            ActivityLogger::component(
+                'admin_typo_correction',
+                "Koreksi data awal (Admin) pada {$component->name} [{$component->part_number}]: " . trim((string) ($validated['correction_reason'] ?? '')),
+                $component,
+                [
+                    'part_number' => $component->part_number,
+                    'correction_reason' => trim((string) ($validated['correction_reason'] ?? '')),
+                    'changes' => $typoChanges,
+                    'photo_updated' => $photoUpdated,
                 ]
             );
         }

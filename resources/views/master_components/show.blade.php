@@ -23,8 +23,11 @@
                     </a>
                 </div>
                 <div>
-                    <div class="flex items-center space-x-2">
+                    <div class="flex items-center flex-wrap gap-2">
                         <span class="font-mono text-xs font-bold text-amber-900 bg-amber-200 px-2 py-0.5 rounded">{{ $componentItem->part_number }}</span>
+                        @if (!empty($componentItem->current_revision))
+                            <span class="font-mono text-[11px] font-bold text-purple-900 bg-purple-100 border border-purple-200 px-2 py-0.5 rounded">{{ $componentItem->current_revision }}</span>
+                        @endif
                         <span class="text-xs px-2 py-0.5 rounded font-medium bg-slate-100 text-slate-700">{{ $componentItem->category_label }}</span>
                     </div>
                     <h2 class="font-bold text-xl text-slate-900 leading-tight mt-1">
@@ -55,6 +58,25 @@
     </x-slot>
 
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+        @if ($componentItem->relationLoaded('replacedByComponent') && $componentItem->replacedByComponent)
+            <div class="p-4 bg-purple-50 border border-purple-200 rounded-2xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shadow-xs">
+                <div class="flex items-center space-x-3">
+                    <div class="w-9 h-9 rounded-xl bg-purple-600 text-white flex items-center justify-center shrink-0">
+                        <i class="fa-solid fa-arrows-rotate text-sm"></i>
+                    </div>
+                    <div>
+                        <h4 class="text-xs font-bold text-purple-950 uppercase tracking-wider">Komponen Memiliki Part Pengganti Resmi (ECR)</h4>
+                        <p class="text-[11px] text-purple-800 mt-0.5">
+                            Digantikan oleh: <strong class="font-mono">{{ $componentItem->replacedByComponent->part_number }}</strong> — {{ $componentItem->replacedByComponent->name }}
+                        </p>
+                    </div>
+                </div>
+                <a href="{{ route('components.show', $componentItem->replacedByComponent) }}" class="px-3 py-1.5 bg-purple-700 hover:bg-purple-800 text-white text-xs font-semibold rounded-xl transition whitespace-nowrap self-start sm:self-auto">
+                    Buka Part Pengganti &rarr;
+                </a>
+            </div>
+        @endif
 
         @if (!$componentItem->default_location_id)
             <!-- Urgent Putaway Alert Banner -->
@@ -536,9 +558,12 @@
                             @foreach ($ecrsList as $ecr)
                                 <div class="p-4 hover:bg-slate-50/60 transition flex items-center justify-between">
                                     <div>
-                                        <div class="flex items-center space-x-2">
+                                        <div class="flex items-center flex-wrap gap-1.5">
                                             <span class="font-mono font-bold text-purple-900">{{ $ecr->ecr_number }}</span>
-                                            <span class="px-2 py-0.5 rounded text-[10px] font-semibold border {{ $ecr->status_badge['class'] }}">
+                                            @if ($ecr->revision_code)
+                                                <span class="font-mono text-[10px] font-bold text-purple-800 bg-purple-100 px-1.5 py-0.5 rounded">{{ $ecr->revision_code }}</span>
+                                            @endif
+                                            <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold border {{ $ecr->status_badge['class'] }}">
                                                 {{ $ecr->status_badge['label'] }}
                                             </span>
                                         </div>
