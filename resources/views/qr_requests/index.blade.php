@@ -189,7 +189,7 @@
                             @endcan
                             <div>
                                 <span class="font-mono font-bold text-cyan-900 text-xs block">{{ $qr->request_number }}</span>
-                                <span class="text-[10px] text-slate-400 font-medium">{{ $qr->created_at->format('d M Y') }}</span>
+                                <span class="text-[10px] text-slate-400 font-medium">{{ $qr->created_at?->format('d M Y') ?? '-' }}</span>
                             </div>
                         </div>
                         <span class="inline-flex items-center px-2 py-0.5 rounded-lg text-[10px] font-bold border {{ $qr->status_badge['class'] }}">
@@ -220,7 +220,7 @@
                     </div>
 
                     <div class="flex items-center justify-between pt-2 border-t border-slate-100 text-xs gap-2">
-                        <span class="text-[10px] text-slate-400 truncate">Oleh: {{ $qr->requestedBy->name }}</span>
+                        <span class="text-[10px] text-slate-400 truncate">Oleh: {{ $qr->requestedBy?->name ?? 'User Dihapus' }}</span>
                         @can('label-qr.print')
                         <div class="flex items-center space-x-1.5 flex-shrink-0">
                             <a href="{{ route('qr-requests.print-thermal', $qr) }}" target="_blank" class="px-2.5 py-1.5 bg-[#0a2342] hover:bg-slate-800 text-white font-semibold text-xs rounded-xl shadow-xs transition inline-flex items-center">
@@ -285,7 +285,7 @@
 
                             <td class="py-3 px-3 whitespace-nowrap">
                                 <span class="font-mono font-bold text-cyan-900 block text-xs">{{ $qr->request_number }}</span>
-                                <span class="text-[10px] text-slate-400 font-medium">{{ $qr->created_at->format('d M Y') }}</span>
+                                <span class="text-[10px] text-slate-400 font-medium">{{ $qr->created_at?->format('d M Y') ?? '-' }}</span>
                             </td>
 
                             <td class="py-3 px-3">
@@ -320,7 +320,7 @@
                                 <span class="inline-flex items-center px-2.5 py-0.5 rounded-lg text-[10px] font-bold border {{ $qr->status_badge['class'] }}">
                                     {{ $qr->status_badge['label'] }}
                                 </span>
-                                <span class="text-[10px] text-slate-400 block mt-0.5">Oleh: {{ $qr->requestedBy->name }}</span>
+                                <span class="text-[10px] text-slate-400 block mt-0.5">Oleh: {{ $qr->requestedBy?->name ?? 'User Dihapus' }}</span>
                             </td>
 
                             <td class="py-3 px-3 text-right whitespace-nowrap">

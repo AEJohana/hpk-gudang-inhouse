@@ -55,7 +55,7 @@
             <div>
                 <span class="text-[10px] uppercase font-bold text-slate-400">Sasaran Opname:</span>
                 <h3 class="font-bold text-base text-slate-900">ZONA {{ $cycleCount->zone_target }} - Gudang HPK Karoseri</h3>
-                <p class="text-xs text-slate-500 mt-0.5">Petugas Hitung: <strong>{{ $cycleCount->conductedBy->name }}</strong> &bull; Tgl: {{ $cycleCount->count_date->format('d M Y') }}</p>
+                <p class="text-xs text-slate-500 mt-0.5">Petugas Hitung: <strong>{{ $cycleCount->conductedBy?->name ?? 'User Dihapus' }}</strong> &bull; Tgl: {{ $cycleCount->count_date->format('d M Y') }}</p>
             </div>
             <div class="flex items-center space-x-3 text-xs">
                 <div class="px-3 py-1.5 bg-slate-50 rounded-xl border border-slate-200 text-center">

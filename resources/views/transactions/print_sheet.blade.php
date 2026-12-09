@@ -143,7 +143,7 @@
                             </div>
                             <div class="min-w-0">
                                 <span class="text-slate-400 block uppercase font-semibold text-[8px] tracking-wider">Petugas Gudang</span>
-                                <span class="font-bold text-slate-900 block truncate">{{ $tx->user->name }}</span>
+                                <span class="font-bold text-slate-900 block truncate">{{ $tx->user?->name ?? 'User Dihapus' }}</span>
                             </div>
                         </div>
 
@@ -242,13 +242,13 @@
                                 <div>
                                     <p class="font-semibold text-slate-700">Diterima Oleh (Gudang):</p>
                                     <div class="h-10"></div>
-                                    <p class="font-bold text-slate-900 border-b border-slate-400 pb-0.5 w-36 mx-auto truncate">{{ $tx->user->name }}</p>
+                                    <p class="font-bold text-slate-900 border-b border-slate-400 pb-0.5 w-36 mx-auto truncate">{{ $tx->user?->name ?? 'User Dihapus' }}</p>
                                 </div>
                             @elseif ($tx->type === 'outbound')
                                 <div>
                                     <p class="font-semibold text-slate-700">Dikeluarkan Oleh (Gudang):</p>
                                     <div class="h-10"></div>
-                                    <p class="font-bold text-slate-900 border-b border-slate-400 pb-0.5 w-36 mx-auto truncate">{{ $tx->user->name }}</p>
+                                    <p class="font-bold text-slate-900 border-b border-slate-400 pb-0.5 w-36 mx-auto truncate">{{ $tx->user?->name ?? 'User Dihapus' }}</p>
                                 </div>
                                 <div>
                                     <p class="font-semibold text-slate-700">Diterima Oleh (Lini / User):</p>
@@ -261,7 +261,7 @@
                                 <div>
                                     <p class="font-semibold text-slate-700">Dipindahkan Oleh:</p>
                                     <div class="h-10"></div>
-                                    <p class="font-bold text-slate-900 border-b border-slate-400 pb-0.5 w-36 mx-auto truncate">{{ $tx->user->name }}</p>
+                                    <p class="font-bold text-slate-900 border-b border-slate-400 pb-0.5 w-36 mx-auto truncate">{{ $tx->user?->name ?? 'User Dihapus' }}</p>
                                 </div>
                                 <div>
                                     <p class="font-semibold text-slate-700">Diverifikasi Oleh (Gudang):</p>
@@ -281,7 +281,7 @@
                                 <div>
                                     <p class="font-semibold text-slate-700">Diterima Kembali (Gudang):</p>
                                     <div class="h-10"></div>
-                                    <p class="font-bold text-slate-900 border-b border-slate-400 pb-0.5 w-36 mx-auto truncate">{{ $tx->user->name }}</p>
+                                    <p class="font-bold text-slate-900 border-b border-slate-400 pb-0.5 w-36 mx-auto truncate">{{ $tx->user?->name ?? 'User Dihapus' }}</p>
                                 </div>
                             @endif
                         </div>

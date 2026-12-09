@@ -160,7 +160,7 @@
                     <div class="flex items-center justify-between pt-2 border-t border-slate-100 text-xs">
                         <div>
                             <span class="text-[10px] text-slate-400 block">Petugas:</span>
-                            <span class="font-semibold text-slate-700 text-[11px]">{{ $tx->user->name }}</span>
+                            <span class="font-semibold text-slate-700 text-[11px]">{{ $tx->user?->name ?? 'User Dihapus' }}</span>
                         </div>
                         <a href="{{ route('transactions.show', $tx) }}" class="px-3.5 py-1.5 bg-[#0a2342] text-white text-xs font-bold rounded-lg flex items-center">
                             Detail Slip <i class="fa-solid fa-arrow-right ms-1 text-[10px]"></i>
@@ -256,8 +256,8 @@
 
                             <!-- User -->
                             <td class="py-4 px-4">
-                                <span class="font-semibold text-slate-800 block">{{ $tx->user->name }}</span>
-                                <span class="text-[10px] text-teal-700 font-medium">{{ $tx->user->role_badge }}</span>
+                                <span class="font-semibold text-slate-800 block">{{ $tx->user?->name ?? 'User Dihapus' }}</span>
+                                <span class="text-[10px] text-teal-700 font-medium">{{ $tx->user?->role_badge ?? '-' }}</span>
                             </td>
 
                             <!-- Actions -->

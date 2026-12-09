@@ -120,7 +120,7 @@ class QrRequestController extends Controller
                     'print_qty' => $item['print_qty'],
                     'notes' => $item['notes'] ?? null,
                     'status' => 'pending',
-                    'requested_by' => auth()->id() ?: 1,
+                    'requested_by' => auth()->id(),
                 ]);
 
                 ActivityLogger::qr(
@@ -145,6 +145,11 @@ class QrRequestController extends Controller
     public function printThermal(QrRequest $qrRequest)
     {
         $qrRequest->load(['component.defaultLocation']);
+        if (!$qrRequest->component) {
+            return redirect()->route('qr-requests.index')
+                ->with('error', "Data komponen untuk tiket {$qrRequest->request_number} tidak ditemukan.");
+        }
+
         $qrRequest->update([
             'status' => 'printed',
             'printed_at' => now(),

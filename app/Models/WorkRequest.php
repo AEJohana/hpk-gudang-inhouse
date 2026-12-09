@@ -63,12 +63,12 @@ class WorkRequest extends Model
 
     public function requestedBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'requested_by_user_id');
+        return $this->belongsTo(User::class, 'requested_by_user_id')->withTrashed();
     }
 
     public function receivedBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'received_by_user_id');
+        return $this->belongsTo(User::class, 'received_by_user_id')->withTrashed();
     }
 
     /**

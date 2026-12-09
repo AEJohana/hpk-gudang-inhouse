@@ -78,7 +78,7 @@
                 </div>
                 <div class="min-w-0">
                     <span class="text-slate-400 block uppercase font-semibold text-[10px] tracking-wider">Petugas Gudang</span>
-                    <span class="font-bold text-slate-900 mt-0.5 block truncate">{{ $transaction->user->name }}</span>
+                    <span class="font-bold text-slate-900 mt-0.5 block truncate">{{ $transaction->user?->name ?? 'User Dihapus' }}</span>
                 </div>
             </div>
 
@@ -248,7 +248,7 @@
                     <div class="p-3 bg-slate-50/80 sm:bg-transparent print:bg-transparent rounded-xl sm:rounded-none print:rounded-none border sm:border-0 print:border-0 border-slate-200">
                         <p class="font-semibold text-slate-700">Diterima Oleh (Gudang):</p>
                         <div class="h-12 sm:h-16 print:h-14"></div>
-                        <p class="font-bold text-slate-900 border-b border-slate-400 pb-1 w-40 sm:w-48 mx-auto truncate">{{ $transaction->user->name }}</p>
+                        <p class="font-bold text-slate-900 border-b border-slate-400 pb-1 w-40 sm:w-48 mx-auto truncate">{{ $transaction->user?->name ?? 'User Dihapus' }}</p>
                     </div>
                 @elseif (($transaction->type ?? '') === 'outbound')
                     <div class="p-3 bg-slate-50/80 sm:bg-transparent print:bg-transparent rounded-xl sm:rounded-none print:rounded-none border sm:border-0 print:border-0 border-slate-200">
@@ -261,13 +261,13 @@
                     <div class="p-3 bg-slate-50/80 sm:bg-transparent print:bg-transparent rounded-xl sm:rounded-none print:rounded-none border sm:border-0 print:border-0 border-slate-200">
                         <p class="font-semibold text-slate-700">Diterima Oleh (Gudang):</p>
                         <div class="h-12 sm:h-16 print:h-14"></div>
-                        <p class="font-bold text-slate-900 border-b border-slate-400 pb-1 w-40 sm:w-48 mx-auto truncate">{{ $transaction->user->name }}</p>
+                        <p class="font-bold text-slate-900 border-b border-slate-400 pb-1 w-40 sm:w-48 mx-auto truncate">{{ $transaction->user?->name ?? 'User Dihapus' }}</p>
                     </div>
                 @elseif ($transaction->type === 'outbound')
                     <div class="p-3 bg-slate-50/80 sm:bg-transparent print:bg-transparent rounded-xl sm:rounded-none print:rounded-none border sm:border-0 print:border-0 border-slate-200">
                         <p class="font-semibold text-slate-700">Dikeluarkan Oleh (Gudang):</p>
                         <div class="h-12 sm:h-16 print:h-14"></div>
-                        <p class="font-bold text-slate-900 border-b border-slate-400 pb-1 w-40 sm:w-48 mx-auto truncate">{{ $transaction->user->name }}</p>
+                        <p class="font-bold text-slate-900 border-b border-slate-400 pb-1 w-40 sm:w-48 mx-auto truncate">{{ $transaction->user?->name ?? 'User Dihapus' }}</p>
                     </div>
                     <div class="p-3 bg-slate-50/80 sm:bg-transparent print:bg-transparent rounded-xl sm:rounded-none print:rounded-none border sm:border-0 print:border-0 border-slate-200">
                         <p class="font-semibold text-slate-700">Diterima Oleh (Lini / User):</p>
@@ -280,7 +280,7 @@
                     <div class="p-3 bg-slate-50/80 sm:bg-transparent print:bg-transparent rounded-xl sm:rounded-none print:rounded-none border sm:border-0 print:border-0 border-slate-200">
                         <p class="font-semibold text-slate-700">Dipindahkan Oleh:</p>
                         <div class="h-12 sm:h-16 print:h-14"></div>
-                        <p class="font-bold text-slate-900 border-b border-slate-400 pb-1 w-40 sm:w-48 mx-auto truncate">{{ $transaction->user->name }}</p>
+                        <p class="font-bold text-slate-900 border-b border-slate-400 pb-1 w-40 sm:w-48 mx-auto truncate">{{ $transaction->user?->name ?? 'User Dihapus' }}</p>
                     </div>
                     <div class="p-3 bg-slate-50/80 sm:bg-transparent print:bg-transparent rounded-xl sm:rounded-none print:rounded-none border sm:border-0 print:border-0 border-slate-200">
                         <p class="font-semibold text-slate-700">Diverifikasi Oleh (Gudang):</p>
@@ -300,7 +300,7 @@
                     <div class="p-3 bg-slate-50/80 sm:bg-transparent print:bg-transparent rounded-xl sm:rounded-none print:rounded-none border sm:border-0 print:border-0 border-slate-200">
                         <p class="font-semibold text-slate-700">Diterima Kembali (Gudang):</p>
                         <div class="h-12 sm:h-16 print:h-14"></div>
-                        <p class="font-bold text-slate-900 border-b border-slate-400 pb-1 w-40 sm:w-48 mx-auto truncate">{{ $transaction->user->name }}</p>
+                        <p class="font-bold text-slate-900 border-b border-slate-400 pb-1 w-40 sm:w-48 mx-auto truncate">{{ $transaction->user?->name ?? 'User Dihapus' }}</p>
                     </div>
                 @endif
             </div>

@@ -21,17 +21,47 @@ class DisposalController extends Controller
     {
         $query = Disposal::with(['requestedBy', 'approvedBy', 'items.component']);
 
-        if ($request->filled('status')) {
-            $query->where('status', $request->status);
+        $statusFilter = $request->get('status', 'all');
+        if ($statusFilter === 'pending') {
+            $query->whereIn('status', ['submitted', 'approved_qc']);
+        } elseif (in_array($statusFilter, ['submitted', 'approved_qc', 'approved_manager', 'completed', 'rejected'], true)) {
+            $query->where('status', $statusFilter);
         }
 
-        if ($request->filled('type')) {
-            $query->where('disposal_type', $request->type);
+        $typeFilter = $request->get('type', 'all');
+        if (in_array($typeFilter, ['scrap_iron', 'damaged_part', 'expired_chemical', 'obsolete'], true)) {
+            $query->where('disposal_type', $typeFilter);
+        }
+
+        if ($request->filled('search')) {
+            $s = trim((string) $request->search);
+            $query->where(function ($q) use ($s) {
+                $q->where('disposal_number', 'like', "%{$s}%")
+                  ->orWhere('reason', 'like', "%{$s}%")
+                  ->orWhereHas('items.component', function ($compQuery) use ($s) {
+                      $compQuery->where('part_number', 'like', "%{$s}%")
+                                ->orWhere('name', 'like', "%{$s}%");
+                  });
+            });
         }
 
         $disposals = $query->latest()->paginate($this->resolvePerPage($request, 15))->withQueryString();
 
-        return view('disposals.index', compact('disposals'));
+        // Single aggregate query untuk efisiensi KPI summary cards
+        $statusCounts = Disposal::selectRaw('status, COUNT(*) as total')
+            ->groupBy('status')
+            ->pluck('total', 'status');
+
+        $summary = [
+            'pending_count' => (int) ($statusCounts['submitted'] ?? 0) + (int) ($statusCounts['approved_qc'] ?? 0),
+            'approved_count' => (int) ($statusCounts['approved_manager'] ?? 0),
+            'completed_count' => (int) ($statusCounts['completed'] ?? 0),
+            'rejected_count' => (int) ($statusCounts['rejected'] ?? 0),
+            'total_count' => (int) $statusCounts->sum(),
+        ];
+
+        return view('disposals.index', compact('disposals', 'summary', 'statusFilter', 'typeFilter'))
+            ->fragmentIf($request->boolean('_live'), 'results');
     }
 
     public function create(Request $request)

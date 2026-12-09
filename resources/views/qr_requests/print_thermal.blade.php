@@ -137,15 +137,15 @@
 
             <div class="content">
                 <div class="qr-box">
-                    {!! $qrRequest->component->qr_code_svg !!}
+                    {!! $qrRequest->component?->qr_code_svg ?? '' !!}
                 </div>
                 <div class="info-box">
-                    <div class="part-num">{{ $qrRequest->component->part_number }}</div>
-                    <div class="part-name">{{ $qrRequest->component->name }}</div>
+                    <div class="part-num">{{ $qrRequest->component?->part_number ?? '-' }}</div>
+                    <div class="part-name">{{ $qrRequest->component?->name ?? 'Komponen' }}</div>
                     <div style="margin-top: 0.5mm;">
-                        <span class="rack-badge">RAK: {{ $qrRequest->component->default_full_location_code !== '-' ? $qrRequest->component->default_full_location_code : ($qrRequest->component->defaultLocation ? $qrRequest->component->defaultLocation->full_location_code : 'Gudang HPK') }}</span>
+                        <span class="rack-badge">RAK: {{ ($qrRequest->component?->default_full_location_code && $qrRequest->component->default_full_location_code !== '-') ? $qrRequest->component->default_full_location_code : ($qrRequest->component?->defaultLocation?->full_location_code ?? 'Gudang HPK') }}</span>
                     </div>
-                    <div style="font-size: 5.5pt; color: #444; margin-top: 0.5mm;">Satuan: <strong>{{ $qrRequest->component->uom }}</strong></div>
+                    <div style="font-size: 5.5pt; color: #444; margin-top: 0.5mm;">Satuan: <strong>{{ $qrRequest->component?->uom ?? '-' }}</strong></div>
                 </div>
             </div>
 

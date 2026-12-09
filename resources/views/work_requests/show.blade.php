@@ -38,7 +38,7 @@
                     <p class="text-xs text-slate-500 mt-0.5">
                         <span class="font-semibold text-slate-700">{{ $workRequest->dept_pengaju ?: 'Gudang' }}</span> &rarr; 
                         <span class="font-semibold text-slate-700">{{ $workRequest->dept_penerima ?: 'Mesin Shop' }}</span> &bull; 
-                        Pemohon: <span class="font-semibold text-slate-700">{{ $workRequest->requestedBy->name }}</span> &bull; 
+                        Pemohon: <span class="font-semibold text-slate-700">{{ $workRequest->requestedBy?->name ?? 'User Dihapus' }}</span> &bull; 
                         Tgl: {{ $workRequest->created_at->format('d M Y, H:i') }}
                         @if($workRequest->due_date)
                             &bull; Target: <span class="font-bold text-amber-800">{{ $workRequest->due_date->format('d M Y') }}</span>

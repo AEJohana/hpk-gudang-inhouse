@@ -33,7 +33,7 @@ class QrRequest extends Model
 
     public function requestedBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'requested_by');
+        return $this->belongsTo(User::class, 'requested_by')->withTrashed();
     }
 
     public function getStatusBadgeAttribute(): array

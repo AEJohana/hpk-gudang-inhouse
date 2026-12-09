@@ -29,12 +29,12 @@ class CycleCount extends Model
 
     public function conductedBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'conducted_by');
+        return $this->belongsTo(User::class, 'conducted_by')->withTrashed();
     }
 
     public function approvedBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'approved_by');
+        return $this->belongsTo(User::class, 'approved_by')->withTrashed();
     }
 
     public function items(): HasMany

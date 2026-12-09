@@ -16,17 +16,46 @@ class CycleCountController extends Controller
     {
         $query = CycleCount::with(['conductedBy', 'approvedBy', 'items']);
 
-        if ($request->filled('zone')) {
-            $query->where('zone_target', $request->zone);
+        $statusFilter = $request->get('status', 'all');
+        if (in_array($statusFilter, ['in_progress', 'pending_review', 'reconciled'], true)) {
+            $query->where('status', $statusFilter);
         }
 
-        if ($request->filled('status')) {
-            $query->where('status', $request->status);
+        $zoneFilter = $request->get('zone', 'all');
+        if ($zoneFilter !== '' && $zoneFilter !== 'all') {
+            $query->where('zone_target', $zoneFilter);
+        }
+
+        if ($request->filled('search')) {
+            $s = trim((string) $request->search);
+            $query->where(function ($q) use ($s) {
+                $q->where('count_number', 'like', "%{$s}%")
+                  ->orWhere('zone_target', 'like', "%{$s}%")
+                  ->orWhere('notes', 'like', "%{$s}%")
+                  ->orWhereHas('conductedBy', function ($userQuery) use ($s) {
+                      $userQuery->where('name', 'like', "%{$s}%");
+                  });
+            });
         }
 
         $cycleCounts = $query->latest()->paginate($this->resolvePerPage($request, 15))->withQueryString();
 
-        return view('cycle_counts.index', compact('cycleCounts'));
+        // Single aggregate query untuk efisiensi KPI summary cards
+        $statusCounts = CycleCount::selectRaw('status, COUNT(*) as total')
+            ->groupBy('status')
+            ->pluck('total', 'status');
+
+        $summary = [
+            'in_progress_count' => (int) ($statusCounts['in_progress'] ?? 0),
+            'pending_review_count' => (int) ($statusCounts['pending_review'] ?? 0),
+            'reconciled_count' => (int) ($statusCounts['reconciled'] ?? 0),
+            'total_count' => (int) $statusCounts->sum(),
+        ];
+
+        $zones = $this->resolveAvailableZones();
+
+        return view('cycle_counts.index', compact('cycleCounts', 'summary', 'statusFilter', 'zoneFilter', 'zones'))
+            ->fragmentIf($request->boolean('_live'), 'results');
     }
 
     public function create()

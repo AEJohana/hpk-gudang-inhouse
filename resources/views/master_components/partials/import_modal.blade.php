@@ -13,7 +13,9 @@
          x-transition:leave="ease-in duration-200"
          x-transition:leave-start="opacity-100"
          x-transition:leave-end="opacity-0"
+         style="display: none;"
          class="fixed inset-0 bg-slate-950/60 backdrop-blur-xs transition-opacity"
+         :class="{ 'pointer-events-none': !isOpen }"
          @click="if(!isProcessing) closeModal()">
     </div>
 
@@ -25,8 +27,9 @@
          x-transition:leave="ease-in duration-200"
          x-transition:leave-start="opacity-100 translate-y-0 sm:scale-100"
          x-transition:leave-end="opacity-0 translate-y-4 sm:translate-y-0 sm:scale-95"
+         style="display: none;"
          class="fixed inset-0 z-10 overflow-y-auto flex items-center justify-center p-3 sm:p-6"
-         :class="{ 'pointer-events-none': isProcessing }">
+         :class="{ 'pointer-events-none': !isOpen || isProcessing }">
 
         <div class="relative bg-white rounded-3xl shadow-2xl border border-slate-200/80 w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden text-left pointer-events-auto">
 
@@ -353,7 +356,8 @@
                                         </tr>
                                     </template>
                                 </tbody>
-                            </table>
+                                </table>
+                            </div>
                         </div>
                     </div>
 
@@ -478,39 +482,41 @@
 
         </div>
     </div>
-</div>
-</div>
 
-{{-- POP-UP ERROR MODAL (Fail-Fast NAS / Batas Impor / Validasi Kritis) --}}
-<div x-show="errorPopup.show"
-     x-cloak
-     class="fixed inset-0 z-[10050] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs"
-     x-transition:enter="ease-out duration-200"
-     x-transition:enter-start="opacity-0"
-     x-transition:enter-end="opacity-100"
-     x-transition:leave="ease-in duration-150"
-     x-transition:leave-start="opacity-100"
-     x-transition:leave-end="opacity-0">
-    <div class="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-rose-200 overflow-hidden" @click.stop>
-        <div class="p-6 text-center space-y-3">
-            <div class="w-14 h-14 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center mx-auto text-2xl">
-                <i class="fa-solid fa-triangle-exclamation"></i>
+    {{-- POP-UP ERROR MODAL (Fail-Fast NAS / Batas Impor / Validasi Kritis) --}}
+    <div x-show="errorPopup.show"
+         x-cloak
+         style="display: none;"
+         @click="errorPopup.show = false"
+         :class="{ 'pointer-events-none': !errorPopup.show }"
+         class="fixed inset-0 z-[10050] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs"
+         x-transition:enter="ease-out duration-200"
+         x-transition:enter-start="opacity-0"
+         x-transition:enter-end="opacity-100"
+         x-transition:leave="ease-in duration-150"
+         x-transition:leave-start="opacity-100"
+         x-transition:leave-end="opacity-0">
+        <div class="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-rose-200 overflow-hidden" @click.stop>
+            <div class="p-6 text-center space-y-3">
+                <div class="w-14 h-14 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center mx-auto text-2xl">
+                    <i class="fa-solid fa-triangle-exclamation"></i>
+                </div>
+                <h4 class="text-lg font-extrabold text-slate-900" x-text="errorPopup.title || 'Proses Impor Dibatalkan'"></h4>
+                <p class="text-xs text-slate-600 leading-relaxed" x-text="errorPopup.message"></p>
             </div>
-            <h4 class="text-lg font-extrabold text-slate-900" x-text="errorPopup.title || 'Proses Impor Dibatalkan'"></h4>
-            <p class="text-xs text-slate-600 leading-relaxed" x-text="errorPopup.message"></p>
-        </div>
-        <div class="px-6 py-4 bg-slate-50 border-t border-slate-100 flex justify-center">
-            <button type="button"
-                    @click="errorPopup.show = false"
-                    class="px-5 py-2.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl shadow-xs transition">
-                Tutup &amp; Periksa Kembali
-            </button>
+            <div class="px-6 py-4 bg-slate-50 border-t border-slate-100 flex justify-center">
+                <button type="button"
+                        @click="errorPopup.show = false"
+                        class="px-5 py-2.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl shadow-xs transition cursor-pointer">
+                    Tutup &amp; Periksa Kembali
+                </button>
+            </div>
         </div>
     </div>
 </div>
 
 <script>
-function componentImportModal() {
+window.componentImportModal = function () {
     return {
         isOpen: false,
         step: 1,
@@ -563,6 +569,10 @@ function componentImportModal() {
         },
 
         closeModal() {
+            if (this.errorPopup.show) {
+                this.errorPopup.show = false;
+                return;
+            }
             if (this.isProcessing) return;
             this.isOpen = false;
         },
@@ -674,5 +684,5 @@ function componentImportModal() {
             window.location.reload();
         }
     };
-}
+};
 </script>

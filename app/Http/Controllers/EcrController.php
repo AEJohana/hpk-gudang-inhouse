@@ -13,22 +13,47 @@ class EcrController extends Controller
     {
         $query = Ecr::with(['component', 'requestedBy', 'approvedBy']);
 
-        if ($request->filled('status')) {
-            $query->where('status', $request->status);
+        $statusFilter = $request->get('status', 'all');
+        if ($statusFilter === 'pending') {
+            $query->whereIn('status', ['submitted', 'reviewed_qc']);
+        } elseif (in_array($statusFilter, ['submitted', 'reviewed_qc', 'approved', 'rejected'], true)) {
+            $query->where('status', $statusFilter);
+        }
+
+        $revisionTypeFilter = $request->get('revision_type', 'all');
+        if (in_array($revisionTypeFilter, ['spec_change', 'part_replacement', 'discontinue'], true)) {
+            $query->where('revision_type', $revisionTypeFilter);
         }
 
         if ($request->filled('search')) {
-            $s = $request->search;
+            $s = trim((string) $request->search);
             $query->where(function ($q) use ($s) {
                 $q->where('ecr_number', 'like', "%{$s}%")
                   ->orWhere('title', 'like', "%{$s}%")
-                  ->orWhere('reason', 'like', "%{$s}%");
+                  ->orWhere('reason', 'like', "%{$s}%")
+                  ->orWhereHas('component', function ($compQuery) use ($s) {
+                      $compQuery->where('part_number', 'like', "%{$s}%")
+                                ->orWhere('name', 'like', "%{$s}%");
+                  });
             });
         }
 
         $ecrs = $query->latest()->paginate($this->resolvePerPage($request, 15))->withQueryString();
 
-        return view('ecrs.index', compact('ecrs'));
+        // Single aggregate query untuk efisiensi KPI summary cards
+        $statusCounts = Ecr::selectRaw('status, COUNT(*) as total')
+            ->groupBy('status')
+            ->pluck('total', 'status');
+
+        $summary = [
+            'pending_count' => (int) ($statusCounts['submitted'] ?? 0) + (int) ($statusCounts['reviewed_qc'] ?? 0),
+            'approved_count' => (int) ($statusCounts['approved'] ?? 0),
+            'rejected_count' => (int) ($statusCounts['rejected'] ?? 0),
+            'total_count' => (int) $statusCounts->sum(),
+        ];
+
+        return view('ecrs.index', compact('ecrs', 'summary', 'statusFilter', 'revisionTypeFilter'))
+            ->fragmentIf($request->boolean('_live'), 'results');
     }
 
     public function create(Request $request)
