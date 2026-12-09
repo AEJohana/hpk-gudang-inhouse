@@ -59,6 +59,13 @@ class PermissionMatrixIntegrityTest extends TestCase
         'cycle-count.create',
         'cycle-count.approve',
 
+        // Generator Komponen - Demo Mode (5)
+        'generator-komponen.view',
+        'generator-komponen.create',
+        'generator-komponen.verify',
+        'generator-komponen.approve',
+        'generator-komponen.finalize',
+
         // Log Aktivitas & Audit (1)
         'audit-log.view',
     ];
@@ -113,9 +120,9 @@ class PermissionMatrixIntegrityTest extends TestCase
         }
     }
 
-    public function test_tailored_permissions_count_is_exactly_32(): void
+    public function test_tailored_permissions_count_is_exactly_37(): void
     {
-        $this->assertCount(32, $this->tailoredPermissions);
+        $this->assertCount(37, $this->tailoredPermissions);
     }
 
     public function test_no_ghost_permissions_in_tailored_list(): void

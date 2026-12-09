@@ -1,0 +1,415 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Http\Controllers\Admin\UserController;
+use App\Models\Component;
+use App\Models\ComponentGeneratorBatch;
+use App\Models\Department;
+use App\Models\Location;
+use App\Models\User;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Spatie\Permission\Models\Permission;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+class ComponentGeneratorWorkflowTest extends TestCase
+{
+    protected User $admin;
+    protected User $normalUser;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Schema::create('roles', function (Blueprint $table) {
+            $table->bigIncrements('id');
+            $table->string('name');
+            $table->string('guard_name')->default('web');
+            $table->timestamps();
+        });
+
+        Schema::create('permissions', function (Blueprint $table) {
+            $table->bigIncrements('id');
+            $table->string('name');
+            $table->string('guard_name')->default('web');
+            $table->timestamps();
+        });
+
+        Schema::create('model_has_roles', function (Blueprint $table) {
+            $table->unsignedBigInteger('role_id');
+            $table->string('model_type');
+            $table->unsignedBigInteger('model_id');
+            $table->index(['model_id', 'model_type']);
+        });
+
+        Schema::create('model_has_permissions', function (Blueprint $table) {
+            $table->unsignedBigInteger('permission_id');
+            $table->string('model_type');
+            $table->unsignedBigInteger('model_id');
+            $table->index(['model_id', 'model_type']);
+        });
+
+        Schema::create('role_has_permissions', function (Blueprint $table) {
+            $table->unsignedBigInteger('permission_id');
+            $table->unsignedBigInteger('role_id');
+            $table->primary(['permission_id', 'role_id']);
+        });
+
+        Schema::create('departments', function (Blueprint $table) {
+            $table->id();
+            $table->string('code')->unique();
+            $table->string('name');
+            $table->string('alias')->nullable();
+            $table->boolean('is_active')->default(true);
+            $table->timestamps();
+        });
+
+        Schema::create('users', function (Blueprint $table) {
+            $table->id();
+            $table->string('name');
+            $table->string('username')->unique();
+            $table->string('email')->nullable();
+            $table->string('phone')->nullable();
+            $table->string('password');
+            $table->string('work_area')->nullable();
+            $table->string('department')->nullable();
+            $table->unsignedBigInteger('department_id')->nullable();
+            $table->boolean('can_access_all_departments')->default(false);
+            $table->boolean('is_active')->default(true);
+            $table->rememberToken();
+            $table->softDeletes();
+            $table->timestamps();
+        });
+
+        Schema::create('locations', function (Blueprint $table) {
+            $table->id();
+            $table->string('zone_code')->nullable();
+            $table->string('zone_name')->nullable();
+            $table->string('rack_code')->nullable();
+            $table->string('rack_number')->nullable();
+            $table->string('code')->nullable();
+            $table->string('name')->nullable();
+            $table->string('storage_type')->default('rack');
+            $table->integer('total_levels')->default(3);
+            $table->integer('slots_per_level')->default(5);
+            $table->timestamps();
+        });
+
+        Schema::create('components', function (Blueprint $table) {
+            $table->id();
+            $table->string('name');
+            $table->string('part_number')->nullable()->unique();
+            $table->string('uom')->default('PCS');
+            $table->string('category')->nullable();
+            $table->text('specification')->nullable();
+            $table->string('current_revision', 20)->nullable();
+            $table->unsignedBigInteger('replaced_by_component_id')->nullable();
+            $table->string('length_mm')->nullable();
+            $table->string('width_or_diameter_mm')->nullable();
+            $table->string('thickness_or_height_mm')->nullable();
+            $table->integer('minimum_stock')->default(0);
+            $table->unsignedBigInteger('default_location_id')->nullable();
+            $table->string('default_shelf_level')->nullable();
+            $table->string('default_slot_number')->nullable();
+            $table->string('image_path')->nullable();
+            $table->boolean('is_active')->default(true);
+            $table->string('source')->default('master');
+            $table->timestamps();
+        });
+
+        Schema::create('component_generator_batches', function (Blueprint $table) {
+            $table->id();
+            $table->string('batch_number', 50)->unique();
+            $table->string('title');
+            $table->text('notes')->nullable();
+            $table->string('status', 40)->default('submitted');
+            $table->unsignedBigInteger('requested_by');
+            $table->unsignedBigInteger('engineering_checked_by')->nullable();
+            $table->timestamp('engineering_checked_at')->nullable();
+            $table->unsignedBigInteger('head_approved_by')->nullable();
+            $table->timestamp('head_approved_at')->nullable();
+            $table->text('head_summary_notes')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('component_generator_items', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('batch_id');
+            $table->string('requested_name');
+            $table->string('material_type', 120);
+            $table->string('length_mm', 100)->nullable();
+            $table->string('width_or_diameter_mm', 100)->nullable();
+            $table->string('thickness_or_height_mm', 100)->nullable();
+            $table->text('requester_notes')->nullable();
+            $table->string('generated_code', 100);
+            $table->string('final_code', 100)->nullable();
+            $table->string('final_name')->nullable();
+            $table->string('photo_path')->nullable();
+            $table->unsignedBigInteger('duplicate_reference_component_id')->nullable();
+            $table->text('engineering_notes')->nullable();
+            $table->text('head_approval_notes')->nullable();
+            $table->string('category', 100)->nullable();
+            $table->string('uom', 30)->nullable();
+            $table->integer('minimum_stock')->nullable();
+            $table->unsignedBigInteger('default_location_id')->nullable();
+            $table->string('default_shelf_level', 15)->nullable();
+            $table->string('default_slot_number', 15)->nullable();
+            $table->text('warehouse_notes')->nullable();
+            $table->unsignedBigInteger('finalized_by')->nullable();
+            $table->timestamp('finalized_at')->nullable();
+            $table->unsignedBigInteger('registered_component_id')->nullable();
+            $table->string('item_status', 40)->default('pending_engineering');
+            $table->timestamps();
+        });
+
+        Schema::create('activity_log', function (Blueprint $table) {
+            $table->id();
+            $table->string('log_name')->nullable();
+            $table->text('description');
+            $table->nullableMorphs('subject');
+            $table->string('event')->nullable();
+            $table->nullableMorphs('causer');
+            $table->json('properties')->nullable();
+            $table->uuid('batch_uuid')->nullable();
+            $table->timestamps();
+        });
+
+        $perms = [
+            'master-komponen.view',
+            'generator-komponen.view',
+            'generator-komponen.create',
+            'generator-komponen.verify',
+            'generator-komponen.approve',
+            'generator-komponen.finalize',
+        ];
+        foreach ($perms as $p) {
+            Permission::create(['name' => $p, 'guard_name' => 'web']);
+        }
+
+        $roleAdmin = Role::create(['name' => 'admin_gudang', 'guard_name' => 'web']);
+        $roleAdmin->syncPermissions($perms);
+
+        $roleStaff = Role::create(['name' => 'staff', 'guard_name' => 'web']);
+
+        $dept = Department::create(['code' => '11', 'name' => 'Dept Gudang']);
+
+        $this->admin = User::create([
+            'name' => 'Admin Demo',
+            'username' => 'admin_demo_cg',
+            'password' => bcrypt('password'),
+            'department_id' => $dept->id,
+            'department' => $dept->name,
+            'work_area' => 'semua',
+            'can_access_all_departments' => true,
+            'is_active' => true,
+        ]);
+        $this->admin->assignRole($roleAdmin);
+
+        $this->normalUser = User::create([
+            'name' => 'Staff Tanpa Izin Demo',
+            'username' => 'staff_no_cg',
+            'password' => bcrypt('password'),
+            'department_id' => $dept->id,
+            'department' => $dept->name,
+            'work_area' => 'gudang',
+            'is_active' => true,
+        ]);
+        $this->normalUser->assignRole($roleStaff);
+    }
+
+    public function test_demo_mode_rbac_defaults_only_to_admin_and_blocks_unauthorized_users(): void
+    {
+        // User tanpa izin generator-komponen.view diblokir 403
+        $this->actingAs($this->normalUser)
+            ->get(route('component-generators.index'))
+            ->assertStatus(403);
+
+        // Admin dapat membuka halaman index & create
+        $this->actingAs($this->admin)
+            ->get(route('component-generators.index'))
+            ->assertStatus(200)
+            ->assertSee('Generator Komponen')
+            ->assertSee('Demo');
+
+        // Pastikan preset default di UserController mengecualikan generator-komponen.* dari supervisor, staff, operator
+        $controller = new class extends UserController {
+            public function exposePresets(): array
+            {
+                return $this->getPermissionPresets();
+            }
+        };
+        $presets = $controller->exposePresets();
+
+        $this->assertContains('generator-komponen.view', $presets['admin_gudang']);
+        $this->assertNotContains('generator-komponen.view', $presets['supervisor']);
+        $this->assertNotContains('generator-komponen.create', $presets['staff']['gudang']);
+        $this->assertNotContains('generator-komponen.create', $presets['operator']['gudang']);
+    }
+
+    public function test_full_4_stage_multi_component_generator_workflow_to_master_component(): void
+    {
+        $rack = Location::create([
+            'zone_code' => '1',
+            'rack_code' => 'R1',
+            'rack_number' => 'Rak 1',
+            'code' => '1-R1',
+        ]);
+
+        $existingPart = Component::create([
+            'part_number' => 'EXISTING-PIN-01',
+            'name' => 'Pin Engsel Dump Existing',
+            'uom' => 'Pcs',
+            'source' => 'master',
+            'is_active' => true,
+        ]);
+
+        // TAHAP 1: Pengajuan Multi-Komponen (3 komponen dalam 1 batch)
+        $storeRes = $this->actingAs($this->admin)->post(route('component-generators.store'), [
+            'title' => 'Batch Part Baru Dump 10T',
+            'notes' => 'Kebutuhan unit baru Desember',
+            'items' => [
+                [
+                    'requested_name' => 'Bracket Dudukan Silinder',
+                    'material_type' => 'Plat Baja SS400',
+                    'length_mm' => '300',
+                    'width_or_diameter_mm' => '150',
+                    'thickness_or_height_mm' => '10',
+                    'requester_notes' => 'Dipakai 2 pcs per unit',
+                ],
+                [
+                    'requested_name' => 'Pin Engsel Dump Existing',
+                    'material_type' => 'As Bulat S45C',
+                    'length_mm' => '120',
+                    'width_or_diameter_mm' => '⌀ 32',
+                    'thickness_or_height_mm' => 'PEJAL',
+                ],
+                [
+                    'requested_name' => 'Plat Penguat Samping',
+                    'material_type' => 'Plat Baja ST37',
+                    'length_mm' => '800',
+                    'width_or_diameter_mm' => '200',
+                    'thickness_or_height_mm' => '6',
+                ],
+            ],
+        ]);
+
+        $batch = ComponentGeneratorBatch::with('items')->firstOrFail();
+        $storeRes->assertRedirect(route('component-generators.show', $batch));
+        $this->assertSame('CG-' . date('Ym') . '-001', $batch->batch_number);
+        $this->assertSame('submitted', $batch->status);
+        $this->assertCount(3, $batch->items);
+
+        [$item1, $item2, $item3] = $batch->items->all();
+        $this->assertSame('GEN-' . date('Ym') . '-001', $item1->generated_code);
+        $this->assertSame('GEN-' . date('Ym') . '-002', $item2->generated_code);
+        $this->assertSame('GEN-' . date('Ym') . '-003', $item3->generated_code);
+
+        // Tidak boleh kirim ke Ka. Engineering selama masih ada item pending_engineering
+        $this->actingAs($this->admin)
+            ->post(route('component-generators.submit-to-head', $batch))
+            ->assertSessionHas('error');
+
+        // TAHAP 2: Verifikasi & Eliminasi Engineering
+        // Item 1: Lolos Verifikasi dengan kode final baru
+        $this->actingAs($this->admin)->post(route('component-generators.verify-item', [$batch, $item1]), [
+            'action' => 'verify',
+            'final_code' => 'HPK-BRK-10T-01',
+            'final_name' => 'Bracket Dudukan Silinder Dump 10T',
+            'material_type' => 'Plat Baja SS400',
+            'length_mm' => '300',
+            'width_or_diameter_mm' => '150',
+            'thickness_or_height_mm' => '10',
+            'engineering_notes' => 'Sudah dicek di ERP, kode belum dipakai',
+        ])->assertRedirect(route('component-generators.show', $batch));
+
+        // Item 2: Eliminasi (Sudah Ada di DB/ERP)
+        $this->actingAs($this->admin)->post(route('component-generators.verify-item', [$batch, $item2]), [
+            'action' => 'eliminate',
+            'duplicate_reference_component_id' => $existingPart->id,
+            'engineering_notes' => 'Sudah ada di Master dengan kode EXISTING-PIN-01, tinggal gunakan part lama.',
+        ])->assertRedirect(route('component-generators.show', $batch));
+
+        // Item 3: Lolos Verifikasi Engineering
+        $this->actingAs($this->admin)->post(route('component-generators.verify-item', [$batch, $item3]), [
+            'action' => 'verify',
+            'final_code' => 'HPK-PLT-10T-02',
+            'final_name' => 'Plat Penguat Samping 10T',
+            'material_type' => 'Plat Baja ST37',
+            'length_mm' => '800',
+            'width_or_diameter_mm' => '200',
+            'thickness_or_height_mm' => '6',
+        ])->assertRedirect(route('component-generators.show', $batch));
+
+        // Kirim ke Approval Kepala Engineering
+        $this->actingAs($this->admin)
+            ->post(route('component-generators.submit-to-head', $batch))
+            ->assertRedirect(route('component-generators.show', $batch));
+
+        $batch->refresh();
+        $this->assertSame('pending_head_approval', $batch->status);
+
+        // TAHAP 3: Approval Kepala Engineering (Item 1 Setujui, Item 3 Tolak + Alasan)
+        $this->actingAs($this->admin)->post(route('component-generators.head-decision', $batch), [
+            'head_summary_notes' => 'Setujui bracket, plat penguat ditunda',
+            'decisions' => [
+                $item1->id => ['decision' => 'approve', 'notes' => 'Sesuai standar gambar'],
+                $item3->id => ['decision' => 'reject', 'notes' => 'Desain masih akan direvisi'],
+            ],
+        ])->assertRedirect(route('component-generators.show', $batch));
+
+        $batch->refresh();
+        $item1->refresh();
+        $item2->refresh();
+        $item3->refresh();
+        $this->assertSame('approved_engineering', $batch->status);
+        $this->assertSame('approved_head', $item1->item_status);
+        $this->assertSame('eliminated_duplicate', $item2->item_status);
+        $this->assertSame('rejected_head', $item3->item_status);
+
+        // Pastikan BELUM masuk ke Master Komponen sebelum Staff Gudang finalisasi!
+        $this->assertDatabaseMissing('components', ['part_number' => 'HPK-BRK-10T-01']);
+
+        // TAHAP 4: Finalisasi Staff Gudang -> Masuk Master Komponen
+        $this->actingAs($this->admin)->post(route('component-generators.finalize-item', [$batch, $item1]), [
+            'category' => 'subframe',
+            'uom' => 'Pcs',
+            'minimum_stock' => 15,
+            'default_location_id' => $rack->id,
+            'default_shelf_level' => '2',
+            'default_slot_number' => '5',
+            'warehouse_notes' => 'Simpan dekat area pengelasan',
+        ])->assertRedirect(route('component-generators.show', $batch));
+
+        $batch->refresh();
+        $item1->refresh();
+        $this->assertSame('completed', $batch->status);
+        $this->assertSame('registered', $item1->item_status);
+        $this->assertNotNull($item1->registered_component_id);
+
+        $registered = Component::findOrFail($item1->registered_component_id);
+        $this->assertSame('HPK-BRK-10T-01', $registered->part_number);
+        $this->assertSame('Bracket Dudukan Silinder Dump 10T', $registered->name);
+        $this->assertSame('master', $registered->source);
+        $this->assertTrue($registered->is_active);
+        $this->assertSame('subframe', $registered->category);
+        $this->assertSame(15, $registered->minimum_stock);
+        $this->assertSame('L2', $registered->default_shelf_level);
+        $this->assertSame('05', $registered->default_slot_number);
+
+        // Live filter _live=1 bekerja di halaman index
+        $liveRes = $this->actingAs($this->admin)->get(route('component-generators.index', [
+            '_live' => 1,
+            'status' => 'completed',
+            'search' => 'HPK-BRK-10T-01',
+        ]));
+        $liveRes->assertStatus(200);
+        $liveRes->assertDontSee('<!DOCTYPE html>', false);
+        $liveRes->assertSee($batch->batch_number);
+
+        // Audit log tercatat
+        $this->assertGreaterThanOrEqual(5, DB::table('activity_log')->where('log_name', 'generator_komponen')->count());
+    }
+}

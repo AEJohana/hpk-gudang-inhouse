@@ -102,6 +102,15 @@
                     <span>ECR Revisi Part</span>
                 </a>
                 @endcan
+                @can('generator-komponen.view')
+                <a href="{{ route('component-generators.index') }}" class="hpk-sidebar-item {{ request()->routeIs('component-generators.*') ? 'active' : '' }}">
+                    <i class="fa-solid fa-wand-magic-sparkles"></i>
+                    <span class="flex items-center gap-1.5">
+                        <span>Generator Komponen</span>
+                        <span class="text-[9px] font-bold uppercase px-1.5 py-0.2 rounded bg-indigo-100 text-indigo-700">Demo</span>
+                    </span>
+                </a>
+                @endcan
                 @can('disposal.view')
                 <a href="{{ route('disposals.index') }}" class="hpk-sidebar-item {{ request()->routeIs('disposals.*') ? 'active' : '' }}">
                     <i class="fa-solid fa-trash-can"></i>

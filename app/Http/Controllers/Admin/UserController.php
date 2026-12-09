@@ -347,10 +347,15 @@ class UserController extends Controller
     protected function getPermissionPresets(): array
     {
         $allPermissions = Permission::pluck('name')->toArray();
+        // Demo Mode: Generator Komponen secara default hanya diberikan ke Admin (admin_gudang)
+        $supervisorDefaultPermissions = array_values(array_filter(
+            $allPermissions,
+            fn (string $perm) => !str_starts_with($perm, 'generator-komponen.')
+        ));
 
         return [
             'all' => $allPermissions,
-            'supervisor' => $allPermissions,
+            'supervisor' => $supervisorDefaultPermissions,
             'admin_gudang' => $allPermissions,
             'staff' => [
                 'gudang' => [

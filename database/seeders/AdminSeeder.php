@@ -72,6 +72,13 @@ class AdminSeeder extends Seeder
             'cycle-count.create',       // Buka Sesi Opname & Input Hasil Hitung Fisik
             'cycle-count.approve',      // Otorisasi Rekonsiliasi & Penyesuaian Saldo Stok
 
+            // Generator Komponen - Demo Mode (5)
+            'generator-komponen.view',     // Akses Menu & Lihat Daftar Generator Komponen
+            'generator-komponen.create',   // Ajukan Pembuatan Komponen Baru (Tahap Gudang)
+            'generator-komponen.verify',   // Verifikasi Kode, Copy ERP, Upload CAD & Eliminasi (Tahap Engineering)
+            'generator-komponen.approve',  // Approval / Penolakan Batch (Tahap Kepala Engineering)
+            'generator-komponen.finalize', // Lengkapi Rak/Safety Stock/UoM & Sahkan ke Master (Tahap Staff Gudang)
+
             // Log Aktivitas & Audit (1)
             'audit-log.view',           // Akses Menu & Lihat Rekam Jejak Audit Sistem
         ];

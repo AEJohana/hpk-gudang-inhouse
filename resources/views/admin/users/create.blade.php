@@ -539,6 +539,7 @@
                                 'master-komponen' => 'fa-boxes-stacked text-teal-600',
                                 'transaksi-komponen' => 'fa-right-left text-blue-600',
                                 'ecr' => 'fa-file-pen text-purple-600',
+                                'generator-komponen' => 'fa-wand-magic-sparkles text-indigo-600',
                                 'disposal' => 'fa-trash-can text-rose-600',
                                 'label-qr' => 'fa-qrcode text-amber-600',
                                 'cycle-count' => 'fa-clipboard-check text-indigo-600',
@@ -554,6 +555,7 @@
                                 'master-komponen' => 'Master Komponen',
                                 'transaksi-komponen' => 'Transaksi Stok Komponen',
                                 'ecr' => 'Engineering Change Request (ECR)',
+                                'generator-komponen' => 'Generator Komponen (Demo)',
                                 'disposal' => 'Disposal / Scrap',
                                 'label-qr' => 'Label & Cetak QR Code',
                                 'cycle-count' => 'Stock Opname / Cycle Count',
@@ -625,6 +627,13 @@
                                                 'ecr.view' => 'Lihat Daftar Pengajuan ECR',
                                                 'ecr.create' => 'Sub: Ajukan Revisi Komponen',
                                                 'ecr.approve' => 'Sub: Otorisasi Approval/Reject ECR',
+
+                                                // Generator Komponen (Demo)
+                                                'generator-komponen.view' => 'Lihat Daftar Generator Komponen',
+                                                'generator-komponen.create' => 'Sub: Ajukan Komponen Baru (Tahap Gudang)',
+                                                'generator-komponen.verify' => 'Sub: Cek Kode, Copy ERP, CAD & Eliminasi (Engineering)',
+                                                'generator-komponen.approve' => 'Sub: Approval / Tolak Batch (Ka. Engineering)',
+                                                'generator-komponen.finalize' => 'Sub: Finalisasi Rak/Stok & Sahkan ke Master (Staff Gudang)',
 
                                                 // Disposal
                                                 'disposal.view' => 'Lihat Pengajuan Disposal Scrap',

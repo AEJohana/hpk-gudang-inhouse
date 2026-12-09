@@ -263,6 +263,24 @@
                 </a>
                 @endcan
 
+                <!-- 5B. Generator Komponen (Demo Mode - Default Admin Only) -->
+                @can('generator-komponen.view')
+                <a href="{{ route('component-generators.index') }}" class="dash-card group">
+                    <i class="fa-solid fa-arrow-right arrow-action"></i>
+                    <i class="fa-solid fa-wand-magic-sparkles card-icon-bg"></i>
+                    <div class="icon-box bg-indigo-50 text-indigo-600">
+                        <i class="fa-solid fa-wand-magic-sparkles"></i>
+                    </div>
+                    <div class="relative z-10 flex-1 min-w-0 pr-5">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                            <h4 class="font-extrabold text-slate-900 text-sm sm:text-base group-hover:text-slate-950 transition truncate">Generator Komponen</h4>
+                            <span class="text-[9px] font-bold uppercase text-indigo-700 bg-indigo-100/80 px-1.5 py-0.5 rounded-full">Demo</span>
+                        </div>
+                        <p class="text-[11px] text-slate-400 font-medium truncate mt-0.5">Pengajuan kode &amp; registrasi part baru</p>
+                    </div>
+                </a>
+                @endcan
+
                 <!-- 6. Cycle Count (Stok Opname) -->
                 @can('cycle-count.view')
                 <a href="{{ route('cycle-counts.index') }}" class="dash-card group">

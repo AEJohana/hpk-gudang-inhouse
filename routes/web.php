@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\ComponentController;
+use App\Http\Controllers\ComponentGeneratorController;
 use App\Http\Controllers\ComponentImportController;
 use App\Http\Controllers\CycleCountController;
 use App\Http\Controllers\DashboardController;
@@ -92,6 +93,18 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('/ecrs/{ecr}', [EcrController::class, 'show'])->name('ecrs.show');
         Route::post('/ecrs/{ecr}/approve', [EcrController::class, 'approve'])->middleware('can:ecr.approve')->name('ecrs.approve');
         Route::post('/ecrs/{ecr}/reject', [EcrController::class, 'reject'])->middleware('can:ecr.approve')->name('ecrs.reject');
+    });
+
+    // 4B. Generator Komponen (Demo Mode - Default Khusus Admin, 5 Izin Granular)
+    Route::prefix('generator-komponen')->name('component-generators.')->middleware(['can:generator-komponen.view'])->group(function () {
+        Route::get('/', [ComponentGeneratorController::class, 'index'])->name('index');
+        Route::get('/create', [ComponentGeneratorController::class, 'create'])->middleware('can:generator-komponen.create')->name('create');
+        Route::post('/', [ComponentGeneratorController::class, 'store'])->middleware('can:generator-komponen.create')->name('store');
+        Route::get('/{batch}', [ComponentGeneratorController::class, 'show'])->name('show');
+        Route::post('/{batch}/items/{item}/verify', [ComponentGeneratorController::class, 'verifyItem'])->middleware('can:generator-komponen.verify')->name('verify-item');
+        Route::post('/{batch}/submit-to-head', [ComponentGeneratorController::class, 'submitToHead'])->middleware('can:generator-komponen.verify')->name('submit-to-head');
+        Route::post('/{batch}/head-decision', [ComponentGeneratorController::class, 'headDecision'])->middleware('can:generator-komponen.approve')->name('head-decision');
+        Route::post('/{batch}/items/{item}/finalize', [ComponentGeneratorController::class, 'finalizeItem'])->middleware('can:generator-komponen.finalize')->name('finalize-item');
     });
 
     // 5. Pengajuan Disposal (Scrap & Afkir Material)
