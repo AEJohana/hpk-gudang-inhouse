@@ -9,10 +9,12 @@ use App\Models\Location;
 use App\Services\ActivityLogger;
 use App\Services\ComponentCodeGeneratorService;
 use App\Services\ComponentPhotoStorageService;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -96,57 +98,75 @@ class ComponentGeneratorController extends Controller
             'items.*.photo.max' => 'Ukuran foto/lampiran maksimal 15MB per komponen.',
         ]);
 
-        $batch = DB::transaction(function () use ($validated, $request) {
-            $batchNumber = $this->generateNextBatchNumber();
+        [$batch, $createdItems] = Cache::lock('component_generator_store_lock', 10)->block(5, function () use ($validated) {
+            $maxAttempts = 3;
+            for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
+                try {
+                    return DB::transaction(function () use ($validated) {
+                        $batchNumber = $this->generateNextBatchNumber();
 
-            $createdBatch = ComponentGeneratorBatch::create([
-                'batch_number' => $batchNumber,
-                'title' => trim($validated['title']),
-                'notes' => !empty($validated['notes']) ? trim((string) $validated['notes']) : null,
-                'status' => 'submitted',
-                'requested_by' => auth()->id(),
-            ]);
+                        $createdBatch = ComponentGeneratorBatch::create([
+                            'batch_number' => $batchNumber,
+                            'title' => trim($validated['title']),
+                            'notes' => !empty($validated['notes']) ? trim((string) $validated['notes']) : null,
+                            'status' => 'submitted',
+                            'requested_by' => auth()->id(),
+                        ]);
 
-            $reservedCodes = [];
-            foreach ($validated['items'] as $index => $itemData) {
-                $generatedCode = $this->codeGenerator->generateDefaultCode($itemData['material_type'], $reservedCodes);
-                $reservedCodes[] = $generatedCode;
+                        $reservedCodes = [];
+                        $itemsMap = [];
+                        foreach ($validated['items'] as $index => $itemData) {
+                            $generatedCode = $this->codeGenerator->generateDefaultCode($itemData['material_type'], $reservedCodes);
+                            $reservedCodes[] = $generatedCode;
 
-                $photoPath = null;
-                if ($request->hasFile("items.{$index}.photo")) {
-                    $photoPath = $this->storeStagingPhoto($request->file("items.{$index}.photo"), $createdBatch->id, $index);
+                            $itemsMap[$index] = ComponentGeneratorItem::create([
+                                'batch_id' => $createdBatch->id,
+                                'requested_name' => trim($itemData['requested_name']),
+                                'material_type' => trim($itemData['material_type']),
+                                'length_mm' => !empty($itemData['length_mm']) ? trim((string) $itemData['length_mm']) : null,
+                                'width_or_diameter_mm' => !empty($itemData['width_or_diameter_mm']) ? trim((string) $itemData['width_or_diameter_mm']) : null,
+                                'thickness_or_height_mm' => !empty($itemData['thickness_or_height_mm']) ? trim((string) $itemData['thickness_or_height_mm']) : null,
+                                'requester_notes' => !empty($itemData['requester_notes']) ? trim((string) $itemData['requester_notes']) : null,
+                                'generated_code' => $generatedCode,
+                                'final_code' => $generatedCode,
+                                'final_name' => trim($itemData['requested_name']),
+                                'photo_path' => null,
+                                'item_status' => 'pending_engineering',
+                            ]);
+                        }
+
+                        ActivityLogger::log(
+                            'generator_komponen',
+                            'created',
+                            "Mengajukan Generator Komponen {$createdBatch->batch_number} ({$createdBatch->title}) berisi " . count($validated['items']) . ' komponen.',
+                            $createdBatch,
+                            [
+                                'batch_number' => $createdBatch->batch_number,
+                                'item_count' => count($validated['items']),
+                                'generated_codes' => $reservedCodes,
+                            ]
+                        );
+
+                        return [$createdBatch, $itemsMap];
+                    });
+                } catch (QueryException $e) {
+                    if ($attempt < $maxAttempts && $this->isUniqueConstraintViolation($e)) {
+                        continue;
+                    }
+                    throw $e;
                 }
-
-                ComponentGeneratorItem::create([
-                    'batch_id' => $createdBatch->id,
-                    'requested_name' => trim($itemData['requested_name']),
-                    'material_type' => trim($itemData['material_type']),
-                    'length_mm' => !empty($itemData['length_mm']) ? trim((string) $itemData['length_mm']) : null,
-                    'width_or_diameter_mm' => !empty($itemData['width_or_diameter_mm']) ? trim((string) $itemData['width_or_diameter_mm']) : null,
-                    'thickness_or_height_mm' => !empty($itemData['thickness_or_height_mm']) ? trim((string) $itemData['thickness_or_height_mm']) : null,
-                    'requester_notes' => !empty($itemData['requester_notes']) ? trim((string) $itemData['requester_notes']) : null,
-                    'generated_code' => $generatedCode,
-                    'final_code' => $generatedCode,
-                    'final_name' => trim($itemData['requested_name']),
-                    'photo_path' => $photoPath,
-                    'item_status' => 'pending_engineering',
-                ]);
             }
 
-            ActivityLogger::log(
-                'generator_komponen',
-                'created',
-                "Mengajukan Generator Komponen {$createdBatch->batch_number} ({$createdBatch->title}) berisi " . count($validated['items']) . ' komponen.',
-                $createdBatch,
-                [
-                    'batch_number' => $createdBatch->batch_number,
-                    'item_count' => count($validated['items']),
-                    'generated_codes' => $reservedCodes,
-                ]
-            );
-
-            return $createdBatch;
+            throw new \RuntimeException('Gagal membuat kode unik Generator Komponen setelah beberapa percobaan.');
         });
+
+        // Simpan file staging SETELAH transaksi DB sukses commit agar aman saat retry dan tidak menghasilkan orphan file
+        foreach ($validated['items'] as $index => $itemData) {
+            if ($request->hasFile("items.{$index}.photo") && isset($createdItems[$index])) {
+                $photoPath = $this->storeStagingPhoto($request->file("items.{$index}.photo"), $batch->id, $index);
+                $createdItems[$index]->update(['photo_path' => $photoPath]);
+            }
+        }
 
         return redirect()->route('component-generators.show', $batch)
             ->with('success', "Pengajuan Generator Komponen {$batch->batch_number} berhasil dibuat dan diteruskan ke Engineering!");
@@ -266,7 +286,6 @@ class ComponentGeneratorController extends Controller
             'thickness_or_height_mm' => 'nullable|string|max:100',
             'engineering_notes' => 'nullable|string|max:1000',
             'photo' => 'nullable|file|mimes:jpg,jpeg,png,webp,svg,pdf|max:15360',
-            'camera_snapshot' => 'nullable|string',
         ], [
             'final_code.required' => 'Kode komponen final wajib diisi.',
             'final_name.required' => 'Nama standar komponen final wajib diisi.',
@@ -295,35 +314,35 @@ class ComponentGeneratorController extends Controller
             ]);
         }
 
-        $photoPath = $item->photo_path;
+        $oldPhotoPath = $item->photo_path;
+        $newPhotoPath = null;
         if ($request->hasFile('photo')) {
-            $newPath = $this->storeStagingPhoto($request->file('photo'), $batch->id, $item->id);
-            if ($photoPath && str_starts_with($photoPath, 'uploads/component_generator/')) {
-                @unlink(public_path($photoPath));
-            }
-            $photoPath = $newPath;
-        } elseif (!empty($validated['camera_snapshot'])) {
-            $newPath = $this->storeStagingBase64Photo($validated['camera_snapshot'], $batch->id, $item->id);
-            if ($newPath) {
-                if ($photoPath && str_starts_with($photoPath, 'uploads/component_generator/')) {
-                    @unlink(public_path($photoPath));
-                }
-                $photoPath = $newPath;
-            }
+            $newPhotoPath = $this->storeStagingPhoto($request->file('photo'), $batch->id, $item->id);
         }
 
-        $item->update([
-            'final_code' => $finalCode,
-            'final_name' => trim($validated['final_name']),
-            'material_type' => trim($validated['material_type']),
-            'length_mm' => !empty($validated['length_mm']) ? trim((string) $validated['length_mm']) : null,
-            'width_or_diameter_mm' => !empty($validated['width_or_diameter_mm']) ? trim((string) $validated['width_or_diameter_mm']) : null,
-            'thickness_or_height_mm' => !empty($validated['thickness_or_height_mm']) ? trim((string) $validated['thickness_or_height_mm']) : null,
-            'photo_path' => $photoPath,
-            'duplicate_reference_component_id' => null,
-            'engineering_notes' => !empty($validated['engineering_notes']) ? trim((string) $validated['engineering_notes']) : null,
-            'item_status' => 'verified_engineering',
-        ]);
+        try {
+            $item->update([
+                'final_code' => $finalCode,
+                'final_name' => trim($validated['final_name']),
+                'material_type' => trim($validated['material_type']),
+                'length_mm' => !empty($validated['length_mm']) ? trim((string) $validated['length_mm']) : null,
+                'width_or_diameter_mm' => !empty($validated['width_or_diameter_mm']) ? trim((string) $validated['width_or_diameter_mm']) : null,
+                'thickness_or_height_mm' => !empty($validated['thickness_or_height_mm']) ? trim((string) $validated['thickness_or_height_mm']) : null,
+                'photo_path' => $newPhotoPath ?? $oldPhotoPath,
+                'duplicate_reference_component_id' => null,
+                'engineering_notes' => !empty($validated['engineering_notes']) ? trim((string) $validated['engineering_notes']) : null,
+                'item_status' => 'verified_engineering',
+            ]);
+        } catch (\Throwable $e) {
+            if ($newPhotoPath) {
+                $this->deleteStagingPhoto($newPhotoPath);
+            }
+            throw $e;
+        }
+
+        if ($newPhotoPath && $oldPhotoPath && $oldPhotoPath !== $newPhotoPath) {
+            $this->deleteStagingPhoto($oldPhotoPath);
+        }
 
         ActivityLogger::log(
             'generator_komponen',
@@ -402,8 +421,9 @@ class ComponentGeneratorController extends Controller
 
         $approvedCount = 0;
         $rejectedCount = 0;
+        $stagingPathsToDelete = [];
 
-        DB::transaction(function () use ($batch, $verifiedItems, $validated, &$approvedCount, &$rejectedCount) {
+        DB::transaction(function () use ($batch, $verifiedItems, $validated, &$approvedCount, &$rejectedCount, &$stagingPathsToDelete) {
             foreach ($verifiedItems as $vItem) {
                 $dec = $validated['decisions'][$vItem->id]['decision'];
                 $note = trim((string) ($validated['decisions'][$vItem->id]['notes'] ?? ''));
@@ -421,6 +441,16 @@ class ComponentGeneratorController extends Controller
                     ]);
                     $rejectedCount++;
                 }
+            }
+
+            // Kumpulkan & bersihkan referensi foto staging untuk seluruh item final yang ditolak / dieliminasi
+            $discardedItemsQuery = $batch->items()
+                ->whereIn('item_status', ['eliminated_duplicate', 'rejected_head'])
+                ->whereNotNull('photo_path');
+
+            $stagingPathsToDelete = (clone $discardedItemsQuery)->pluck('photo_path')->all();
+            if (!empty($stagingPathsToDelete)) {
+                $discardedItemsQuery->update(['photo_path' => null]);
             }
 
             $nextBatchStatus = $approvedCount > 0 ? 'approved_engineering' : 'closed_rejected';
@@ -444,6 +474,11 @@ class ComponentGeneratorController extends Controller
                 ]
             );
         });
+
+        // Hapus file fisik staging untuk item yang ditolak/dieliminasi SETELAH transaksi DB sukses commit
+        foreach ($stagingPathsToDelete as $discardedPath) {
+            $this->deleteStagingPhoto($discardedPath);
+        }
 
         $msg = $approvedCount > 0
             ? "Approval selesai ({$approvedCount} disetujui, {$rejectedCount} ditolak). Item yang disetujui kini masuk ke tahap Finalisasi Staff Gudang!"
@@ -482,10 +517,7 @@ class ComponentGeneratorController extends Controller
                 ->with('error', "Gagal mendaftarkan: kode \"{$finalCode}\" ternyata sudah terdaftar di Master Komponen.");
         }
 
-        $stagingPhotoPath = $item->photo_path;
-        if ($request->hasFile('photo')) {
-            $stagingPhotoPath = $this->storeStagingPhoto($request->file('photo'), $batch->id, $item->id);
-        }
+        $previousStagingPath = $item->photo_path;
 
         $shelfLevel = null;
         $slotNumber = null;
@@ -497,18 +529,13 @@ class ComponentGeneratorController extends Controller
             $slotNumber = $rawSlot !== '' ? str_pad($rawSlot, 2, '0', STR_PAD_LEFT) : '01';
         }
 
-        // Promote foto dari staging ke NAS & Mirror Master Komponen ({FINAL_CODE}.{ext})
-        $masterImagePath = null;
-        if ($stagingPhotoPath) {
-            $masterImagePath = $this->promoteStagingPhotoToMaster($stagingPhotoPath, $finalCode);
-        }
-
         $specParts = array_filter([
             'Bahan: ' . $item->material_type,
             !empty($validated['warehouse_notes']) ? trim((string) $validated['warehouse_notes']) : null,
         ]);
 
-        $registeredComponent = DB::transaction(function () use ($batch, $item, $validated, $finalCode, $newLocationId, $shelfLevel, $slotNumber, $masterImagePath, $stagingPhotoPath, $specParts) {
+        // 1. Transaksi DB terlebih dahulu (cepat, tanpa I/O NAS/Mirror) agar bebas orphan file saat rollback
+        $registeredComponent = DB::transaction(function () use ($batch, $item, $validated, $finalCode, $newLocationId, $shelfLevel, $slotNumber, $previousStagingPath, $specParts) {
             $component = Component::create([
                 'part_number' => $finalCode,
                 'name' => $item->effective_name,
@@ -522,13 +549,13 @@ class ComponentGeneratorController extends Controller
                 'default_location_id' => $newLocationId,
                 'default_shelf_level' => $shelfLevel,
                 'default_slot_number' => $slotNumber,
-                'image_path' => $masterImagePath,
+                'image_path' => $previousStagingPath,
                 'is_active' => true,
                 'source' => 'master',
             ]);
 
             $item->update([
-                'photo_path' => $stagingPhotoPath,
+                'photo_path' => $previousStagingPath,
                 'category' => $validated['category'] ?? null,
                 'uom' => trim($validated['uom']),
                 'minimum_stock' => (int) ($validated['minimum_stock'] ?? 0),
@@ -562,6 +589,32 @@ class ComponentGeneratorController extends Controller
 
             return $component;
         });
+
+        // 2. Setelah DB commit sukses: proses upload baru (jika ada), promote ke NAS & Mirror, lalu hapus staging
+        $activeStagingPath = $previousStagingPath;
+        if ($request->hasFile('photo')) {
+            $uploadedNewStagingPath = $this->storeStagingPhoto($request->file('photo'), $batch->id, $item->id);
+            $activeStagingPath = $uploadedNewStagingPath;
+
+            // Update fallback sementara agar tidak menunjuk ke file lama sebelum promote selesai
+            $registeredComponent->update(['image_path' => $activeStagingPath]);
+            $item->update(['photo_path' => $activeStagingPath]);
+
+            if ($previousStagingPath && $previousStagingPath !== $uploadedNewStagingPath) {
+                $this->deleteStagingPhoto($previousStagingPath);
+            }
+        }
+
+        if ($activeStagingPath) {
+            $masterImagePath = $this->promoteStagingPhotoToMaster($activeStagingPath, $finalCode);
+            if ($masterImagePath !== null) {
+                $registeredComponent->update(['image_path' => $masterImagePath]);
+                $item->update(['photo_path' => $masterImagePath]);
+                $this->deleteStagingPhoto($activeStagingPath);
+            } else {
+                Log::warning("ComponentGeneratorController: gagal mempromosikan foto staging [{$activeStagingPath}] ke Master untuk part [{$finalCode}]. File staging dipertahankan sebagai fallback.");
+            }
+        }
 
         Cache::forget('dashboard_kpi_metrics');
 
@@ -605,34 +658,33 @@ class ComponentGeneratorController extends Controller
         return 'uploads/component_generator/' . $fileName;
     }
 
-    protected function storeStagingBase64Photo(string $base64Data, int $batchId, int $itemId): ?string
+    protected function deleteStagingPhoto(?string $relativePath): void
     {
-        if (!str_contains($base64Data, ';base64,')) {
-            return null;
+        if (!$relativePath) {
+            return;
         }
 
-        [$meta, $encoded] = explode(';base64,', $base64Data, 2);
-        $binary = base64_decode($encoded, true);
-        if (!$binary || strlen($binary) < 50) {
-            return null;
+        $normalized = ltrim(str_replace('\\', '/', trim($relativePath)), '/');
+        if (!str_starts_with($normalized, 'uploads/component_generator/')) {
+            return;
         }
 
-        $ext = 'jpg';
-        if (str_contains($meta, 'image/png')) {
-            $ext = 'png';
-        } elseif (str_contains($meta, 'image/webp')) {
-            $ext = 'webp';
+        $fullPath = public_path($normalized);
+        if (is_file($fullPath)) {
+            @unlink($fullPath);
         }
+    }
 
-        $dir = public_path('uploads/component_generator');
-        if (!file_exists($dir)) {
-            @mkdir($dir, 0775, true);
-        }
+    protected function isUniqueConstraintViolation(QueryException $e): bool
+    {
+        $sqlState = (string) ($e->errorInfo[0] ?? $e->getCode());
+        $driverCode = (int) ($e->errorInfo[1] ?? 0);
 
-        $fileName = "cg_cam_{$batchId}_{$itemId}_" . date('YmdHis') . '_' . Str::random(4) . '.' . $ext;
-        file_put_contents($dir . DIRECTORY_SEPARATOR . $fileName, $binary);
-
-        return 'uploads/component_generator/' . $fileName;
+        return $sqlState === '23000'
+            || $driverCode === 1062
+            || $driverCode === 19
+            || str_contains(strtolower($e->getMessage()), 'unique constraint')
+            || str_contains(strtolower($e->getMessage()), 'duplicate entry');
     }
 
     protected function promoteStagingPhotoToMaster(string $stagingRelativePath, string $finalPartNumber): ?string
@@ -649,7 +701,7 @@ class ComponentGeneratorController extends Controller
 
         $tmpCopy = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'cg_promote_' . Str::random(8) . '.' . $ext;
         if (!@copy($sourcePath, $tmpCopy)) {
-            return $stagingRelativePath;
+            return null;
         }
 
         try {
@@ -658,9 +710,11 @@ class ComponentGeneratorController extends Controller
             $uploaded = new UploadedFile($tmpCopy, basename($sourcePath), null, null, true);
             $storedPath = $storageService->storeUploadedFile($uploaded, $finalPartNumber);
 
-            return $storedPath ?: $stagingRelativePath;
+            return ($storedPath && str_starts_with($storedPath, 'uploads/components/')) ? $storedPath : null;
         } catch (\Throwable $e) {
-            return $stagingRelativePath;
+            Log::warning("ComponentGeneratorController::promoteStagingPhotoToMaster error [{$finalPartNumber}]: " . $e->getMessage());
+
+            return null;
         } finally {
             @unlink($tmpCopy);
         }

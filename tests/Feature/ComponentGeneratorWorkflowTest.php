@@ -3,12 +3,16 @@
 namespace Tests\Feature;
 
 use App\Http\Controllers\Admin\UserController;
+use App\Http\Controllers\ComponentGeneratorController;
 use App\Models\Component;
 use App\Models\ComponentGeneratorBatch;
+use App\Models\ComponentGeneratorItem;
 use App\Models\Department;
 use App\Models\Location;
 use App\Models\User;
+use App\Services\ComponentPhotoStorageService;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Spatie\Permission\Models\Permission;
@@ -145,7 +149,7 @@ class ComponentGeneratorWorkflowTest extends TestCase
             $table->string('width_or_diameter_mm', 100)->nullable();
             $table->string('thickness_or_height_mm', 100)->nullable();
             $table->text('requester_notes')->nullable();
-            $table->string('generated_code', 100);
+            $table->string('generated_code', 100)->unique();
             $table->string('final_code', 100)->nullable();
             $table->string('final_name')->nullable();
             $table->string('photo_path')->nullable();
@@ -476,5 +480,238 @@ class ComponentGeneratorWorkflowTest extends TestCase
 
         // Audit log tercatat
         $this->assertGreaterThanOrEqual(5, DB::table('activity_log')->where('log_name', 'generator_komponen')->count());
+    }
+
+    public function test_staging_photos_cleanup_on_head_decision_and_master_finalization(): void
+    {
+        $createdMasterFiles = [];
+        $createdStagingFiles = [];
+
+        // Isolasi ComponentPhotoStorageService agar test tidak pernah menyentuh NAS produksi (Drive Z:)
+        $fakeStorage = new class($createdMasterFiles) extends ComponentPhotoStorageService {
+            public array $promotedParts = [];
+            private array $masterFilesRef;
+
+            public function __construct(array &$masterFilesRef)
+            {
+                $this->masterFilesRef = &$masterFilesRef;
+            }
+
+            public function storeUploadedFile(UploadedFile $file, string $partNumber, bool $isNewWr = false): ?string
+            {
+                $this->promotedParts[] = $partNumber;
+                $cleanPn = $this->sanitizePartNumber($partNumber);
+                $ext = strtolower($file->getClientOriginalExtension() ?: 'png');
+                $dir = public_path('uploads/components');
+                if (!is_dir($dir)) {
+                    @mkdir($dir, 0775, true);
+                }
+                $fileName = "{$cleanPn}.{$ext}";
+                $file->move($dir, $fileName);
+                $this->masterFilesRef[] = $dir . DIRECTORY_SEPARATOR . $fileName;
+
+                return "uploads/components/{$fileName}";
+            }
+        };
+        $this->app->instance(ComponentPhotoStorageService::class, $fakeStorage);
+
+        $dummyPng = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==');
+
+        try {
+            $makeUpload = function (string $name) use ($dummyPng): UploadedFile {
+                $tmp = tempnam(sys_get_temp_dir(), 'cg_test_');
+                $path = $tmp . '.png';
+                @rename($tmp, $path);
+                file_put_contents($path, $dummyPng);
+
+                return new UploadedFile($path, $name, 'image/png', null, true);
+            };
+
+            // Tahap 1: Submit 3 item masing-masing dengan foto staging
+            $this->actingAs($this->admin)->post(route('component-generators.store'), [
+                'title' => 'Batch Uji Pembersihan Staging',
+                'items' => [
+                    [
+                        'requested_name' => 'Part Lolos Master',
+                        'material_type' => 'Plat Baja SS400',
+                        'photo' => $makeUpload('lolos.png'),
+                    ],
+                    [
+                        'requested_name' => 'Part Duplikat Eliminasi',
+                        'material_type' => 'Plat Baja SS400',
+                        'photo' => $makeUpload('eliminasi.png'),
+                    ],
+                    [
+                        'requested_name' => 'Part Ditolak Ka Eng',
+                        'material_type' => 'Plat Baja ST37',
+                        'photo' => $makeUpload('tolak.png'),
+                    ],
+                ],
+            ])->assertRedirect();
+
+            $batch = ComponentGeneratorBatch::with('items')->latest('id')->firstOrFail();
+            [$itemMaster, $itemElim, $itemReject] = $batch->items->all();
+
+            foreach ([$itemMaster, $itemElim, $itemReject] as $it) {
+                $this->assertNotNull($it->photo_path);
+                $this->assertStringStartsWith('uploads/component_generator/', $it->photo_path);
+                $full = public_path($it->photo_path);
+                $createdStagingFiles[] = $full;
+                $this->assertFileExists($full);
+            }
+
+            $elimStagingFullPath = public_path($itemElim->photo_path);
+            $rejectStagingFullPath = public_path($itemReject->photo_path);
+            $masterInitialStagingFullPath = public_path($itemMaster->photo_path);
+
+            // Tahap 2: Verifikasi item 1 & 3, Eliminasi item 2
+            // Upload foto baru pada item 1 -> foto staging awal item 1 wajib terhapus
+            $this->actingAs($this->admin)->post(route('component-generators.verify-item', [$batch, $itemMaster]), [
+                'action' => 'verify',
+                'final_code' => 'TEST-CG-CLEAN-01',
+                'final_name' => 'Part Lolos Master Final',
+                'material_type' => 'Plat Baja SS400',
+                'photo' => $makeUpload('lolos_rev.png'),
+            ])->assertRedirect(route('component-generators.show', $batch));
+
+            $itemMaster->refresh();
+            $masterReplacedStagingFullPath = public_path($itemMaster->photo_path);
+            $createdStagingFiles[] = $masterReplacedStagingFullPath;
+            $this->assertFileDoesNotExist($masterInitialStagingFullPath);
+            $this->assertFileExists($masterReplacedStagingFullPath);
+
+            // Eliminasi item 2 -> foto staging BELUM dihapus sebelum headDecision()
+            $this->actingAs($this->admin)->post(route('component-generators.verify-item', [$batch, $itemElim]), [
+                'action' => 'eliminate',
+                'engineering_notes' => 'Part sudah tersedia di ERP dengan kode lama.',
+            ])->assertRedirect(route('component-generators.show', $batch));
+            $this->assertFileExists($elimStagingFullPath);
+
+            // Verifikasi item 3
+            $this->actingAs($this->admin)->post(route('component-generators.verify-item', [$batch, $itemReject]), [
+                'action' => 'verify',
+                'final_code' => 'TEST-CG-REJ-01',
+                'final_name' => 'Part Akan Ditolak',
+                'material_type' => 'Plat Baja ST37',
+            ])->assertRedirect(route('component-generators.show', $batch));
+
+            // Kirim ke Ka. Engineering
+            $this->actingAs($this->admin)
+                ->post(route('component-generators.submit-to-head', $batch))
+                ->assertRedirect(route('component-generators.show', $batch));
+
+            // Tahap 3: Approval Ka. Engineering (Item 1 Setujui, Item 3 Tolak)
+            $this->actingAs($this->admin)->post(route('component-generators.head-decision', $batch), [
+                'decisions' => [
+                    $itemMaster->id => ['decision' => 'approve', 'notes' => 'OK'],
+                    $itemReject->id => ['decision' => 'reject', 'notes' => 'Desain dibatalkan'],
+                ],
+            ])->assertRedirect(route('component-generators.show', $batch));
+
+            // Foto staging item dieliminasi & item ditolak WAJIB langsung terhapus pasca headDecision
+            $itemElim->refresh();
+            $itemReject->refresh();
+            $itemMaster->refresh();
+            $this->assertNull($itemElim->photo_path);
+            $this->assertNull($itemReject->photo_path);
+            $this->assertFileDoesNotExist($elimStagingFullPath);
+            $this->assertFileDoesNotExist($rejectStagingFullPath);
+            // Foto staging item yang disetujui masih utuh menunggu finalisasi
+            $this->assertFileExists($masterReplacedStagingFullPath);
+
+            // Tahap 4: Finalisasi item 1 ke Master -> foto dipromote ke Master & file staging dihapus
+            $this->actingAs($this->admin)->post(route('component-generators.finalize-item', [$batch, $itemMaster]), [
+                'category' => 'subframe',
+                'uom' => 'Pcs',
+                'minimum_stock' => 5,
+            ])->assertRedirect(route('component-generators.show', $batch));
+
+            $itemMaster->refresh();
+            $component = Component::findOrFail($itemMaster->registered_component_id);
+
+            $this->assertSame(['TEST-CG-CLEAN-01'], $fakeStorage->promotedParts);
+            $this->assertSame('uploads/components/TEST-CG-CLEAN-01.png', $component->image_path);
+            $this->assertSame('uploads/components/TEST-CG-CLEAN-01.png', $itemMaster->photo_path);
+            $this->assertFileExists(public_path('uploads/components/TEST-CG-CLEAN-01.png'));
+            $this->assertFileDoesNotExist($masterReplacedStagingFullPath);
+            $this->assertStringContainsString('uploads/components/TEST-CG-CLEAN-01.png', (string) $itemMaster->photo_url);
+        } finally {
+            foreach ($createdStagingFiles as $f) {
+                if (is_file($f)) {
+                    @unlink($f);
+                }
+            }
+            foreach ($createdMasterFiles as $f) {
+                if (is_file($f)) {
+                    @unlink($f);
+                }
+            }
+        }
+    }
+
+    public function test_finalize_does_not_promote_photo_when_part_number_already_exists_and_dead_code_removed(): void
+    {
+        // Pastikan dead code camera_snapshot helper sudah dihapus
+        $this->assertFalse(method_exists(ComponentGeneratorController::class, 'storeStagingBase64Photo'));
+
+        $promoteCalled = false;
+        $fakeStorage = new class($promoteCalled) extends ComponentPhotoStorageService {
+            private bool $calledRef;
+
+            public function __construct(bool &$calledRef)
+            {
+                $this->calledRef = &$calledRef;
+            }
+
+            public function storeUploadedFile(UploadedFile $file, string $partNumber, bool $isNewWr = false): ?string
+            {
+                $this->calledRef = true;
+
+                return parent::storeUploadedFile($file, $partNumber, $isNewWr);
+            }
+        };
+        $this->app->instance(ComponentPhotoStorageService::class, $fakeStorage);
+
+        $batch = ComponentGeneratorBatch::create([
+            'batch_number' => 'CG-' . date('Ym') . '-999',
+            'title' => 'Batch Uji Rollback',
+            'status' => 'approved_engineering',
+            'requested_by' => $this->admin->id,
+        ]);
+
+        $item = ComponentGeneratorItem::create([
+            'batch_id' => $batch->id,
+            'requested_name' => 'Part Bentrok',
+            'material_type' => 'Plat Baja SS400',
+            'generated_code' => 'GEN-' . date('Ym') . '-999',
+            'final_code' => 'DUP-MASTER-99',
+            'final_name' => 'Part Bentrok',
+            'item_status' => 'approved_head',
+        ]);
+
+        // Simulasikan kode sudah lebih dulu terdaftar di Master Komponen
+        Component::create([
+            'part_number' => 'DUP-MASTER-99',
+            'name' => 'Existing Master Part',
+            'uom' => 'Pcs',
+            'source' => 'master',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($this->admin)->post(route('component-generators.finalize-item', [$batch, $item]), [
+            'uom' => 'Pcs',
+        ])->assertSessionHas('error');
+
+        $this->assertFalse($promoteCalled, 'Promote ke NAS/Mirror tidak boleh dipanggil jika pendaftaran Master gagal.');
+
+        // Pastikan constraint UNIQUE pada generated_code aktif di level database
+        $this->expectException(\Illuminate\Database\QueryException::class);
+        ComponentGeneratorItem::create([
+            'batch_id' => $batch->id,
+            'requested_name' => 'Part Duplikat Generated Code',
+            'material_type' => 'Plat Baja SS400',
+            'generated_code' => 'GEN-' . date('Ym') . '-999',
+            'item_status' => 'pending_engineering',
+        ]);
     }
 }

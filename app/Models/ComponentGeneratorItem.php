@@ -96,7 +96,20 @@ class ComponentGeneratorItem extends Model
 
     public function getPhotoUrlAttribute(): ?string
     {
-        return $this->photo_path ? asset($this->photo_path) : null;
+        if (!$this->photo_path) {
+            return null;
+        }
+
+        $normalized = ltrim(str_replace('\\', '/', trim($this->photo_path)), '/');
+        if (is_file(public_path($normalized))) {
+            return asset($normalized);
+        }
+
+        if ($this->registered_component_id && $this->relationLoaded('registeredComponent') && $this->registeredComponent) {
+            return $this->registeredComponent->image_url;
+        }
+
+        return asset($normalized);
     }
 
     public function getIsPdfPhotoAttribute(): bool

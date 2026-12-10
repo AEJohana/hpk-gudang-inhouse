@@ -43,10 +43,12 @@ class ComponentCodeGeneratorService
         $prefix = 'GEN-' . date('Ym') . '-';
 
         $existingItemCodes = ComponentGeneratorItem::where('generated_code', 'like', $prefix . '%')
+            ->lockForUpdate()
             ->pluck('generated_code')
             ->all();
 
         $existingFinalCodes = ComponentGeneratorItem::where('final_code', 'like', $prefix . '%')
+            ->lockForUpdate()
             ->pluck('final_code')
             ->all();
 
