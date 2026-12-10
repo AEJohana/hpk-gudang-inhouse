@@ -297,10 +297,12 @@
                             </label>
                             <div data-drop-zone class="p-2 bg-white border border-slate-200 rounded-xl space-y-1">
                                 <input type="file" 
+                                       x-ref="newCompFileInput"
                                        @change="handleFileUpload($event)" 
                                        accept="image/*,.pdf,application/pdf" 
                                        class="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-amber-50 file:text-amber-800 hover:file:bg-amber-100 cursor-pointer">
-                                <p class="text-[10px] text-slate-400 px-1">Format: JPG, PNG, WEBP, SVG, atau PDF (Maks. 15 MB).</p>
+                                <p class="text-[10px] text-slate-400 px-1">Format: JPG, PNG, WEBP, SVG, atau PDF (Maks. 15 MB &bull; Foto > 1 MB otomatis dikompresi).</p>
+                                <p x-show="newCompFileInfo" x-cloak class="text-[10px] font-semibold text-emerald-700 px-1" x-text="newCompFileInfo"></p>
                             </div>
                         </div>
 
@@ -313,13 +315,13 @@
                             </button>
                             <button type="button" 
                                     @click="saveAndPreviewNewComponent()" 
-                                    :disabled="isSubmittingNewComp" 
+                                    :disabled="isSubmittingNewComp || isCompressingNewCompFile" 
                                     style="background-color: #0a2342 !important; color: #ffffff !important;"
                                     class="w-full py-2.5 hover:bg-slate-800 active:scale-98 font-extrabold text-xs rounded-xl shadow-xs transition flex items-center justify-center space-x-2 cursor-pointer disabled:opacity-50"
                                     title="Simpan komponen baru dan tampilkan kartu preview">
-                                <i class="fa-solid fa-spinner fa-spin" x-show="isSubmittingNewComp"></i>
-                                <i class="fa-solid fa-check" x-show="!isSubmittingNewComp"></i>
-                                <span x-text="isSubmittingNewComp ? 'Menyimpan...' : 'Tampilkan Preview'">Tampilkan Preview</span>
+                                <i class="fa-solid fa-spinner fa-spin" x-show="isSubmittingNewComp || isCompressingNewCompFile"></i>
+                                <i class="fa-solid fa-check" x-show="!isSubmittingNewComp && !isCompressingNewCompFile"></i>
+                                <span x-text="isCompressingNewCompFile ? 'Mengompresi Foto...' : (isSubmittingNewComp ? 'Menyimpan...' : 'Tampilkan Preview')">Tampilkan Preview</span>
                             </button>
                         </div>
                     </div>
@@ -898,6 +900,8 @@
                 // Form Komponen Baru (Non-Master)
                 showNewCompForm: false,
                 isSubmittingNewComp: false,
+                isCompressingNewCompFile: false,
+                newCompFileInfo: '',
                 isMaterialDropdownOpen: false,
                 materialPresets: [
                     'Plat Hitam',
@@ -992,6 +996,10 @@
                         thickness_mm: '',
                         file: null
                     };
+                    this.newCompFileInfo = '';
+                    if (this.$refs.newCompFileInput) {
+                        this.$refs.newCompFileInput.value = '';
+                    }
                     this.selectedComponent = null;
                     this.isSearchOpen = false;
                     this.showNewCompForm = true;
@@ -999,12 +1007,78 @@
 
                 cancelNewComponentForm() {
                     this.showNewCompForm = false;
+                    this.newComp.file = null;
+                    this.newCompFileInfo = '';
+                    if (this.$refs.newCompFileInput) {
+                        this.$refs.newCompFileInput.value = '';
+                    }
                 },
 
-                handleFileUpload(event) {
+                formatFileSize(bytes) {
+                    if (!bytes || bytes < 1024) return (bytes || 0) + ' B';
+                    if (bytes < 1024 * 1024) return Math.round(bytes / 1024) + ' KB';
+                    return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+                },
+
+                async compressImageIfNeeded(file) {
+                    const compressibleMimes = ['image/jpeg', 'image/png', 'image/webp'];
+                    if (!file || !compressibleMimes.includes((file.type || '').toLowerCase()) || file.size <= 1024 * 1024) {
+                        return { file, compressed: false };
+                    }
+
+                    return new Promise((resolve) => {
+                        const objectUrl = URL.createObjectURL(file);
+                        const img = new Image();
+                        img.onload = () => {
+                            try {
+                                const maxSide = 1920;
+                                let width = img.naturalWidth || img.width;
+                                let height = img.naturalHeight || img.height;
+                                if (width > maxSide || height > maxSide) {
+                                    const ratio = Math.min(maxSide / width, maxSide / height);
+                                    width = Math.round(width * ratio);
+                                    height = Math.round(height * ratio);
+                                }
+
+                                const canvas = document.createElement('canvas');
+                                canvas.width = width;
+                                canvas.height = height;
+                                const ctx = canvas.getContext('2d');
+                                ctx.fillStyle = '#ffffff';
+                                ctx.fillRect(0, 0, width, height);
+                                ctx.drawImage(img, 0, 0, width, height);
+
+                                canvas.toBlob((blob) => {
+                                    URL.revokeObjectURL(objectUrl);
+                                    if (!blob || blob.size >= file.size) {
+                                        resolve({ file, compressed: false });
+                                        return;
+                                    }
+                                    const baseName = file.name.replace(/\.[^.]+$/, '') || 'komponen';
+                                    const compressedFile = new File([blob], baseName + '.jpg', {
+                                        type: 'image/jpeg',
+                                        lastModified: Date.now()
+                                    });
+                                    resolve({ file: compressedFile, compressed: true });
+                                }, 'image/jpeg', 0.82);
+                            } catch (err) {
+                                URL.revokeObjectURL(objectUrl);
+                                resolve({ file, compressed: false });
+                            }
+                        };
+                        img.onerror = () => {
+                            URL.revokeObjectURL(objectUrl);
+                            resolve({ file, compressed: false });
+                        };
+                        img.src = objectUrl;
+                    });
+                },
+
+                async handleFileUpload(event) {
                     const file = event.target.files[0] || null;
                     if (!file) {
                         this.newComp.file = null;
+                        this.newCompFileInfo = '';
                         return;
                     }
 
@@ -1014,6 +1088,7 @@
                         this.showAlert('Format File Tidak Didukung', 'Silakan pilih file gambar (JPG, PNG, WEBP, SVG) atau dokumen PDF.', 'warning');
                         event.target.value = '';
                         this.newComp.file = null;
+                        this.newCompFileInfo = '';
                         return;
                     }
 
@@ -1021,13 +1096,28 @@
                         this.showAlert('Ukuran File Terlalu Besar', 'Ukuran maksimal file yang diperbolehkan adalah 15 MB.', 'warning');
                         event.target.value = '';
                         this.newComp.file = null;
+                        this.newCompFileInfo = '';
                         return;
                     }
 
-                    this.newComp.file = file;
+                    this.isCompressingNewCompFile = true;
+                    try {
+                        const originalSize = file.size;
+                        const { file: finalFile, compressed } = await this.compressImageIfNeeded(file);
+                        this.newComp.file = finalFile;
+                        this.newCompFileInfo = compressed
+                            ? `${finalFile.name} — ${this.formatFileSize(finalFile.size)} (dikompresi dari ${this.formatFileSize(originalSize)})`
+                            : `${finalFile.name} — ${this.formatFileSize(finalFile.size)}`;
+                    } finally {
+                        this.isCompressingNewCompFile = false;
+                    }
                 },
 
                 async saveAndPreviewNewComponent() {
+                    if (this.isCompressingNewCompFile) {
+                        return;
+                    }
+
                     if (!this.newComp.name || !this.newComp.name.trim()) {
                         this.showAlert('Nama Komponen Wajib Diisi', 'Silakan masukkan nama komponen baru terlebih dahulu sebelum menampilkan preview.', 'warning');
                         return;
@@ -1066,8 +1156,31 @@
                             body: formData
                         });
 
-                        const res = await response.json();
-                        if (res.success && res.component) {
+                        if (response.status === 413) {
+                            this.showAlert(
+                                'Ukuran File Melebihi Batas Server (HTTP 413)',
+                                'Server menolak ukuran berkas yang dikirim karena melampaui batas post_max_size PHP atau client_max_body_size Nginx. Silakan gunakan file lebih kecil atau hubungi admin server untuk menaikkan batas upload.',
+                                'error'
+                            );
+                            return;
+                        }
+
+                        const contentType = (response.headers.get('content-type') || '').toLowerCase();
+                        let res = null;
+                        if (contentType.includes('application/json')) {
+                            res = await response.json();
+                        } else {
+                            const rawText = await response.text();
+                            this.showAlert(
+                                'Gagal Mendaftarkan Komponen',
+                                `Server mengembalikan respons tidak terduga (HTTP ${response.status}). Silakan coba lagi atau periksa log server.`,
+                                'error'
+                            );
+                            console.error('QuickStore non-JSON response:', response.status, rawText.slice(0, 300));
+                            return;
+                        }
+
+                        if (response.ok && res && res.success && res.component) {
                             const comp = res.component;
                             
                             let dimStr = '-';
@@ -1096,12 +1209,18 @@
                             this.selectedComponent = formattedComp;
                             this.searchQuery = formattedComp.name;
                             this.showNewCompForm = false;
+                            this.newComp.file = null;
+                            this.newCompFileInfo = '';
+                            if (this.$refs.newCompFileInput) {
+                                this.$refs.newCompFileInput.value = '';
+                            }
 
                             if (!this.itemDepartment) {
                                 this.smartSuggestRouting(formattedComp.name);
                             }
                         } else {
-                            this.showAlert('Gagal Mendaftarkan Komponen', res.message || 'Gagal mendaftarkan komponen baru ke sistem.', 'error');
+                            const firstFieldErr = res && res.errors ? Object.values(res.errors).flat()[0] : null;
+                            this.showAlert('Gagal Mendaftarkan Komponen', firstFieldErr || (res && res.message) || 'Gagal mendaftarkan komponen baru ke sistem.', 'error');
                         }
                     } catch (e) {
                         this.showAlert('Kesalahan Koneksi', 'Terjadi kesalahan komunikasi dengan server: ' + e.message, 'error');

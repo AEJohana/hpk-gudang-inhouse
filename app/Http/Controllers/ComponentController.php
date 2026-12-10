@@ -667,6 +667,34 @@ class ComponentController extends Controller
             ], 403);
         }
 
+        // Deteksi dini kegagalan upload pada level PHP (misal UPLOAD_ERR_INI_SIZE akibat batas php.ini server)
+        $rawUploadedImage = $request->files->get('image');
+        if ($rawUploadedImage instanceof \Symfony\Component\HttpFoundation\File\UploadedFile && !$rawUploadedImage->isValid()) {
+            $errCode = $rawUploadedImage->getError();
+            if ($errCode !== UPLOAD_ERR_NO_FILE) {
+                $maxPhpUpload = ini_get('upload_max_filesize') ?: '2M';
+                $errMessage = match ($errCode) {
+                    UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE => "Ukuran file melebihi batas upload PHP server saat ini ({$maxPhpUpload}). Gunakan foto berukuran lebih kecil atau minta admin menaikkan upload_max_filesize & post_max_size server.",
+                    UPLOAD_ERR_PARTIAL => 'Pengunggahan file terputus sebelum selesai (jaringan tidak stabil). Silakan unggah ulang.',
+                    UPLOAD_ERR_NO_TMP_DIR, UPLOAD_ERR_CANT_WRITE => 'Server gagal menulis file sementara upload (folder temp penuh atau tidak writable). Hubungi admin server.',
+                    default => "File foto/PDF gagal diterima server (kode error upload PHP: {$errCode}). Silakan coba unggah ulang.",
+                };
+
+                Log::warning('QuickStore PHP upload error', [
+                    'error_code' => $errCode,
+                    'php_upload_max_filesize' => $maxPhpUpload,
+                    'php_post_max_size' => ini_get('post_max_size'),
+                    'user_id' => auth()->id(),
+                ]);
+
+                return response()->json([
+                    'success' => false,
+                    'message' => $errMessage,
+                    'errors' => ['image' => [$errMessage]],
+                ], 422);
+            }
+        }
+
         $validated = $request->validate([
             'name' => 'required|string|max:255',
             'part_number' => 'nullable|string|max:50|unique:components,part_number',
@@ -678,6 +706,12 @@ class ComponentController extends Controller
             'specification' => 'nullable|string',
             'image' => 'nullable|file|mimes:jpg,jpeg,png,webp,svg,pdf|max:15360',
             'camera_snapshot' => 'nullable|string',
+        ], [
+            'name.required' => 'Nama komponen baru wajib diisi.',
+            'image.uploaded' => 'File gagal diunggah ke server. Periksa ukuran file terhadap batas server (upload_max_filesize) atau stabilitas jaringan.',
+            'image.file' => 'Lampiran harus berupa berkas yang valid.',
+            'image.mimes' => 'Format file harus JPG, PNG, WEBP, SVG, atau PDF.',
+            'image.max' => 'Ukuran maksimal file yang diperbolehkan adalah 15 MB.',
         ]);
 
         try {
@@ -698,6 +732,12 @@ class ComponentController extends Controller
 
             if ($request->hasFile('image')) {
                 $imagePath = $storageService->storeUploadedFile($request->file('image'), $partNumber, isNewWr: true);
+                if (!$imagePath) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'Gagal menyimpan file foto/PDF ke penyimpanan server maupun NAS. Periksa izin tulis folder uploads/components dan mount NAS.',
+                    ], 500);
+                }
             } elseif (!empty($request->camera_snapshot)) {
                 $imagePath = $storageService->storeBase64($request->camera_snapshot, $partNumber, isNewWr: true);
             }

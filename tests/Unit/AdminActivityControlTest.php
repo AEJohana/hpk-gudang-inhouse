@@ -16,8 +16,10 @@ use App\Models\Warehouse;
 use App\Models\WorkRequest;
 use App\Models\WorkRequestLog;
 use App\Models\WorkRequestStep;
+use App\Services\ComponentPhotoStorageService;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
@@ -62,6 +64,8 @@ class AdminActivityControlTest extends TestCase
             $table->string('part_number')->unique();
             $table->string('name');
             $table->string('uom')->default('PCS');
+            $table->string('image_path')->nullable();
+            $table->string('source', 20)->default('master');
             $table->boolean('is_active')->default(true);
             $table->timestamps();
         });
@@ -437,5 +441,153 @@ class AdminActivityControlTest extends TestCase
         ]), $disp);
         $this->assertDatabaseMissing('disposals', ['id' => $disp->id]);
         $this->assertDatabaseMissing('disposal_items', ['disposal_id' => $disp->id]);
+    }
+
+    public function test_admin_can_replace_and_remove_photo_on_adhoc_wr_component_with_full_cleanup(): void
+    {
+        $baseNas = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'hpk_ac_nas_' . uniqid();
+        $newWrNas = $baseNas . DIRECTORY_SEPARATOR . 'NewKomponenWR';
+        $mirrorDir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'hpk_ac_mirror_' . uniqid();
+        $fallbackDir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'hpk_ac_fb_' . uniqid();
+        @mkdir($newWrNas, 0775, true);
+        @mkdir($mirrorDir, 0775, true);
+        @mkdir($fallbackDir, 0775, true);
+
+        $isolatedStorage = new class($baseNas, $mirrorDir, $fallbackDir) extends ComponentPhotoStorageService {
+            public function __construct(
+                private string $nas,
+                private string $mirror,
+                private string $fallback
+            ) {}
+            public function getExternalDirectory(): string { return $this->nas; }
+            public function getUncDirectory(): string { return ''; }
+            public function getMirrorDirectory(): string { return $this->mirror; }
+            public function getFallbackStorageDirectory(): string { return $this->fallback; }
+        };
+        $this->app->instance(ComponentPhotoStorageService::class, $isolatedStorage);
+
+        try {
+            $partCode = 'NEW-20261210-OYFQ';
+            $adhocComp = Component::create([
+                'part_number' => $partCode,
+                'name' => 'Bracket Custom WR',
+                'uom' => 'PCS',
+                'image_path' => "uploads/components/{$partCode}.png",
+                'source' => 'wr_adhoc',
+            ]);
+
+            $wr = WorkRequest::create([
+                'wri_number' => 'WR/Dept Gudang/20261210/1/Baru/1',
+                'component_id' => $adhocComp->id,
+                'requested_by_user_id' => $this->admin->id,
+                'dept_pengaju' => 'Dept Gudang',
+                'dept_penerima' => 'Dept Laser Cutting',
+                'quantity_requested' => 4,
+                'original_quantity_requested' => 4,
+                'priority' => 'normal',
+                'status' => 'Dalam antrian',
+            ]);
+
+            // Simulasikan foto lama (.png) eksis di NAS NewKomponenWR, Mirror, & Fallback
+            $oldNasPng = $newWrNas . DIRECTORY_SEPARATOR . "{$partCode}.png";
+            $oldMirrorPng = $mirrorDir . DIRECTORY_SEPARATOR . "{$partCode}.png";
+            $oldFallbackPng = $fallbackDir . DIRECTORY_SEPARATOR . "{$partCode}.png";
+            file_put_contents($oldNasPng, str_repeat('X', 120));
+            file_put_contents($oldMirrorPng, str_repeat('X', 120));
+            file_put_contents($oldFallbackPng, str_repeat('X', 120));
+
+            // 1. Ganti dengan foto baru (.jpg)
+            $newFile = UploadedFile::fake()->create('pengganti.jpg', 80, 'image/jpeg');
+            $reqReplace = Request::create('/admin/activity-control/work-requests/' . $wr->id, 'PUT', [
+                'quantity_requested' => 4,
+                'priority' => 'normal',
+                'status' => 'Dalam antrian',
+                'reason' => 'Ganti foto komponen baru yang sebelumnya salah upload',
+            ], [], [
+                'component_photo' => $newFile,
+            ]);
+
+            $controller = new ActivityControlController();
+            $resReplace = $controller->updateWorkRequest($reqReplace, $wr);
+            $this->assertEquals(302, $resReplace->getStatusCode());
+
+            $adhocComp->refresh();
+            $this->assertSame("uploads/components/{$partCode}.jpg", $adhocComp->image_path);
+
+            // Foto lama (.png) WAJIB terhapus di seluruh 3 tier penyimpanan — hanya 1 file .jpg tersisa
+            $this->assertFileDoesNotExist($oldNasPng);
+            $this->assertFileDoesNotExist($oldMirrorPng);
+            $this->assertFileDoesNotExist($oldFallbackPng);
+            $this->assertFileExists($newWrNas . DIRECTORY_SEPARATOR . "{$partCode}.jpg");
+            $this->assertFileExists($mirrorDir . DIRECTORY_SEPARATOR . "{$partCode}.jpg");
+
+            // 2. Hapus foto saja (remove_photo = 1)
+            $reqRemove = Request::create('/admin/activity-control/work-requests/' . $wr->id, 'PUT', [
+                'quantity_requested' => 4,
+                'priority' => 'normal',
+                'status' => 'Dalam antrian',
+                'remove_photo' => '1',
+                'reason' => 'Kosongkan sementara foto komponen baru',
+            ]);
+            $resRemove = $controller->updateWorkRequest($reqRemove, $wr);
+            $this->assertEquals(302, $resRemove->getStatusCode());
+
+            $adhocComp->refresh();
+            $this->assertNull($adhocComp->image_path);
+            $this->assertFileDoesNotExist($newWrNas . DIRECTORY_SEPARATOR . "{$partCode}.jpg");
+            $this->assertFileDoesNotExist($mirrorDir . DIRECTORY_SEPARATOR . "{$partCode}.jpg");
+        } finally {
+            foreach ([$newWrNas, $baseNas, $mirrorDir, $fallbackDir] as $dir) {
+                if (is_dir($dir)) {
+                    foreach (glob($dir . DIRECTORY_SEPARATOR . '*') ?: [] as $f) {
+                        if (is_file($f)) {
+                            @unlink($f);
+                        }
+                    }
+                    @rmdir($dir);
+                }
+            }
+        }
+    }
+
+    public function test_admin_override_blocks_photo_change_on_master_component(): void
+    {
+        $masterComp = $this->component;
+        $masterComp->update([
+            'source' => 'master',
+            'image_path' => 'uploads/components/PART-CTRL-01.jpg',
+        ]);
+
+        $wr = WorkRequest::create([
+            'wri_number' => 'WR/Dept Gudang/20261210/2/PART-CTRL-01/1',
+            'component_id' => $masterComp->id,
+            'requested_by_user_id' => $this->admin->id,
+            'dept_pengaju' => 'Dept Gudang',
+            'dept_penerima' => 'Dept Laser Cutting',
+            'quantity_requested' => 5,
+            'original_quantity_requested' => 5,
+            'priority' => 'normal',
+            'status' => 'Dalam antrian',
+        ]);
+
+        $controller = new ActivityControlController();
+        $reqMasterUpload = Request::create('/admin/activity-control/work-requests/' . $wr->id, 'PUT', [
+            'quantity_requested' => 5,
+            'priority' => 'normal',
+            'status' => 'Dalam antrian',
+            'reason' => 'Coba ganti foto master dari WRI',
+        ], [], [
+            'component_photo' => UploadedFile::fake()->create('hack_master.jpg', 50, 'image/jpeg'),
+        ]);
+
+        $res = $controller->updateWorkRequest($reqMasterUpload, $wr);
+        $this->assertEquals(302, $res->getStatusCode());
+        $this->assertSame(
+            'Foto Komponen Master tidak dapat diubah dari Override WRI. Silakan gunakan modul ECR atau Edit Master Komponen.',
+            session('error')
+        );
+
+        $masterComp->refresh();
+        $this->assertSame('uploads/components/PART-CTRL-01.jpg', $masterComp->image_path);
     }
 }

@@ -64,6 +64,24 @@ class ComponentPhotoStorageService
             $dir = '/' . $dir;
         }
 
+        // Auto-resolve jika .env produksi menulis 'Gudang Komponen In House' sementara folder fisik NAS bernama 'Komonpen Gudang In House'
+        if (!empty($dir) && !@is_dir($dir)) {
+            $altDir = null;
+            if (str_contains($dir, 'Gudang Komponen In House')) {
+                $altDir = str_replace('Gudang Komponen In House', 'Komonpen Gudang In House', $dir);
+            } elseif (str_contains($dir, 'Komonpen Gudang In House')) {
+                $altDir = str_replace('Komonpen Gudang In House', 'Gudang Komponen In House', $dir);
+            }
+
+            if ($altDir && $altDir !== $dir && @is_dir($altDir)) {
+                if (!self::$externalDirTypoLogged) {
+                    self::$externalDirTypoLogged = true;
+                    Log::warning("ComponentPhotoStorageService: path konfigurasi [{$dir}] tidak ditemukan; dialihkan otomatis ke folder NAS yang ada [{$altDir}]. Harap selaraskan COMPONENT_EXTERNAL_PHOTO_DIR di .env.");
+                }
+                return $altDir;
+            }
+        }
+
         return $dir;
     }
 
@@ -194,18 +212,27 @@ class ComponentPhotoStorageService
         }
 
         // 2. Simpan fisik ke Drive Z: / UNC (Folder Utama Master atau Subfolder NewKomponenWR)
+        $nasSaved = false;
         if ($destDir) {
             $nasTargetFile = rtrim($destDir, '\\/') . DIRECTORY_SEPARATOR . $fileName;
             if ($savedLocalPath && @file_exists($savedLocalPath)) {
                 if (@copy($savedLocalPath, $nasTargetFile)) {
                     $stored = true;
+                    $nasSaved = true;
                 }
             } elseif ($file->getRealPath() && @file_exists($file->getRealPath())) {
                 $raw = @file_get_contents($file->getRealPath());
                 if ($raw !== false && @file_put_contents($nasTargetFile, $raw) !== false) {
                     $stored = true;
+                    $nasSaved = true;
                 }
             }
+
+            if (!$nasSaved) {
+                Log::warning("ComponentPhotoStorageService: gagal menyalin [{$fileName}] ke direktori NAS [{$destDir}].");
+            }
+        } elseif (!empty($targetNasDir)) {
+            Log::warning("ComponentPhotoStorageService: direktori NAS tidak ditemukan atau tidak writable untuk [{$fileName}] (target: {$targetNasDir}). File hanya tersimpan di lokal: " . ($savedLocalPath ?: 'TIDAK TERSIMPAN'));
         }
 
         if (!$stored) {
@@ -362,6 +389,11 @@ class ComponentPhotoStorageService
     protected static ?string $cacheVersion = null;
 
     /**
+     * Prevent flooding logs when auto-resolving sibling NAS directory typo.
+     */
+    protected static bool $externalDirTypoLogged = false;
+
+    /**
      * Normalize directory path consistently without performing blocking filesystem I/O.
      */
     protected function normalizeDirectoryPath(?string $dir): string
@@ -404,6 +436,7 @@ class ComponentPhotoStorageService
         self::$dirIndexMemoryCache = [];
         self::$unreachableDirCache = [];
         self::$cacheVersion = null;
+        self::$externalDirTypoLogged = false;
     }
 
     /**
@@ -419,7 +452,9 @@ class ComponentPhotoStorageService
                 $nextVersion = str_replace('.', '_', (string) microtime(true));
                 \Illuminate\Support\Facades\Cache::forever('component_photo_cache_version', $nextVersion);
                 self::$cacheVersion = $nextVersion;
-            } catch (\Throwable $e) {}
+            } catch (\Throwable $e) {
+                Log::warning('ComponentPhotoStorageService: gagal mereset cache indeks foto: ' . $e->getMessage());
+            }
         }
     }
 
@@ -706,12 +741,24 @@ class ComponentPhotoStorageService
         }
 
         // =========================================================================
-        // PRIORITAS 3: image_path di database jika berupa file lokal valid di webroot
+        // PRIORITAS 3: Direct file lookup berdasarkan image_path di database (bypass stale dir_index cache)
         // =========================================================================
         if ($imagePath && !str_starts_with($imagePath, 'http')) {
-            $fullDbPath = $this->resolvePublicPath($imagePath);
-            if (@file_exists($fullDbPath) && @filesize($fullDbPath) > 50) {
-                return @realpath($fullDbPath) ?: $fullDbPath;
+            $cleanRel = ltrim(str_replace(['\\', '/'], DIRECTORY_SEPARATOR, trim($imagePath)), '\\/');
+            $baseFileName = basename($cleanRel);
+
+            $directCandidates = array_filter([
+                $this->resolvePublicPath($imagePath),
+                $baseFileName ? rtrim($this->getFallbackStorageDirectory(), '\\/') . DIRECTORY_SEPARATOR . $baseFileName : null,
+                function_exists('storage_path') ? storage_path('app' . DIRECTORY_SEPARATOR . 'public' . DIRECTORY_SEPARATOR . $cleanRel) : null,
+                ($baseFileName && !empty($extDir)) ? rtrim($this->getNewWrComponentDirectory(), '\\/') . DIRECTORY_SEPARATOR . $baseFileName : null,
+                ($baseFileName && !empty($extDir)) ? rtrim($extDir, '\\/') . DIRECTORY_SEPARATOR . $baseFileName : null,
+            ]);
+
+            foreach (array_unique($directCandidates) as $candidatePath) {
+                if (@file_exists($candidatePath) && @filesize($candidatePath) > 50) {
+                    return @realpath($candidatePath) ?: $candidatePath;
+                }
             }
         }
 
@@ -730,39 +777,56 @@ class ComponentPhotoStorageService
     }
 
     /**
-     * Delete existing physical photos for a part when replaced.
+     * Delete existing physical photos for a part when replaced or removed.
      */
     public function cleanExistingFilesForPart(string $cleanPn, string $exceptExt = '', bool $isNewWr = false): void
     {
-        $extDirs = array_filter([
-            $this->getExternalDirectory(),
-            $this->getNewWrComponentDirectory(),
+        $extDir = $this->getExternalDirectory();
+        $candidateDirs = array_filter([
+            $extDir,
+            !empty($extDir) ? $this->getNewWrComponentDirectory() : null,
+            $this->getMirrorDirectory(),
+            $this->getFallbackStorageDirectory(),
         ]);
-        $mirrorDir = $this->getMirrorDirectory();
+
+        // Pada Windows, sertakan jalur fallback UNC bila drive primer tidak terjangkau
+        if (DIRECTORY_SEPARATOR === '\\' && (empty($extDir) || !$this->isDirectoryAvailable($extDir))) {
+            $uncDir = $this->getUncDirectory();
+            if (!empty($uncDir)) {
+                $candidateDirs[] = $uncDir;
+                $candidateDirs[] = $this->getNewWrUncDirectory();
+            }
+        }
+
+        $candidateDirs = array_values(array_unique($candidateDirs));
         $candidateExts = $this->getCandidateExtensions();
         $exceptExtLower = strtolower(trim($exceptExt, '. '));
 
-        foreach ($candidateExts as $ext) {
-            if (strtolower($ext) === $exceptExtLower) {
+        foreach ($candidateDirs as $dir) {
+            if (!@is_dir($dir)) {
                 continue;
             }
-
-            // External dirs cleanup
-            foreach ($extDirs as $extDir) {
-                if (file_exists($extDir)) {
-                    $p1 = rtrim($extDir, '\\/') . DIRECTORY_SEPARATOR . "{$cleanPn}.{$ext}";
-                    if (file_exists($p1)) {
-                        @unlink($p1);
-                    }
+            $trimmedDir = rtrim($dir, '\\/');
+            foreach ($candidateExts as $ext) {
+                if ($exceptExtLower !== '' && strtolower($ext) === $exceptExtLower) {
+                    continue;
+                }
+                $fullPath = $trimmedDir . DIRECTORY_SEPARATOR . "{$cleanPn}.{$ext}";
+                if (@is_file($fullPath)) {
+                    @unlink($fullPath);
                 }
             }
-
-            // Mirror dir cleanup
-            $p2 = $mirrorDir . DIRECTORY_SEPARATOR . "{$cleanPn}.{$ext}";
-            if (file_exists($p2)) {
-                @unlink($p2);
-            }
         }
+    }
+
+    /**
+     * Delete all physical photos across all tiers (NAS, UNC, Mirror, Fallback) for a part and reset cache.
+     */
+    public function deleteAllFilesForPart(string $partNumber, bool $isNewWr = false): void
+    {
+        $cleanPn = $this->sanitizePartNumber($partNumber);
+        $this->cleanExistingFilesForPart($cleanPn, '', $isNewWr);
+        $this->clearCache();
     }
 
     /**

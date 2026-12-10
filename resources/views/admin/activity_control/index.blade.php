@@ -192,13 +192,26 @@
                         <tbody class="divide-y divide-slate-100">
                             @forelse($workRequests as $wr)
                                 @php
+                                    $comp = $wr->component;
+                                    $isAdhocComp = $comp && (
+                                        $comp->source === 'wr_adhoc'
+                                        || str_starts_with(strtoupper((string) $comp->part_number), 'NEW-')
+                                    );
+                                    $isPdfDrawing = $comp && str_ends_with(strtolower((string) $comp->image_path), '.pdf');
                                     $editWriPayload = [
                                         'wriNumber' => $wr->wri_number,
-                                        'componentName' => $wr->component?->name ?? '-',
+                                        'componentName' => $comp?->name ?? '-',
+                                        'partNumber' => $comp?->part_number ?? '-',
+                                        'isAdhocComponent' => (bool) $isAdhocComp,
+                                        'hasPhoto' => !empty($comp?->image_path),
+                                        'imageUrl' => $comp ? $comp->image_url : asset('images/placeholder_part.svg'),
+                                        'isPdfDrawing' => (bool) $isPdfDrawing,
+                                        'masterEditUrl' => ($comp && !$isAdhocComp && \Illuminate\Support\Facades\Route::has('components.edit')) ? route('components.edit', $comp) : '',
+                                        'ecrCreateUrl' => ($comp && !$isAdhocComp && \Illuminate\Support\Facades\Route::has('ecrs.create')) ? route('ecrs.create', ['component_id' => $comp->id]) : '',
                                         'qty' => (float) $wr->quantity_requested,
                                         'qtyProduced' => (float) $wr->quantity_produced,
                                         'qtyReceived' => (float) $wr->quantity_received,
-                                        'uom' => $wr->component?->uom ?? 'PCS',
+                                        'uom' => $comp?->uom ?? 'PCS',
                                         'priority' => $wr->priority ?: 'normal',
                                         'status' => $wr->status ?: 'Dalam antrian',
                                         'approvalPengaju' => $wr->approval_pengaju ?: 'Menunggu',
@@ -211,7 +224,7 @@
                                     ];
                                     $deleteWriPayload = [
                                         'wriNumber' => $wr->wri_number,
-                                        'componentName' => $wr->component?->name ?? '-',
+                                        'componentName' => $comp?->name ?? '-',
                                         'receivedQty' => (float) $wr->quantity_received,
                                         'actionUrl' => route('admin.activity-control.work-requests.destroy', $wr),
                                     ];
@@ -229,7 +242,12 @@
                                     </td>
                                     <td class="py-3 px-4 align-top">
                                         <div class="font-bold text-slate-900">{{ $wr->component?->name ?? '-' }}</div>
-                                        <div class="font-mono text-[10px] text-slate-500">{{ $wr->component?->part_number ?? '-' }}</div>
+                                        <div class="flex items-center flex-wrap gap-1.5 mt-0.5">
+                                            <span class="font-mono text-[10px] text-slate-500">{{ $wr->component?->part_number ?? '-' }}</span>
+                                            @if($isAdhocComp)
+                                                <span class="inline-flex px-1.5 py-0.2 rounded text-[9px] font-bold bg-amber-100 text-amber-800 border border-amber-200">Part Baru WR</span>
+                                            @endif
+                                        </div>
                                     </td>
                                     <td class="py-3 px-4 align-top">
                                         <div class="text-slate-700 font-semibold">{{ $wr->dept_pengaju ?: '-' }} → {{ $wr->dept_penerima ?: '-' }}</div>
@@ -480,12 +498,18 @@
 
         <!-- MODAL 1: FULL WRI OVERRIDE -->
         <div x-show="editWriModal.open" x-cloak style="display: none;" class="fixed inset-0 z-50 overflow-y-auto bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-            <div class="bg-white rounded-3xl max-w-lg w-full p-5 shadow-2xl border border-slate-200 space-y-4" @click.outside="editWriModal.open = false">
+            <div class="bg-white rounded-3xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-5 shadow-2xl border border-slate-200 space-y-4" @click.outside="closeEditWriModal()">
                 <div class="flex items-center justify-between border-b border-slate-100 pb-3">
-                    <h3 class="text-sm font-extrabold text-slate-900">Full Override WRI: <span class="font-mono text-blue-700" x-text="editWriModal.wriNumber"></span></h3>
-                    <button type="button" @click="editWriModal.open = false" class="text-slate-400 hover:text-slate-700"><i class="fa-solid fa-xmark"></i></button>
+                    <div class="min-w-0">
+                        <h3 class="text-sm font-extrabold text-slate-900 truncate">Full Override WRI: <span class="font-mono text-blue-700" x-text="editWriModal.wriNumber"></span></h3>
+                        <p class="text-[11px] text-slate-500 truncate">
+                            <span x-text="editWriModal.componentName"></span>
+                            (<span class="font-mono" x-text="editWriModal.partNumber"></span>)
+                        </p>
+                    </div>
+                    <button type="button" @click="closeEditWriModal()" class="text-slate-400 hover:text-slate-700 shrink-0 ml-2 cursor-pointer"><i class="fa-solid fa-xmark"></i></button>
                 </div>
-                <form :action="editWriModal.actionUrl" method="POST" class="space-y-3">
+                <form :action="editWriModal.actionUrl" method="POST" enctype="multipart/form-data" class="space-y-3">
                     @csrf
                     @method('PUT')
                     <div class="grid grid-cols-3 gap-2">
@@ -552,13 +576,123 @@
                         <label class="block text-[11px] font-bold text-slate-700 mb-1">Catatan</label>
                         <input type="text" name="notes" x-model="editWriModal.notes" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl">
                     </div>
+
+                    <!-- PANEL FOTO / GAMBAR TEKNIK KOMPONEN (OPSI A: EDIT KHUSUS PART BARU WR) -->
+                    <div class="p-3 rounded-2xl border space-y-2.5"
+                         :class="editWriModal.isAdhocComponent ? 'bg-amber-50/50 border-amber-200' : 'bg-slate-50 border-slate-200'">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-[11px] font-extrabold text-slate-800 flex items-center gap-1.5">
+                                <i class="fa-regular fa-image text-amber-600"></i>
+                                <span>Foto / Gambar Teknik Komponen</span>
+                            </span>
+                            <template x-if="editWriModal.isAdhocComponent">
+                                <span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-100 text-amber-900 border border-amber-300">Part Baru WR</span>
+                            </template>
+                            <template x-if="!editWriModal.isAdhocComponent">
+                                <span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-blue-100 text-blue-800 border border-blue-200">Komponen Master</span>
+                            </template>
+                        </div>
+
+                        <div class="flex items-start gap-3">
+                            <!-- Pratinjau Thumbnail -->
+                            <div class="w-16 h-16 rounded-xl border border-slate-200 bg-white overflow-hidden flex items-center justify-center shrink-0 relative">
+                                <template x-if="editWriModal.selectedPhotoPreviewUrl && !editWriModal.selectedPhotoIsPdf">
+                                    <img :src="editWriModal.selectedPhotoPreviewUrl" alt="Preview Baru" class="w-full h-full object-cover">
+                                </template>
+                                <template x-if="editWriModal.selectedPhotoIsPdf">
+                                    <div class="text-center text-rose-600">
+                                        <i class="fa-solid fa-file-pdf text-xl block"></i>
+                                        <span class="text-[9px] font-bold">PDF Baru</span>
+                                    </div>
+                                </template>
+                                <template x-if="!editWriModal.selectedPhotoPreviewUrl && !editWriModal.selectedPhotoIsPdf">
+                                    <div class="w-full h-full flex items-center justify-center">
+                                        <template x-if="editWriModal.isPdfDrawing">
+                                            <div class="text-center text-rose-600">
+                                                <i class="fa-solid fa-file-pdf text-xl block"></i>
+                                                <span class="text-[9px] font-bold">PDF</span>
+                                            </div>
+                                        </template>
+                                        <template x-if="!editWriModal.isPdfDrawing">
+                                            <img :src="editWriModal.imageUrl"
+                                                 alt="Foto Komponen"
+                                                 class="w-full h-full object-cover"
+                                                 x-on:error="$el.src = '{{ asset('images/placeholder_part.svg') }}'">
+                                        </template>
+                                    </div>
+                                </template>
+                            </div>
+
+                            <!-- Kontrol Upload (Khusus wr_adhoc) / Info Master (Opsi A) -->
+                            <div class="flex-1 min-w-0 space-y-1.5">
+                                <template x-if="editWriModal.isAdhocComponent">
+                                    <div class="space-y-1.5">
+                                        <input type="file"
+                                               name="component_photo"
+                                               x-ref="overridePhotoInput"
+                                               @change="handleOverridePhotoChange($event)"
+                                               accept="image/*,.pdf,application/pdf"
+                                               class="block w-full text-[11px] text-slate-600 file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:text-[10px] file:font-bold file:bg-[#0a2342] file:text-white hover:file:bg-slate-800 cursor-pointer">
+                                        <p class="text-[10px] text-slate-500 leading-snug">
+                                            Upload foto/PDF baru otomatis menghapus file lama dan menggantinya dengan kode <span class="font-mono font-bold" x-text="editWriModal.partNumber"></span> (Maks. 15 MB &bull; Foto > 1 MB dikompresi otomatis).
+                                        </p>
+                                        <p x-show="editWriModal.selectedPhotoInfo" x-cloak class="text-[10px] font-bold text-emerald-700" x-text="editWriModal.selectedPhotoInfo"></p>
+
+                                        <div class="flex items-center justify-between gap-2 pt-0.5 flex-wrap">
+                                            <label class="inline-flex items-center space-x-1.5 text-[10px] font-bold text-rose-700 cursor-pointer"
+                                                   :class="editWriModal.hasSelectedNewPhoto ? 'opacity-45 cursor-not-allowed' : ''">
+                                                <input type="checkbox"
+                                                       name="remove_photo"
+                                                       value="1"
+                                                       x-model="editWriModal.removePhoto"
+                                                       :disabled="editWriModal.hasSelectedNewPhoto"
+                                                       class="rounded border-rose-300 text-rose-600">
+                                                <span>Hapus foto lama saja (kosongkan)</span>
+                                            </label>
+                                            <a :href="editWriModal.imageUrl" target="_blank" class="text-[10px] font-bold text-blue-700 hover:underline">
+                                                Lihat Saat Ini &rarr;
+                                            </a>
+                                        </div>
+                                    </div>
+                                </template>
+
+                                <template x-if="!editWriModal.isAdhocComponent">
+                                    <div class="space-y-1.5">
+                                        <p class="text-[11px] text-slate-600 leading-snug">
+                                            Foto komponen <strong>Master Resmi</strong> dipakai bersama di seluruh stok &amp; WR lain, sehingga penggantiannya dilakukan melalui <strong>ECR</strong> atau <strong>Edit Master Komponen</strong>.
+                                        </p>
+                                        <div class="flex items-center flex-wrap gap-1.5">
+                                            <a :href="editWriModal.imageUrl" target="_blank" class="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-[10px] font-bold">
+                                                <i class="fa-solid fa-arrow-up-right-from-square mr-1"></i>Lihat Foto
+                                            </a>
+                                            <template x-if="editWriModal.ecrCreateUrl">
+                                                <a :href="editWriModal.ecrCreateUrl" target="_blank" class="px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-bold">
+                                                    <i class="fa-solid fa-file-pen mr-1"></i>Ajukan ECR
+                                                </a>
+                                            </template>
+                                            <template x-if="editWriModal.masterEditUrl">
+                                                <a :href="editWriModal.masterEditUrl" target="_blank" class="px-2 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 text-[10px] font-bold">
+                                                    <i class="fa-solid fa-pen-to-square mr-1"></i>Edit Master
+                                                </a>
+                                            </template>
+                                        </div>
+                                    </div>
+                                </template>
+                            </div>
+                        </div>
+                    </div>
+
                     <div>
                         <label class="block text-[11px] font-bold text-slate-700 mb-1">Alasan Override Admin <span class="text-rose-500">*</span></label>
                         <textarea name="reason" rows="2" required placeholder="Wajib diisi untuk Audit Log..." class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl"></textarea>
                     </div>
                     <div class="pt-2 flex justify-end space-x-2">
-                        <button type="button" @click="editWriModal.open = false" class="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">Batal</button>
-                        <button type="submit" style="background-color: #0a2342; color: #fff;" class="px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer">Simpan Override</button>
+                        <button type="button" @click="closeEditWriModal()" class="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer">Batal</button>
+                        <button type="submit"
+                                :disabled="editWriModal.isCompressingPhoto"
+                                style="background-color: #0a2342; color: #fff;"
+                                class="px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                                x-text="editWriModal.isCompressingPhoto ? 'Mengompresi Foto...' : 'Simpan Override'">Simpan Override</button>
                     </div>
                 </form>
             </div>
@@ -786,7 +920,7 @@
             return {
                 selectedWriIds: [],
                 selectedTxIds: [],
-                editWriModal: { open: false, wriNumber: '', componentName: '', qty: '', qtyProduced: 0, qtyReceived: 0, uom: 'PCS', priority: 'normal', status: '', approvalPengaju: 'Menunggu', approvalPenerima: 'Menunggu', deptPenerima: '', assignedOperator: '', isFinal: false, notes: '', actionUrl: '' },
+                editWriModal: { open: false, wriNumber: '', componentName: '', partNumber: '', isAdhocComponent: false, hasPhoto: false, imageUrl: '', isPdfDrawing: false, masterEditUrl: '', ecrCreateUrl: '', qty: '', qtyProduced: 0, qtyReceived: 0, uom: 'PCS', priority: 'normal', status: '', approvalPengaju: 'Menunggu', approvalPenerima: 'Menunggu', deptPenerima: '', assignedOperator: '', isFinal: false, notes: '', actionUrl: '', removePhoto: false, hasSelectedNewPhoto: false, isCompressingPhoto: false, selectedPhotoInfo: '', selectedPhotoPreviewUrl: '', selectedPhotoIsPdf: false },
                 deleteWriModal: { open: false, wriNumber: '', componentName: '', receivedQty: 0, actionUrl: '' },
                 bulkWriModal: { open: false },
                 editTxModal: { open: false, txNumber: '', type: '', notes: '', items: [], actionUrl: '' },
@@ -802,7 +936,146 @@
                     this.selectedTxIds = checked ? [...ids] : [];
                 },
                 openEditWriModal(data) {
-                    this.editWriModal = { open: true, ...data };
+                    this.resetOverridePhotoState();
+                    this.editWriModal = {
+                        ...this.editWriModal,
+                        ...data,
+                        open: true,
+                        removePhoto: false,
+                        hasSelectedNewPhoto: false,
+                        isCompressingPhoto: false,
+                        selectedPhotoInfo: '',
+                        selectedPhotoPreviewUrl: '',
+                        selectedPhotoIsPdf: false,
+                    };
+                    this.$nextTick(() => {
+                        if (this.$refs.overridePhotoInput) {
+                            this.$refs.overridePhotoInput.value = '';
+                        }
+                    });
+                },
+                closeEditWriModal() {
+                    this.resetOverridePhotoState();
+                    this.editWriModal.open = false;
+                },
+                resetOverridePhotoState() {
+                    if (this.editWriModal.selectedPhotoPreviewUrl) {
+                        URL.revokeObjectURL(this.editWriModal.selectedPhotoPreviewUrl);
+                    }
+                    this.editWriModal.selectedPhotoPreviewUrl = '';
+                    this.editWriModal.selectedPhotoIsPdf = false;
+                    this.editWriModal.selectedPhotoInfo = '';
+                    this.editWriModal.hasSelectedNewPhoto = false;
+                    this.editWriModal.isCompressingPhoto = false;
+                    this.editWriModal.removePhoto = false;
+                    if (this.$refs.overridePhotoInput) {
+                        this.$refs.overridePhotoInput.value = '';
+                    }
+                },
+                formatBytes(bytes) {
+                    if (!bytes || bytes < 1024) return (bytes || 0) + ' B';
+                    if (bytes < 1024 * 1024) return Math.round(bytes / 1024) + ' KB';
+                    return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+                },
+                async compressRasterImage(file) {
+                    const mimes = ['image/jpeg', 'image/png', 'image/webp'];
+                    if (!file || !mimes.includes((file.type || '').toLowerCase()) || file.size <= 1024 * 1024) {
+                        return { file, compressed: false };
+                    }
+                    return new Promise((resolve) => {
+                        const url = URL.createObjectURL(file);
+                        const img = new Image();
+                        img.onload = () => {
+                            try {
+                                const maxSide = 1920;
+                                let w = img.naturalWidth || img.width;
+                                let h = img.naturalHeight || img.height;
+                                if (w > maxSide || h > maxSide) {
+                                    const r = Math.min(maxSide / w, maxSide / h);
+                                    w = Math.round(w * r);
+                                    h = Math.round(h * r);
+                                }
+                                const canvas = document.createElement('canvas');
+                                canvas.width = w;
+                                canvas.height = h;
+                                const ctx = canvas.getContext('2d');
+                                ctx.fillStyle = '#ffffff';
+                                ctx.fillRect(0, 0, w, h);
+                                ctx.drawImage(img, 0, 0, w, h);
+                                canvas.toBlob((blob) => {
+                                    URL.revokeObjectURL(url);
+                                    if (!blob || blob.size >= file.size) {
+                                        resolve({ file, compressed: false });
+                                        return;
+                                    }
+                                    const base = file.name.replace(/\.[^.]+$/, '') || 'komponen';
+                                    resolve({
+                                        file: new File([blob], base + '.jpg', { type: 'image/jpeg', lastModified: Date.now() }),
+                                        compressed: true,
+                                    });
+                                }, 'image/jpeg', 0.82);
+                            } catch (e) {
+                                URL.revokeObjectURL(url);
+                                resolve({ file, compressed: false });
+                            }
+                        };
+                        img.onerror = () => {
+                            URL.revokeObjectURL(url);
+                            resolve({ file, compressed: false });
+                        };
+                        img.src = url;
+                    });
+                },
+                async handleOverridePhotoChange(event) {
+                    const input = event.target;
+                    const file = input.files && input.files[0] ? input.files[0] : null;
+                    if (this.editWriModal.selectedPhotoPreviewUrl) {
+                        URL.revokeObjectURL(this.editWriModal.selectedPhotoPreviewUrl);
+                        this.editWriModal.selectedPhotoPreviewUrl = '';
+                    }
+                    this.editWriModal.selectedPhotoIsPdf = false;
+                    this.editWriModal.selectedPhotoInfo = '';
+
+                    if (!file) {
+                        this.editWriModal.hasSelectedNewPhoto = false;
+                        return;
+                    }
+
+                    const ext = (file.name.split('.').pop() || '').toLowerCase();
+                    if (!['jpg', 'jpeg', 'png', 'webp', 'svg', 'pdf'].includes(ext)) {
+                        alert('Format file harus JPG, PNG, WEBP, SVG, atau PDF.');
+                        input.value = '';
+                        this.editWriModal.hasSelectedNewPhoto = false;
+                        return;
+                    }
+                    if (file.size > 15 * 1024 * 1024) {
+                        alert('Ukuran maksimal file adalah 15 MB.');
+                        input.value = '';
+                        this.editWriModal.hasSelectedNewPhoto = false;
+                        return;
+                    }
+
+                    this.editWriModal.isCompressingPhoto = true;
+                    this.editWriModal.removePhoto = false;
+                    try {
+                        const originalSize = file.size;
+                        const { file: finalFile, compressed } = await this.compressRasterImage(file);
+                        if (compressed && typeof DataTransfer !== 'undefined') {
+                            const dt = new DataTransfer();
+                            dt.items.add(finalFile);
+                            input.files = dt.files;
+                        }
+                        this.editWriModal.hasSelectedNewPhoto = true;
+                        this.editWriModal.selectedPhotoIsPdf = ext === 'pdf';
+                        if (ext !== 'pdf') {
+                            this.editWriModal.selectedPhotoPreviewUrl = URL.createObjectURL(finalFile);
+                        }
+                        this.editWriModal.selectedPhotoInfo = compressed
+                            ? `${finalFile.name} — ${this.formatBytes(finalFile.size)} (dikompresi dari ${this.formatBytes(originalSize)})`
+                            : `${finalFile.name} — ${this.formatBytes(finalFile.size)}`;
+                    } finally {
+                        this.editWriModal.isCompressingPhoto = false;
+                    }
                 },
                 openDeleteWriModal(data) {
                     this.deleteWriModal = { open: true, ...data };

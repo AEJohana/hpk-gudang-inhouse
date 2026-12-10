@@ -10,8 +10,10 @@ use App\Models\Transaction;
 use App\Models\WorkRequest;
 use App\Models\WorkRequestLog;
 use App\Services\ActivityLogger;
+use App\Services\ComponentPhotoStorageService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 class ActivityControlController extends Controller
 {
@@ -126,6 +128,23 @@ class ActivityControlController extends Controller
      */
     public function updateWorkRequest(Request $request, WorkRequest $workRequest)
     {
+        // Deteksi dini error upload pada level PHP (misal file melebihi upload_max_filesize server)
+        $rawPhoto = $request->files->get('component_photo');
+        if ($rawPhoto instanceof \Symfony\Component\HttpFoundation\File\UploadedFile && !$rawPhoto->isValid()) {
+            $errCode = $rawPhoto->getError();
+            if ($errCode !== UPLOAD_ERR_NO_FILE) {
+                $maxPhpUpload = ini_get('upload_max_filesize') ?: '2M';
+                $errMessage = match ($errCode) {
+                    UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE => "Ukuran file foto/PDF melebihi batas upload PHP server ({$maxPhpUpload}). Gunakan file lebih kecil atau naikkan batas upload server.",
+                    UPLOAD_ERR_PARTIAL => 'Pengunggahan foto terputus sebelum selesai. Silakan unggah ulang.',
+                    UPLOAD_ERR_NO_TMP_DIR, UPLOAD_ERR_CANT_WRITE => 'Server gagal menyimpan file sementara upload. Hubungi admin server.',
+                    default => "File foto/PDF gagal diterima server (kode error PHP: {$errCode}).",
+                };
+
+                return back()->with('error', $errMessage);
+            }
+        }
+
         $validated = $request->validate([
             'quantity_requested' => 'required|numeric|min:0.1',
             'quantity_produced' => 'nullable|numeric|min:0',
@@ -139,10 +158,36 @@ class ActivityControlController extends Controller
             'is_final' => 'nullable|boolean',
             'notes' => 'nullable|string|max:1000',
             'reason' => 'required|string|max:500',
+            'component_photo' => 'nullable|file|mimes:jpg,jpeg,png,webp,svg,pdf|max:15360',
+            'remove_photo' => 'nullable|boolean',
+        ], [
+            'component_photo.uploaded' => 'File foto gagal diunggah ke server. Periksa ukuran file terhadap batas server atau jaringan.',
+            'component_photo.mimes' => 'Format foto/lampiran harus JPG, PNG, WEBP, SVG, atau PDF.',
+            'component_photo.max' => 'Ukuran foto/lampiran maksimal 15 MB.',
         ]);
 
-        DB::transaction(function () use ($validated, $workRequest, $request) {
-            $user = auth()->user();
+        $hasNewPhoto = $request->hasFile('component_photo');
+        $wantsRemovePhoto = !$hasNewPhoto && $request->boolean('remove_photo');
+        $component = $workRequest->component;
+        $isAdhocComponent = $component && (
+            $component->source === 'wr_adhoc'
+            || str_starts_with(strtoupper((string) $component->part_number), 'NEW-')
+        );
+
+        // Opsi A Guard: Ganti / hapus foto di Override WRI HANYA diizinkan untuk komponen Non-Master (wr_adhoc)
+        if ($hasNewPhoto || $wantsRemovePhoto) {
+            if (!$component) {
+                return back()->with('error', 'Komponen pada tiket WRI ini tidak ditemukan sehingga foto tidak dapat diperbarui.');
+            }
+            if (!$isAdhocComponent) {
+                return back()->with('error', 'Foto Komponen Master tidak dapat diubah dari Override WRI. Silakan gunakan modul ECR atau Edit Master Komponen.');
+            }
+        }
+
+        $reason = trim($validated['reason']);
+        $user = auth()->user();
+
+        DB::transaction(function () use ($validated, $workRequest, $request, $reason, $user) {
             $before = [
                 'quantity_requested' => (float) $workRequest->quantity_requested,
                 'quantity_produced' => (float) $workRequest->quantity_produced,
@@ -190,7 +235,6 @@ class ActivityControlController extends Controller
 
             $workRequest->update($updateData);
 
-            $reason = trim($validated['reason']);
             WorkRequestLog::create([
                 'work_request_id' => $workRequest->id,
                 'action_type' => 'admin_override',
@@ -213,7 +257,72 @@ class ActivityControlController extends Controller
             );
         });
 
-        return back()->with('success', "WRI {$workRequest->wri_number} berhasil diperbarui dan dicatat ke Audit Log.");
+        // Proses ganti / hapus foto komponen ad-hoc pasca-commit transaksi DB
+        $photoNotice = '';
+        if (($hasNewPhoto || $wantsRemovePhoto) && $component && $isAdhocComponent) {
+            /** @var ComponentPhotoStorageService $storageService */
+            $storageService = app(ComponentPhotoStorageService::class);
+            $oldImagePath = $component->image_path;
+
+            if ($hasNewPhoto) {
+                $newImagePath = $storageService->storeUploadedFile(
+                    $request->file('component_photo'),
+                    $component->part_number,
+                    isNewWr: true
+                );
+
+                if (!$newImagePath) {
+                    Log::warning("ActivityControlController: gagal menyimpan foto baru untuk part ad-hoc [{$component->part_number}] pada WRI {$workRequest->wri_number}.");
+
+                    return back()->with('warning', "Data WRI {$workRequest->wri_number} berhasil diperbarui, tetapi foto baru gagal disimpan ke server/NAS. Periksa izin tulis folder uploads/components dan mount NAS.");
+                }
+
+                $component->image_path = $newImagePath;
+                $component->save();
+                $component->touch();
+
+                ActivityLogger::component(
+                    'photo_replaced',
+                    "Admin mengganti foto komponen non-master {$component->part_number} melalui Override WRI {$workRequest->wri_number}. Alasan: {$reason}",
+                    $component,
+                    [
+                        'work_request_id' => $workRequest->id,
+                        'wri_number' => $workRequest->wri_number,
+                        'old_image_path' => $oldImagePath,
+                        'new_image_path' => $newImagePath,
+                        'reason' => $reason,
+                    ]
+                );
+
+                $photoNotice = ' Foto komponen baru berhasil diganti (foto lama dihapus otomatis).';
+            } elseif ($wantsRemovePhoto) {
+                $storageService->deleteAllFilesForPart($component->part_number, isNewWr: true);
+                if ($oldImagePath) {
+                    $storageService->deleteStoredFileByRelativePath($oldImagePath, isNewWr: true);
+                }
+
+                $component->image_path = null;
+                $component->save();
+                $component->touch();
+
+                ActivityLogger::component(
+                    'photo_removed',
+                    "Admin menghapus foto komponen non-master {$component->part_number} melalui Override WRI {$workRequest->wri_number}. Alasan: {$reason}",
+                    $component,
+                    [
+                        'work_request_id' => $workRequest->id,
+                        'wri_number' => $workRequest->wri_number,
+                        'old_image_path' => $oldImagePath,
+                        'new_image_path' => null,
+                        'reason' => $reason,
+                    ]
+                );
+
+                $photoNotice = ' Foto komponen lama berhasil dihapus.';
+            }
+        }
+
+        return back()->with('success', "WRI {$workRequest->wri_number} berhasil diperbarui dan dicatat ke Audit Log.{$photoNotice}");
     }
 
     /**

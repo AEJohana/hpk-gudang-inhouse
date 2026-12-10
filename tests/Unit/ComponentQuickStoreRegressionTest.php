@@ -205,4 +205,137 @@ class ComponentQuickStoreRegressionTest extends TestCase
         array_map('unlink', glob($mirrorTemp . DIRECTORY_SEPARATOR . '*'));
         @rmdir($mirrorTemp);
     }
+
+    public function test_quick_store_returns_clear_indonesian_error_when_php_upload_fails_with_ini_size(): void
+    {
+        Permission::create(['name' => 'work-request.create', 'guard_name' => 'web']);
+        $user = User::create([
+            'name' => 'Operator WR Upload',
+            'username' => 'op_wr_upload_err',
+            'email' => 'op_wr_upload_err@example.com',
+            'password' => bcrypt('password'),
+            'role' => 'operator',
+        ]);
+        $user->givePermissionTo('work-request.create');
+        $this->actingAs($user);
+
+        $tmpFile = tempnam(sys_get_temp_dir(), 'cg_ini_err_');
+        file_put_contents($tmpFile, 'fake-image-content');
+
+        try {
+            // Simulasi UPLOAD_ERR_INI_SIZE (error code 1) persis seperti saat foto > upload_max_filesize di PHP-FPM
+            $failedUpload = new \Symfony\Component\HttpFoundation\File\UploadedFile(
+                $tmpFile,
+                'kamera_besar.jpg',
+                'image/jpeg',
+                UPLOAD_ERR_INI_SIZE,
+                false
+            );
+
+            $request = Request::create('/api/components/quick-store', 'POST', [
+                'name' => 'PLAT BESAR TEST',
+            ], [], [
+                'image' => $failedUpload,
+            ]);
+
+            $controller = new ComponentController();
+            $response = $controller->quickStore($request);
+
+            $this->assertEquals(422, $response->getStatusCode());
+            $data = $response->getData(true);
+            $this->assertFalse($data['success']);
+            $this->assertStringContainsString('melebihi batas upload PHP server', $data['message']);
+            $this->assertStringNotContainsString('The image failed to upload', $data['message']);
+            $this->assertDatabaseMissing('components', ['name' => 'PLAT BESAR TEST']);
+        } finally {
+            @unlink($tmpFile);
+        }
+    }
+
+    public function test_quick_store_returns_error_when_all_photo_storages_unwritable(): void
+    {
+        Permission::create(['name' => 'work-request.create', 'guard_name' => 'web']);
+        $user = User::create([
+            'name' => 'Operator WR NoWrite',
+            'username' => 'op_wr_nowrite',
+            'email' => 'op_wr_nowrite@example.com',
+            'password' => bcrypt('password'),
+            'role' => 'operator',
+        ]);
+        $user->givePermissionTo('work-request.create');
+        $this->actingAs($user);
+
+        $mockStorage = new class extends ComponentPhotoStorageService {
+            public function storeUploadedFile(UploadedFile $file, string $partNumber, bool $isNewWr = false): ?string
+            {
+                return null;
+            }
+        };
+        $this->app->instance(ComponentPhotoStorageService::class, $mockStorage);
+
+        $file = UploadedFile::fake()->create('gambar_part.jpg', 100, 'image/jpeg');
+        $request = Request::create('/api/components/quick-store', 'POST', [
+            'name' => 'PART GAGAL SIMPAN FOTO',
+        ], [], [
+            'image' => $file,
+        ]);
+
+        $controller = new ComponentController();
+        $response = $controller->quickStore($request);
+
+        $this->assertEquals(500, $response->getStatusCode());
+        $data = $response->getData(true);
+        $this->assertFalse($data['success']);
+        $this->assertStringContainsString('Gagal menyimpan file foto/PDF', $data['message']);
+        $this->assertDatabaseMissing('components', ['name' => 'PART GAGAL SIMPAN FOTO']);
+    }
+
+    public function test_find_local_photo_resolves_fallback_storage_even_without_public_mirror(): void
+    {
+        $fallbackDir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'hpk_fb_direct_' . uniqid();
+        @mkdir($fallbackDir, 0775, true);
+        $filePath = $fallbackDir . DIRECTORY_SEPARATOR . 'NEW-20261210-TEST.jpg';
+        file_put_contents($filePath, str_repeat('A', 200));
+
+        try {
+            $service = new class($fallbackDir) extends ComponentPhotoStorageService {
+                public function __construct(private string $fb) {}
+                public function getExternalDirectory(): string { return ''; }
+                public function getUncDirectory(): string { return ''; }
+                public function getMirrorDirectory(): string { return '/nonexistent_mirror_' . uniqid(); }
+                public function getFallbackStorageDirectory(): string { return $this->fb; }
+                // Simulasikan dir_index cache basi (kosong) agar Prioritas 3 direct lookup diuji secara langsung
+                public function getDirectoryIndex(string $dir): array { return []; }
+            };
+
+            $resolved = $service->findLocalPhoto('NEW-20261210-TEST', 'uploads/components/NEW-20261210-TEST.jpg');
+            $this->assertNotNull($resolved);
+            $this->assertEquals(realpath($filePath), realpath($resolved));
+        } finally {
+            @unlink($filePath);
+            @rmdir($fallbackDir);
+        }
+    }
+
+    public function test_external_directory_auto_resolves_komonpen_sibling_when_configured_path_missing(): void
+    {
+        $base = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'hpk_nas_mount_' . uniqid();
+        $actualDir = $base . DIRECTORY_SEPARATOR . 'Komonpen Gudang In House';
+        $typoConfiguredDir = $base . DIRECTORY_SEPARATOR . 'Gudang Komponen In House';
+        @mkdir($actualDir, 0775, true);
+
+        $previousConfig = config('services.components.photo_dir');
+        config(['services.components.photo_dir' => $typoConfiguredDir]);
+        ComponentPhotoStorageService::clearDirectoryIndexCache();
+
+        try {
+            $service = new ComponentPhotoStorageService();
+            $this->assertSame($actualDir, $service->getExternalDirectory());
+        } finally {
+            config(['services.components.photo_dir' => $previousConfig]);
+            ComponentPhotoStorageService::clearDirectoryIndexCache();
+            @rmdir($actualDir);
+            @rmdir($base);
+        }
+    }
 }
