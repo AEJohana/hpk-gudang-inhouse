@@ -290,18 +290,66 @@
                                  class="absolute z-30 left-0 right-0 mt-1 max-h-56 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-lg divide-y divide-slate-100">
                                 <template x-for="slot in filteredToSlots" :key="'to-' + slot.code">
                                     <div @click="selectToSlot(slot)"
-                                         class="px-3 py-2 hover:bg-slate-50 cursor-pointer flex items-center justify-between text-xs transition"
+                                         class="px-3 py-2 hover:bg-slate-50 cursor-pointer flex items-center justify-between gap-2 text-xs transition"
                                          :class="toSpecificCode === slot.code ? 'bg-blue-50/70' : ''">
                                         <span class="font-mono font-semibold text-slate-900" x-text="slot.code"></span>
-                                        <span x-show="toSpecificCode === slot.code" class="text-[10px] font-bold text-blue-700">
-                                            <i class="fa-solid fa-check"></i>
-                                        </span>
+                                        <div class="flex items-center gap-1.5 shrink-0">
+                                            <template x-if="slot.is_holding">
+                                                <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 border border-slate-200">Transit</span>
+                                            </template>
+                                            <template x-if="!slot.is_holding && otherOccupantsForSlot(slot).length > 0">
+                                                <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-300"
+                                                      x-text="'Terisi (' + otherOccupantsForSlot(slot).length + ' Part)'"></span>
+                                            </template>
+                                            <span x-show="toSpecificCode === slot.code" class="text-[10px] font-bold text-blue-700">
+                                                <i class="fa-solid fa-check"></i>
+                                            </span>
+                                        </div>
                                     </div>
                                 </template>
                                 <div x-show="filteredToSlots.length === 0" class="p-3 text-center text-xs text-slate-400">
                                     Kode rak/slot tidak ditemukan
                                 </div>
                             </div>
+                        </div>
+                    </template>
+
+                    <!-- Peringatan Slot Tujuan Sudah Ditempati (Khusus Transfer Rak, Tanpa Barter) -->
+                    <template x-if="txType === 'transfer' && destinationOtherOccupants().length > 0">
+                        <div class="p-3 rounded-xl bg-amber-50 border border-amber-300 space-y-2 text-xs">
+                            <div class="flex items-start gap-2">
+                                <i class="fa-solid fa-triangle-exclamation text-amber-600 text-sm mt-0.5 shrink-0"></i>
+                                <div class="min-w-0 flex-1">
+                                    <p class="font-bold text-amber-950">
+                                        Slot <span class="font-mono" x-text="toSpecificCode"></span> sudah ditempati komponen lain:
+                                    </p>
+                                    <div class="mt-1.5 space-y-1">
+                                        <template x-for="occ in destinationOtherOccupants()" :key="'occ-' + occ.component_id">
+                                            <div class="flex items-center justify-between gap-2 bg-white/90 px-2.5 py-1.5 rounded-lg border border-amber-200 text-[11px]">
+                                                <div class="min-w-0 truncate">
+                                                    <span class="font-mono font-bold text-slate-900" x-text="occ.part_number"></span>
+                                                    <span class="text-slate-600" x-text="' — ' + occ.name"></span>
+                                                </div>
+                                                <span class="text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0"
+                                                      :class="Number(occ.quantity || 0) > 0 ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-slate-100 text-slate-600 border border-slate-200'"
+                                                      x-text="Number(occ.quantity || 0) > 0 ? (Math.floor(Number(occ.quantity)) + ' ' + (occ.uom || 'PCS')) : 'Alamat Terdaftar • Stok 0'"></span>
+                                            </div>
+                                        </template>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <label class="flex items-start gap-2 pt-2 border-t border-amber-200 cursor-pointer">
+                                <input type="checkbox"
+                                       x-model="allowMergeSlot"
+                                       class="mt-0.5 w-4 h-4 rounded border-amber-400 text-amber-600 focus:ring-amber-500 cursor-pointer shrink-0">
+                                <span class="text-[11px] font-bold text-amber-950 leading-snug">
+                                    Gabungkan ke slot yang sama (berbagi slot dengan komponen di atas)
+                                </span>
+                            </label>
+                            <p class="text-[10px] text-amber-800 leading-snug">
+                                Jika tidak ingin digabung, pindahkan dulu komponen penghuni di atas ke <strong>HOLDING</strong> (Transit) agar slot ini kosong.
+                            </p>
                         </div>
                     </template>
 
@@ -338,7 +386,7 @@
                         </button>
                         <input type="number" 
                                step="1" 
-                               min="1"
+                               :min="isZeroStockRelocation() ? 0 : 1"
                                :max="isStockLimited() && selectedComp ? availableStockAtOrigin() : null"
                                :readonly="txType === 'transfer' && fullRelocation"
                                placeholder="0"
@@ -361,10 +409,16 @@
                             Max
                         </button>
                     </div>
-                    <p x-show="isStockLimited() && selectedComp && availableStockAtOrigin() <= 0"
+                    <p x-show="isZeroStockRelocation()"
+                       style="display: none;"
+                       class="mt-1.5 p-2 rounded-lg bg-blue-50 border border-blue-200 text-[11px] font-medium text-blue-800">
+                        <i class="fa-solid fa-circle-info mr-1 text-blue-600"></i>
+                        <strong>Mode Relokasi Alamat Rak (Stok 0):</strong> Alamat penyimpanan komponen akan dipindahkan ke slot tujuan tanpa mengubah saldo stok.
+                    </p>
+                    <p x-show="isStockLimited() && selectedComp && availableStockAtOrigin() <= 0 && !isZeroStockRelocation()"
                        style="display: none;"
                        class="mt-1.5 text-[11px] font-semibold text-rose-600">
-                        Stok di rak asal kosong (0). Pilih rak lain yang memiliki stok atau lakukan Barang Masuk terlebih dahulu.
+                        Stok di rak asal kosong (0). Pilih rak lain yang memiliki stok, centang "Pindah Rak Sepenuhnya" (khusus Transfer) untuk relokasi alamat, atau lakukan Barang Masuk terlebih dahulu.
                     </p>
                 </div>
 
@@ -421,7 +475,8 @@
                                 </div>
                                 <div class="text-[10px] font-mono text-slate-500 mt-0.5 flex items-center gap-1.5 flex-wrap">
                                     <span x-text="item.route_label"></span>
-                                    <span x-show="item.full_relocation" class="px-1.5 py-0.2 rounded bg-blue-100 text-blue-800 font-sans font-semibold text-[9px]">Pindah Sepenuhnya</span>
+                                    <span x-show="item.full_relocation" class="px-1.5 py-0.2 rounded bg-blue-100 text-blue-800 font-sans font-semibold text-[9px]" x-text="Number(item.quantity) === 0 ? 'Relokasi Stok 0' : 'Pindah Sepenuhnya'"></span>
+                                    <span x-show="item.allow_merge_slot" class="px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 font-sans font-semibold text-[9px]">Gabung Slot</span>
                                 </div>
                             </div>
                             <div class="flex items-center space-x-2 shrink-0">
@@ -449,6 +504,7 @@
                         <input type="hidden" name="items[0][to_slot_number]" :value="(txType === 'outbound') ? '' : (toSlotNumber || '')">
                         <input type="hidden" name="items[0][to_specific_code]" :value="(txType === 'outbound') ? '' : (toSpecificCode || '')">
                         <input type="hidden" name="items[0][full_relocation]" :value="(txType === 'transfer' && fullRelocation) ? 1 : 0">
+                        <input type="hidden" name="items[0][allow_merge_slot]" :value="(txType === 'transfer' && allowMergeSlot) ? 1 : 0">
                     </div>
                 </template>
 
@@ -466,6 +522,7 @@
                         <input type="hidden" :name="'items[' + idx + '][to_slot_number]'" :value="item.to_slot_number || ''">
                         <input type="hidden" :name="'items[' + idx + '][to_specific_code]'" :value="item.to_specific_code || ''">
                         <input type="hidden" :name="'items[' + idx + '][full_relocation]'" :value="item.full_relocation ? 1 : 0">
+                        <input type="hidden" :name="'items[' + idx + '][allow_merge_slot]'" :value="item.allow_merge_slot ? 1 : 0">
                     </div>
                 </template>
 
@@ -530,11 +587,16 @@
                                     <span class="font-mono font-bold text-slate-900" x-text="itemQty + ' ' + (selectedComp.uom || 'PCS')"></span>
                                 </div>
                                 <template x-if="txType === 'transfer'">
-                                    <div class="flex items-center justify-between">
+                                    <div class="flex items-center justify-between gap-2">
                                         <span class="text-slate-500">Mode Pindah</span>
-                                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border"
-                                              :class="fullRelocation ? 'bg-blue-50 text-blue-800 border-blue-200' : 'bg-slate-100 text-slate-700 border-slate-200'"
-                                              x-text="fullRelocation ? 'Pindah Rak Sepenuhnya' : 'Pindah Sebagian'"></span>
+                                        <div class="flex items-center gap-1 flex-wrap justify-end">
+                                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border"
+                                                  :class="fullRelocation ? 'bg-blue-50 text-blue-800 border-blue-200' : 'bg-slate-100 text-slate-700 border-slate-200'"
+                                                  x-text="isZeroStockRelocation() ? 'Relokasi Alamat (Stok 0)' : (fullRelocation ? 'Pindah Rak Sepenuhnya' : 'Pindah Sebagian')"></span>
+                                            <template x-if="allowMergeSlot && destinationOtherOccupants().length > 0">
+                                                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border bg-amber-50 text-amber-800 border-amber-300">Gabung Slot</span>
+                                            </template>
+                                        </div>
                                     </div>
                                 </template>
                             </div>
@@ -586,6 +648,7 @@
                 toSlotQuery: '',
                 toSlotOpen: false,
                 fullRelocation: '{{ $defaultType }}' === 'transfer',
+                allowMergeSlot: false,
                 items: [],
                 errorMessage: null,
                 scannerActive: false,
@@ -611,15 +674,28 @@
                         'location_stocks' => $c->location_stocks ?? new \stdClass(),
                         'slot_stocks' => $c->slot_stocks ?? new \stdClass(),
                         'is_low_stock' => (($c->minimum_stock ?? 0) > 0 && ($c->total_stock ?? 0) < $c->minimum_stock),
+                        'is_wr_adhoc' => (bool) ($c->is_wr_adhoc ?? false),
                     ];
                 })) !!},
 
+                isAdhocBlockedForCurrentTab() {
+                    return this.txType === 'inbound' || this.txType === 'transfer';
+                },
+
+                availableComponents() {
+                    if (this.isAdhocBlockedForCurrentTab()) {
+                        return this.allComponents.filter(c => !c.is_wr_adhoc);
+                    }
+                    return this.allComponents;
+                },
+
                 get filteredComponents() {
+                    const pool = this.availableComponents();
                     if (!this.searchQuery || !this.searchQuery.trim()) {
-                        return this.allComponents.slice(0, 40);
+                        return pool.slice(0, 40);
                     }
                     const q = this.searchQuery.toLowerCase().trim();
-                    return this.allComponents.filter(c => 
+                    return pool.filter(c => 
                         (c.part_number && c.part_number.toLowerCase().includes(q)) || 
                         (c.name && c.name.toLowerCase().includes(q))
                     ).slice(0, 40);
@@ -760,6 +836,7 @@
                     this.toSpecificCode = slot.code;
                     this.toSlotQuery = slot.code;
                     this.toSlotOpen = false;
+                    this.allowMergeSlot = false;
                 },
 
                 clearToSlot() {
@@ -769,6 +846,26 @@
                     this.toSpecificCode = '';
                     this.toSlotQuery = '';
                     this.toSlotOpen = false;
+                    this.allowMergeSlot = false;
+                },
+
+                otherOccupantsForSlot(slot) {
+                    if (!slot || slot.is_holding || !Array.isArray(slot.occupants)) return [];
+                    const currentCompId = this.selectedComp ? Number(this.selectedComp.id) : null;
+                    return slot.occupants.filter(o => currentCompId === null || Number(o.component_id) !== currentCompId);
+                },
+
+                destinationOtherOccupants() {
+                    if (this.txType !== 'transfer' || !this.toSpecificCode) return [];
+                    const slot = this.findSlotByCode(this.toSpecificCode);
+                    return this.otherOccupantsForSlot(slot);
+                },
+
+                isZeroStockRelocation() {
+                    return this.txType === 'transfer'
+                        && this.fullRelocation
+                        && !!this.selectedComp
+                        && this.availableStockAtOrigin() <= 0;
                 },
 
                 closeToSlotDropdown() {
@@ -835,14 +932,16 @@
                     const max = this.availableStockAtOrigin();
                     if (max !== null && max > 0) {
                         this.itemQty = max;
-                    } else if (this.txType === 'transfer' && this.fullRelocation) {
-                        this.itemQty = '';
+                    } else if (this.txType === 'transfer' && this.fullRelocation && this.selectedComp) {
+                        this.itemQty = 0;
                     }
                 },
 
                 onFullRelocationToggle() {
                     if (this.fullRelocation) {
                         this.setMaxQty();
+                    } else if (Number(this.itemQty) === 0) {
+                        this.itemQty = '';
                     }
                 },
 
@@ -890,6 +989,25 @@
                 setTxType(type) {
                     this.txType = type;
                     this.fullRelocation = (type === 'transfer');
+                    this.allowMergeSlot = false;
+                    this.errorMessage = null;
+
+                    if (this.isAdhocBlockedForCurrentTab()) {
+                        const notices = [];
+                        if (this.selectedComp && this.selectedComp.is_wr_adhoc) {
+                            const skippedPn = this.selectedComp.part_number;
+                            this.clearSelection();
+                            notices.push(`Komponen sementara WR "${skippedPn}" dikosongkan karena tidak dapat diproses di tab ${this.txTypeLabel()}.`);
+                        }
+                        if (this.items.some(i => i.is_wr_adhoc)) {
+                            const removedCount = this.items.filter(i => i.is_wr_adhoc).length;
+                            this.items = this.items.filter(i => !i.is_wr_adhoc);
+                            notices.push(`${removedCount} item komponen sementara WR dihapus dari antrean karena tidak dapat diproses di tab ${this.txTypeLabel()}.`);
+                        }
+                        if (notices.length > 0) {
+                            this.errorMessage = notices.join(' ');
+                        }
+                    }
 
                     if (type === 'inbound') {
                         this.clearFromSlot();
@@ -920,6 +1038,7 @@
                     this.searchQuery = comp.part_number + ' - ' + comp.name;
                     this.itemQty = '';
                     this.fullRelocation = (this.txType === 'transfer');
+                    this.allowMergeSlot = false;
 
                     if (this.txType === 'inbound') {
                         this.clearFromSlot();
@@ -983,11 +1102,22 @@
                     if (!this.searchQuery || !this.searchQuery.trim()) return;
                     const q = this.searchQuery.toLowerCase().trim();
                     
-                    // 1. Try exact part_number match
-                    const exact = this.allComponents.find(c => c.part_number && c.part_number.toLowerCase() === q);
+                    // 1. Try exact part_number match within components allowed for the active tab
+                    const exact = this.availableComponents().find(c => c.part_number && c.part_number.toLowerCase() === q);
                     if (exact) {
                         this.selectComponent(exact);
                         return;
+                    }
+
+                    // 1b. If user typed/scanned a WR ad-hoc code on Barang Masuk / Transfer Rak, show clear notice immediately
+                    if (this.isAdhocBlockedForCurrentTab()) {
+                        const blockedAdhoc = this.allComponents.find(c => c.is_wr_adhoc && c.part_number && c.part_number.toLowerCase() === q);
+                        if (blockedAdhoc) {
+                            this.selectedComp = null;
+                            this.dropdownOpen = false;
+                            this.errorMessage = `Komponen "${blockedAdhoc.part_number}" adalah komponen sementara dari Work Request (Non-Master) dan tidak dapat diproses pada ${this.txTypeLabel()}.`;
+                            return;
+                        }
                     }
 
                     // 2. Try first match in filtered list
@@ -1064,14 +1194,22 @@
                     if (!this.searchQuery || !this.searchQuery.trim()) return;
                     this.errorMessage = null;
 
-                    fetch(`/api/components/search?q=${encodeURIComponent(this.searchQuery.trim())}`)
+                    const masterParam = this.isAdhocBlockedForCurrentTab() ? '&master_only=1' : '';
+                    fetch(`/api/components/search?q=${encodeURIComponent(this.searchQuery.trim())}${masterParam}`)
                         .then(res => res.json())
                         .then(res => {
                             if (res.success && res.data) {
-                                this.selectComponent(res.data);
+                                const localMatch = this.allComponents.find(c => Number(c.id) === Number(res.data.id));
+                                const resolved = localMatch || res.data;
+                                if (this.isAdhocBlockedForCurrentTab() && resolved.is_wr_adhoc) {
+                                    this.selectedComp = null;
+                                    this.errorMessage = `Komponen "${resolved.part_number}" adalah komponen sementara dari Work Request (Non-Master) dan tidak dapat diproses pada ${this.txTypeLabel()}.`;
+                                    return;
+                                }
+                                this.selectComponent(resolved);
                             } else {
                                 this.selectedComp = null;
-                                this.errorMessage = `Komponen "${this.searchQuery}" tidak ditemukan.`;
+                                this.errorMessage = res.message || `Komponen "${this.searchQuery}" tidak ditemukan.`;
                             }
                         })
                         .catch(err => {
@@ -1080,27 +1218,41 @@
                 },
 
                 lookupById(id) {
-                    const found = this.allComponents.find(c => String(c.id) === String(id));
+                    const found = this.availableComponents().find(c => String(c.id) === String(id));
                     if (found) {
                         this.selectComponent(found);
                         return;
                     }
-                    fetch(`/api/components/search?q=${encodeURIComponent(id)}`)
+                    if (this.isAdhocBlockedForCurrentTab()) {
+                        const blocked = this.allComponents.find(c => String(c.id) === String(id) && c.is_wr_adhoc);
+                        if (blocked) {
+                            this.errorMessage = `Komponen "${blocked.part_number}" adalah komponen sementara dari Work Request (Non-Master) dan tidak dapat diproses pada ${this.txTypeLabel()}.`;
+                            return;
+                        }
+                    }
+                    const masterParam = this.isAdhocBlockedForCurrentTab() ? '&master_only=1' : '';
+                    fetch(`/api/components/search?q=${encodeURIComponent(id)}${masterParam}`)
                         .then(res => res.json())
                         .then(res => {
                             if (res.success && res.data) {
-                                this.selectComponent(res.data);
+                                const localMatch = this.allComponents.find(c => Number(c.id) === Number(res.data.id));
+                                this.selectComponent(localMatch || res.data);
                             }
                         });
                 },
 
                 addItemToTable() {
                     if (!this.selectedComp) return;
-                    if (!this.itemQty || this.itemQty <= 0) {
+                    if (this.isAdhocBlockedForCurrentTab() && this.selectedComp.is_wr_adhoc) {
+                        alert(`Komponen "${this.selectedComp.part_number}" adalah komponen sementara dari Work Request (Non-Master) dan tidak dapat diproses pada ${this.txTypeLabel()}.`);
+                        return;
+                    }
+                    const zeroReloc = this.isZeroStockRelocation();
+                    if (!zeroReloc && (!this.itemQty || Number(this.itemQty) <= 0)) {
                         alert('Jumlah quantity harus lebih besar dari 0');
                         return;
                     }
-                    if (this.isStockLimited()) {
+                    if (this.isStockLimited() && !zeroReloc) {
                         const max = this.availableStockAtOrigin();
                         if (max <= 0 || Number(this.itemQty) > max) {
                             alert('Jumlah melebihi stok tersedia di rak asal (' + max + ').');
@@ -1116,6 +1268,10 @@
                             alert('Rak/slot asal dan rak/slot tujuan tidak boleh sama.');
                             return;
                         }
+                        if (this.destinationOtherOccupants().length > 0 && !this.allowMergeSlot) {
+                            alert('Slot tujuan ' + this.toSpecificCode + ' sudah ditempati komponen lain. Centang "Gabungkan ke slot yang sama" atau pindahkan dulu penghuni slot tersebut ke HOLDING.');
+                            return;
+                        }
                     }
 
                     const fromLocIdVal = (this.txType === 'inbound') ? null : (this.fromLocId || null);
@@ -1127,7 +1283,7 @@
                         name: this.selectedComp.name,
                         uom: this.selectedComp.uom,
                         image_url: this.selectedComp.image_url,
-                        quantity: Math.floor(this.itemQty),
+                        quantity: zeroReloc ? 0 : Math.floor(this.itemQty),
                         from_location_id: fromLocIdVal,
                         from_shelf_level: (this.txType === 'inbound') ? '' : (this.fromShelfLevel || ''),
                         from_slot_number: (this.txType === 'inbound') ? '' : (this.fromSlotNumber || ''),
@@ -1138,12 +1294,15 @@
                         to_specific_code: (this.txType === 'outbound') ? '' : (this.toSpecificCode || ''),
                         route_label: this.currentRouteLabel(),
                         full_relocation: (this.txType === 'transfer' && this.fullRelocation),
+                        allow_merge_slot: (this.txType === 'transfer' && this.allowMergeSlot),
+                        is_wr_adhoc: !!this.selectedComp.is_wr_adhoc,
                     });
 
                     // Reset staging box for next item (pertahankan default centang khusus Transfer Rak)
                     this.clearSelection();
                     this.itemQty = '';
                     this.fullRelocation = (this.txType === 'transfer');
+                    this.allowMergeSlot = false;
                 },
 
                 removeItem(idx) {
@@ -1156,13 +1315,26 @@
                         alert('Silakan scan atau pilih komponen terlebih dahulu!');
                         return false;
                     }
+                    if (this.isAdhocBlockedForCurrentTab()) {
+                        if (this.items.length > 0 && this.items.some(i => i.is_wr_adhoc)) {
+                            e.preventDefault();
+                            alert(`Terdapat komponen sementara Work Request (Non-Master) di daftar yang tidak dapat diproses pada ${this.txTypeLabel()}.`);
+                            return false;
+                        }
+                        if (this.items.length === 0 && this.selectedComp && this.selectedComp.is_wr_adhoc) {
+                            e.preventDefault();
+                            alert(`Komponen "${this.selectedComp.part_number}" adalah komponen sementara dari Work Request (Non-Master) dan tidak dapat diproses pada ${this.txTypeLabel()}.`);
+                            return false;
+                        }
+                    }
                     if (this.items.length === 0 && this.selectedComp) {
-                        if (!this.itemQty || this.itemQty <= 0) {
+                        const zeroReloc = this.isZeroStockRelocation();
+                        if (!zeroReloc && (!this.itemQty || Number(this.itemQty) <= 0)) {
                             e.preventDefault();
                             alert('Jumlah quantity harus minimal 1');
                             return false;
                         }
-                        if (this.isStockLimited()) {
+                        if (this.isStockLimited() && !zeroReloc) {
                             const max = this.availableStockAtOrigin();
                             if (max <= 0 || Number(this.itemQty) > max) {
                                 e.preventDefault();
@@ -1179,6 +1351,11 @@
                             if (this.isSameTransferSpot()) {
                                 e.preventDefault();
                                 alert('Rak/slot asal dan rak/slot tujuan tidak boleh sama.');
+                                return false;
+                            }
+                            if (this.destinationOtherOccupants().length > 0 && !this.allowMergeSlot) {
+                                e.preventDefault();
+                                alert('Slot tujuan ' + this.toSpecificCode + ' sudah ditempati komponen lain. Centang "Gabungkan ke slot yang sama" atau pindahkan dulu penghuni slot tersebut ke HOLDING.');
                                 return false;
                             }
                         }

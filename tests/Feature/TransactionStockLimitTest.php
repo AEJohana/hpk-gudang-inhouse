@@ -452,4 +452,382 @@ class TransactionStockLimitTest extends TestCase
         $this->assertEquals(6.0, (float) $origin->quantity);
         $this->assertEquals(4.0, (float) $dest->quantity);
     }
+
+    public function test_zero_stock_full_relocation_moves_master_address_without_creating_zero_balance_at_destination(): void
+    {
+        $zeroComp = Component::create([
+            'part_number' => 'PN-ZERO-01',
+            'name' => 'Slow Moving Bracket',
+            'uom' => 'PCS',
+            'minimum_stock' => 0,
+            'default_location_id' => $this->rack1->id,
+            'default_shelf_level' => 'L1',
+            'default_slot_number' => '02',
+            'is_active' => true,
+            'source' => 'master',
+        ]);
+
+        // Simulasikan ada sisa baris stok 0 di slot asal
+        StockBalance::create([
+            'component_id' => $zeroComp->id,
+            'location_id' => $this->rack1->id,
+            'quantity' => 0,
+            'shelf_level' => 'L1',
+            'slot_number' => '02',
+            'specific_location_code' => 'R1-L1-02',
+        ]);
+
+        $resp = $this->actingAs($this->staff)
+            ->post(route('transactions.store'), [
+                'type' => 'transfer',
+                'items' => [[
+                    'component_id' => $zeroComp->id,
+                    'from_location_id' => $this->rack1->id,
+                    'from_shelf_level' => 'L1',
+                    'from_slot_number' => '02',
+                    'from_specific_code' => 'R1-L1-02',
+                    'to_location_id' => $this->rack2->id,
+                    'to_shelf_level' => 'L3',
+                    'to_slot_number' => '05',
+                    'to_specific_code' => 'R2-L3-05',
+                    'quantity' => 0,
+                    'full_relocation' => 1,
+                ]],
+            ]);
+
+        $resp->assertRedirect();
+
+        // Baris 0 di slot asal dibersihkan, dan TIDAK membuat baris 0 baru di slot tujuan (Opsi A)
+        $this->assertSame(0, StockBalance::where('component_id', $zeroComp->id)->count());
+
+        // Alamat resmi di Master Komponen langsung berpindah ke R2-L3-05
+        $zeroComp->refresh();
+        $this->assertSame($this->rack2->id, (int) $zeroComp->default_location_id);
+        $this->assertSame('L3', $zeroComp->default_shelf_level);
+        $this->assertSame('05', $zeroComp->default_slot_number);
+
+        // Riwayat transaksi tetap tercatat lengkap
+        $txItem = TransactionItem::where('component_id', $zeroComp->id)->latest('id')->first();
+        $this->assertNotNull($txItem);
+        $this->assertEquals(0.0, (float) $txItem->quantity);
+        $this->assertSame('R1-L1-02', $txItem->from_specific_code);
+        $this->assertSame('R2-L3-05', $txItem->to_specific_code);
+        $this->assertStringContainsString('Relokasi Stok 0', (string) $txItem->notes);
+    }
+
+    public function test_zero_quantity_is_rejected_outside_zero_stock_full_relocation(): void
+    {
+        $zeroComp = Component::create([
+            'part_number' => 'PN-ZERO-02',
+            'name' => 'Zero Part Guard',
+            'uom' => 'PCS',
+            'default_location_id' => $this->rack1->id,
+            'default_shelf_level' => 'L1',
+            'default_slot_number' => '03',
+            'is_active' => true,
+            'source' => 'master',
+        ]);
+
+        // Inbound qty 0 ditolak
+        $this->actingAs($this->staff)->post(route('transactions.store'), [
+            'type' => 'inbound',
+            'items' => [['component_id' => $zeroComp->id, 'to_location_id' => $this->rack2->id, 'quantity' => 0]],
+        ])->assertSessionHasErrors('items');
+
+        // Outbound qty 0 ditolak
+        $this->actingAs($this->staff)->post(route('transactions.store'), [
+            'type' => 'outbound',
+            'items' => [['component_id' => $zeroComp->id, 'from_location_id' => $this->rack1->id, 'quantity' => 0]],
+        ])->assertSessionHasErrors('items');
+
+        // Transfer parsial (full_relocation=0) qty 0 ditolak
+        $this->actingAs($this->staff)->post(route('transactions.store'), [
+            'type' => 'transfer',
+            'items' => [[
+                'component_id' => $zeroComp->id,
+                'from_location_id' => $this->rack1->id,
+                'from_specific_code' => 'R1-L1-03',
+                'to_location_id' => $this->rack2->id,
+                'to_specific_code' => 'R2-L1-03',
+                'quantity' => 0,
+                'full_relocation' => 0,
+            ]],
+        ])->assertSessionHasErrors('items');
+
+        // Transfer penuh qty 0 pada komponen yang MASIH punya stok fisik (10 pcs) ditolak
+        $this->actingAs($this->staff)->post(route('transactions.store'), [
+            'type' => 'transfer',
+            'items' => [[
+                'component_id' => $this->component->id,
+                'from_location_id' => $this->rack1->id,
+                'from_specific_code' => 'R1-L1-01',
+                'to_location_id' => $this->rack2->id,
+                'to_specific_code' => 'R2-L1-01',
+                'quantity' => 0,
+                'full_relocation' => 1,
+            ]],
+        ])->assertSessionHasErrors('items');
+    }
+
+    public function test_transfer_to_occupied_slot_requires_allow_merge_slot_for_stocked_and_zero_stock_occupants(): void
+    {
+        // 1. Penghuni berstok fisik > 0 di R2-L1-03
+        $stockedOccupant = Component::create([
+            'part_number' => 'PN-OCC-01',
+            'name' => 'Penghuni Berstok',
+            'uom' => 'PCS',
+            'default_location_id' => $this->rack2->id,
+            'default_shelf_level' => 'L1',
+            'default_slot_number' => '03',
+            'is_active' => true,
+            'source' => 'master',
+        ]);
+        StockBalance::create([
+            'component_id' => $stockedOccupant->id,
+            'location_id' => $this->rack2->id,
+            'quantity' => 15,
+            'shelf_level' => 'L1',
+            'slot_number' => '03',
+            'specific_location_code' => 'R2-L1-03',
+        ]);
+
+        // 2. Penghuni beralamat resmi stok 0 di R2-L4-02 (Opsi A)
+        Component::create([
+            'part_number' => 'PN-OCC-ZERO',
+            'name' => 'Penghuni Alamat Stok 0',
+            'uom' => 'PCS',
+            'default_location_id' => $this->rack2->id,
+            'default_shelf_level' => 'L4',
+            'default_slot_number' => '02',
+            'is_active' => true,
+            'source' => 'master',
+        ]);
+
+        // Cek halaman create menandai kedua slot tersebut sebagai terisi di slotCatalog
+        $createRes = $this->actingAs($this->staff)->get(route('transactions.create', ['type' => 'transfer']));
+        $createRes->assertStatus(200);
+        $createRes->assertSee('PN-OCC-01');
+        $createRes->assertSee('PN-OCC-ZERO');
+
+        // Transfer ke R2-L1-03 tanpa allow_merge_slot -> DITOLAK
+        $this->actingAs($this->staff)->post(route('transactions.store'), [
+            'type' => 'transfer',
+            'items' => [[
+                'component_id' => $this->component->id,
+                'from_location_id' => $this->rack1->id,
+                'from_specific_code' => 'R1-L1-01',
+                'to_location_id' => $this->rack2->id,
+                'to_specific_code' => 'R2-L1-03',
+                'quantity' => 4,
+                'full_relocation' => 0,
+            ]],
+        ])->assertSessionHasErrors('items');
+
+        // Transfer ke R2-L4-02 (dihuni komponen stok 0) tanpa allow_merge_slot -> DITOLAK
+        $this->actingAs($this->staff)->post(route('transactions.store'), [
+            'type' => 'transfer',
+            'items' => [[
+                'component_id' => $this->component->id,
+                'from_location_id' => $this->rack1->id,
+                'from_specific_code' => 'R1-L1-01',
+                'to_location_id' => $this->rack2->id,
+                'to_specific_code' => 'R2-L4-02',
+                'quantity' => 4,
+                'full_relocation' => 0,
+            ]],
+        ])->assertSessionHasErrors('items');
+
+        // Transfer ke R2-L1-03 DENGAN allow_merge_slot = 1 -> BERHASIL
+        $this->actingAs($this->staff)->post(route('transactions.store'), [
+            'type' => 'transfer',
+            'items' => [[
+                'component_id' => $this->component->id,
+                'from_location_id' => $this->rack1->id,
+                'from_specific_code' => 'R1-L1-01',
+                'to_location_id' => $this->rack2->id,
+                'to_specific_code' => 'R2-L1-03',
+                'quantity' => 4,
+                'full_relocation' => 0,
+                'allow_merge_slot' => 1,
+            ]],
+        ])->assertRedirect();
+
+        $this->assertEquals(4.0, (float) StockBalance::where('component_id', $this->component->id)->where('specific_location_code', 'R2-L1-03')->value('quantity'));
+        $this->assertEquals(15.0, (float) StockBalance::where('component_id', $stockedOccupant->id)->where('specific_location_code', 'R2-L1-03')->value('quantity'));
+    }
+
+    public function test_transfer_to_holding_is_always_allowed_without_merge_flag(): void
+    {
+        $holding = Location::create([
+            'warehouse_id' => $this->rack1->warehouse_id,
+            'zone_id' => $this->rack1->zone_id,
+            'zone_code' => '1',
+            'zone_name' => null,
+            'rack_number' => 'Belum Ditempatkan ke Rak',
+            'storage_type' => 'pallet',
+            'rack_code' => 'HOLDING',
+            'bin_level' => 'Lantai Transit',
+            'total_levels' => 1,
+            'slots_per_level' => 1,
+        ]);
+        $other = Component::create([
+            'part_number' => 'PN-HOLD-01',
+            'name' => 'Part Lain di Transit',
+            'uom' => 'PCS',
+            'default_location_id' => $holding->id,
+            'is_active' => true,
+            'source' => 'master',
+        ]);
+        StockBalance::create([
+            'component_id' => $other->id,
+            'location_id' => $holding->id,
+            'quantity' => 8,
+            'specific_location_code' => 'HOLDING-TRANSIT',
+        ]);
+
+        // Transfer ke HOLDING tanpa allow_merge_slot harus tetap lolos
+        $this->actingAs($this->staff)->post(route('transactions.store'), [
+            'type' => 'transfer',
+            'items' => [[
+                'component_id' => $this->component->id,
+                'from_location_id' => $this->rack1->id,
+                'from_specific_code' => 'R1-L1-01',
+                'to_location_id' => $holding->id,
+                'to_specific_code' => 'HOLDING',
+                'quantity' => 10,
+                'full_relocation' => 1,
+            ]],
+        ])->assertRedirect();
+
+        $this->assertEquals(10.0, (float) StockBalance::where('component_id', $this->component->id)->where('location_id', $holding->id)->sum('quantity'));
+        $this->component->refresh();
+        $this->assertSame($holding->id, (int) $this->component->default_location_id);
+        $this->assertNull($this->component->default_shelf_level);
+        $this->assertNull($this->component->default_slot_number);
+    }
+
+    public function test_wr_adhoc_component_is_blocked_on_inbound_and_transfer_but_allowed_on_outbound(): void
+    {
+        $adhoc = Component::create([
+            'part_number' => 'NEW-202612-ADHOC1',
+            'name' => 'Plat Custom Sementara WR',
+            'uom' => 'PCS',
+            'default_location_id' => $this->rack2->id,
+            'default_shelf_level' => 'L2',
+            'default_slot_number' => '05',
+            'is_active' => true,
+            'source' => 'wr_adhoc',
+        ]);
+
+        StockBalance::create([
+            'component_id' => $adhoc->id,
+            'location_id' => $this->rack2->id,
+            'quantity' => 5,
+            'shelf_level' => 'L2',
+            'slot_number' => '05',
+            'specific_location_code' => 'R2-L2-05',
+        ]);
+
+        // 1. Halaman create mengirim flag is_wr_adhoc & tidak memasukkan ad-hoc sebagai penghuni slot R2-L2-05
+        $createRes = $this->actingAs($this->staff)->get(route('transactions.create'));
+        $createRes->assertStatus(200);
+        $createRes->assertSee('"is_wr_adhoc":true', false);
+        $createRes->assertSee('isAdhocBlockedForCurrentTab()', false);
+
+        $slotCatalog = $createRes->viewData('slotCatalog');
+        $slotR2L205 = collect($slotCatalog)->firstWhere('code', 'R2-L2-05');
+        $this->assertNotNull($slotR2L205);
+        $this->assertSame([], $slotR2L205['occupants'], 'Komponen ad-hoc WR tidak boleh menandai slot rak sebagai terisi.');
+
+        // 2. Transfer komponen Master ke R2-L2-05 tanpa allow_merge_slot tetap LOLOS (penghuni ad-hoc diabaikan)
+        $this->actingAs($this->staff)->post(route('transactions.store'), [
+            'type' => 'transfer',
+            'items' => [[
+                'component_id' => $this->component->id,
+                'from_location_id' => $this->rack1->id,
+                'from_specific_code' => 'R1-L1-01',
+                'to_location_id' => $this->rack2->id,
+                'to_specific_code' => 'R2-L2-05',
+                'quantity' => 3,
+                'full_relocation' => 0,
+            ]],
+        ])->assertRedirect();
+
+        // 3. Inbound komponen ad-hoc WR -> DITOLAK backend
+        $this->actingAs($this->staff)->post(route('transactions.store'), [
+            'type' => 'inbound',
+            'items' => [[
+                'component_id' => $adhoc->id,
+                'to_location_id' => $this->rack2->id,
+                'to_specific_code' => 'R2-L2-05',
+                'quantity' => 4,
+            ]],
+        ])->assertSessionHasErrors('items');
+
+        $this->assertEquals(5.0, (float) StockBalance::where('component_id', $adhoc->id)->sum('quantity'));
+
+        // 4. Transfer Rak komponen ad-hoc WR -> DITOLAK backend
+        $this->actingAs($this->staff)->post(route('transactions.store'), [
+            'type' => 'transfer',
+            'items' => [[
+                'component_id' => $adhoc->id,
+                'from_location_id' => $this->rack2->id,
+                'from_specific_code' => 'R2-L2-05',
+                'to_location_id' => $this->rack1->id,
+                'to_specific_code' => 'R1-L3-02',
+                'quantity' => 5,
+                'full_relocation' => 1,
+            ]],
+        ])->assertSessionHasErrors('items');
+
+        $this->assertEquals(5.0, (float) StockBalance::where('component_id', $adhoc->id)->sum('quantity'));
+
+        // 5. Barang Keluar (outbound) komponen ad-hoc WR -> TETAP DIIZINKAN (sesuai pilihan user)
+        $this->actingAs($this->staff)->post(route('transactions.store'), [
+            'type' => 'outbound',
+            'items' => [[
+                'component_id' => $adhoc->id,
+                'from_location_id' => $this->rack2->id,
+                'from_specific_code' => 'R2-L2-05',
+                'quantity' => 2,
+            ]],
+        ])->assertRedirect();
+
+        $this->assertEquals(3.0, (float) StockBalance::where('component_id', $adhoc->id)->sum('quantity'));
+    }
+
+    public function test_search_api_master_only_blocks_wr_adhoc_while_default_search_keeps_it(): void
+    {
+        Permission::firstOrCreate(['name' => 'master-komponen.view', 'guard_name' => 'web']);
+        $this->staff->givePermissionTo('master-komponen.view');
+
+        Component::create([
+            'part_number' => 'NEW-202612-ADHOC2',
+            'name' => 'Bracket Sementara WR',
+            'uom' => 'PCS',
+            'is_active' => true,
+            'source' => 'wr_adhoc',
+        ]);
+
+        // Mode master_only=1 (dipakai tab Barang Masuk & Transfer Rak) -> TOLAK WR ad-hoc
+        $blocked = $this->actingAs($this->staff)->getJson('/api/components/search?master_only=1&q=NEW-202612-ADHOC2');
+        $blocked->assertStatus(200)
+            ->assertJsonPath('success', false)
+            ->assertJsonPath('suggestions', []);
+        $this->assertStringContainsString('Work Request (Non-Master)', (string) $blocked->json('message'));
+
+        // Mode master_only=1 tetap menemukan komponen Master resmi
+        $masterRes = $this->actingAs($this->staff)->getJson('/api/components/search?master_only=1&q=PN-TEST-01');
+        $masterRes->assertStatus(200)
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.part_number', 'PN-TEST-01')
+            ->assertJsonPath('data.is_wr_adhoc', false);
+
+        // Mode default tanpa master_only (dipakai tab Barang Keluar & scanner global) -> tetap menemukan NEW-...
+        $outboundRes = $this->actingAs($this->staff)->getJson('/api/components/search?q=NEW-202612-ADHOC2');
+        $outboundRes->assertStatus(200)
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.part_number', 'NEW-202612-ADHOC2')
+            ->assertJsonPath('data.is_wr_adhoc', true);
+    }
 }

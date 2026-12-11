@@ -596,16 +596,29 @@ class ComponentController extends Controller
             $searchCandidates = array_unique(array_merge($searchCandidates, $tokens));
         }
 
-        $component = Component::with(['defaultLocation', 'stockBalances.location'])
-            ->whereIn('part_number', $searchCandidates)
-            ->orWhere(function ($q) use ($searchCandidates) {
-                foreach ($searchCandidates as $candidate) {
-                    if (strlen($candidate) >= 3) {
-                        $q->orWhere('name', 'like', "%{$candidate}%");
-                    }
-                }
-            })
-            ->first();
+        $masterOnly = $request->boolean('master_only');
+        $hasSourceCol = Schema::hasColumn('components', 'source');
+
+        $componentQuery = Component::with(['defaultLocation', 'stockBalances.location'])
+            ->where(function ($outer) use ($searchCandidates) {
+                $outer->whereIn('part_number', $searchCandidates)
+                    ->orWhere(function ($q) use ($searchCandidates) {
+                        foreach ($searchCandidates as $candidate) {
+                            if (strlen($candidate) >= 3) {
+                                $q->orWhere('name', 'like', "%{$candidate}%");
+                            }
+                        }
+                    });
+            });
+
+        if ($masterOnly) {
+            $componentQuery->where('is_active', true);
+            if ($hasSourceCol) {
+                $componentQuery->masterCatalog();
+            }
+        }
+
+        $component = $componentQuery->first();
 
         if ($component) {
             return response()->json([
@@ -626,13 +639,39 @@ class ComponentController extends Controller
                     'image_url' => $component->image_url,
                     'is_pdf_drawing' => $component->is_pdf_drawing,
                     'is_low_stock' => $component->is_low_stock,
+                    'is_wr_adhoc' => $hasSourceCol ? (($component->source ?? 'master') === 'wr_adhoc') : false,
                 ]
             ]);
         }
 
+        if ($masterOnly && $hasSourceCol) {
+            $adhocMatch = Component::wrAdhoc()
+                ->whereIn('part_number', $searchCandidates)
+                ->first(['part_number', 'name']);
+
+            if ($adhocMatch) {
+                return response()->json([
+                    'success' => false,
+                    'message' => "Komponen \"{$adhocMatch->part_number}\" adalah komponen sementara dari Work Request (Non-Master) dan tidak dapat diproses pada Barang Masuk / Transfer Rak.",
+                    'suggestions' => [],
+                ]);
+            }
+        }
+
         // Try fuzzy matching list
-        $list = Component::where('name', 'like', "%{$code}%")
-            ->orWhere('part_number', 'like', "%{$code}%")
+        $listQuery = Component::where(function ($q) use ($code) {
+            $q->where('name', 'like', "%{$code}%")
+              ->orWhere('part_number', 'like', "%{$code}%");
+        });
+
+        if ($masterOnly) {
+            $listQuery->where('is_active', true);
+            if ($hasSourceCol) {
+                $listQuery->masterCatalog();
+            }
+        }
+
+        $list = $listQuery
             ->take(8)
             ->get()
             ->map(function ($c) {
