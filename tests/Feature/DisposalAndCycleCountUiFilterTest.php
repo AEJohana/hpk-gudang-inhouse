@@ -261,13 +261,20 @@ class DisposalAndCycleCountUiFilterTest extends TestCase
 
     public function test_cycle_count_index_kpi_dock_and_live_filters(): void
     {
-        Location::create(['zone_code' => '1', 'zone_name' => 'Area 1', 'rack_code' => 'R1']);
+        Location::create(['zone_code' => '1', 'zone_name' => null, 'rack_code' => 'R1']);
         Location::create(['zone_code' => '2', 'zone_name' => 'Area 2', 'rack_code' => 'R2']);
 
         // Empty state
         $emptyRes = $this->actingAs($this->user)->get(route('cycle-counts.index'));
         $emptyRes->assertStatus(200);
         $emptyRes->assertSee('Cycle Count (Stok Opname)');
+        $emptyRes->assertSee('Zona 1');
+
+        $createRes = $this->actingAs($this->user)->get(route('cycle-counts.create'));
+        $createRes->assertStatus(200);
+        $createRes->assertSee('Area 1');
+        $createRes->assertDontSee('Area 1 — Area 1');
+        $createRes->assertDontSee('Area 2 — Area 2');
         $emptyRes->assertSee('Sedang Dihitung');
         $emptyRes->assertSee('Review Supervisor');
         $emptyRes->assertSee('Selesai Rekonsiliasi');

@@ -226,7 +226,7 @@
                         <tr class="bg-slate-50 border-b border-slate-200 text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
                             <th class="py-2.5 px-3 w-36">No. Batch &amp; Tanggal</th>
                             <th class="py-2.5 px-3">Judul Pengajuan &amp; Daftar Komponen</th>
-                            <th class="py-2.5 px-3 w-56">Progres 4 Tahap &amp; Item</th>
+                            <th class="py-2.5 px-3 w-64">Progres 4 Tahap &amp; Item</th>
                             <th class="py-2.5 px-3 w-48">Status &amp; Pengaju</th>
                             <th class="py-2.5 px-3 text-right w-56">Aksi / Giliran</th>
                         </tr>
@@ -238,10 +238,10 @@
                                 $currentStep = $batch->current_step_number;
                                 $userAction = $batch->getAvailableActionForUser(auth()->user());
                                 $miniSteps = [
-                                    1 => 'Gdg',
-                                    2 => 'Eng',
-                                    3 => 'Ka.E',
-                                    4 => 'Mst',
+                                    1 => ['label' => 'Ajukan', 'tip' => 'Tahap 1: Pengajuan komponen baru oleh Gudang'],
+                                    2 => ['label' => 'Cek Eng', 'tip' => 'Tahap 2: Verifikasi ERP, CAD & eliminasi duplikat oleh Staff Engineering'],
+                                    3 => ['label' => 'Acc', 'tip' => 'Tahap 3: Approval persetujuan oleh Kepala Engineering'],
+                                    4 => ['label' => 'Finalisasi', 'tip' => 'Tahap 4: Finalisasi Staff Gudang (Kategori, Satuan, Safety Stock, Rak) ke Master Komponen'],
                                 ];
                                 $actionBtnClass = $userAction ? match ($userAction['color']) {
                                     'amber' => 'bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold shadow-xs',
@@ -282,7 +282,7 @@
                                 <td class="py-2.5 px-3 whitespace-nowrap">
                                     {{-- Visual Mini 4-Step Progress Tracker --}}
                                     <div class="flex items-center gap-1">
-                                        @foreach ($miniSteps as $sNum => $sLabel)
+                                        @foreach ($miniSteps as $sNum => $sMeta)
                                             @php
                                                 $isRejectedStep = $batch->status === 'closed_rejected' && $sNum === 3;
                                                 $isSkippedStep = $batch->status === 'closed_rejected' && $sNum === 4;
@@ -296,7 +296,7 @@
                                                             ? 'bg-indigo-600 text-white border-indigo-600 font-bold'
                                                             : 'bg-slate-100 text-slate-400 border-slate-200'));
                                             @endphp
-                                            <span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[9px] font-semibold border {{ $pillClass }}">
+                                            <span title="{{ $sMeta['tip'] }}" class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[9px] font-semibold border cursor-help {{ $pillClass }}">
                                                 @if ($isDoneStep)
                                                     <i class="fa-solid fa-check text-[8px]"></i>
                                                 @elseif ($isRejectedStep)
@@ -304,7 +304,7 @@
                                                 @elseif ($isActiveStep)
                                                     <span class="w-1.5 h-1.5 rounded-full bg-amber-300 animate-pulse"></span>
                                                 @endif
-                                                <span>{{ $sLabel }}</span>
+                                                <span>{{ $sMeta['label'] }}</span>
                                             </span>
                                             @if ($sNum < 4)
                                                 <i class="fa-solid fa-chevron-right text-[7px] text-slate-300"></i>

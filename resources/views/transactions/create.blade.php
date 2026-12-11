@@ -1,4 +1,7 @@
 <x-app-layout>
+    @php
+        $slotCatalog = $slotCatalog ?? [];
+    @endphp
     <x-slot name="header">
         <div class="flex flex-col items-start gap-1 sm:gap-1.5">
             <div>
@@ -194,10 +197,10 @@
                     </div>
                 </div>
 
-                <!-- 6. RAK PENYIMPANAN (ADAPTIF) -->
+                <!-- 6. RAK / SLOT PENYIMPANAN (SEARCHABLE COMBOBOX KODE MURNI) -->
                 <div class="space-y-2.5">
                     <template x-if="txType === 'outbound' || txType === 'transfer'">
-                        <div>
+                        <div class="relative" @click.away="closeFromSlotDropdown()">
                             <div class="flex items-center justify-between mb-1">
                                 <label class="block text-xs font-medium text-slate-700">Ambil dari Rak</label>
                                 <template x-if="selectedComp">
@@ -207,27 +210,98 @@
                                     </span>
                                 </template>
                             </div>
-                            <select x-model="fromLocId"
-                                    @change="onFromLocationChange()"
-                                    class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-1 focus:ring-slate-900 text-slate-800 font-normal">
-                                <option value="">-- Otomatis dari Rak Utama --</option>
-                                @foreach ($locations as $loc)
-                                    <option value="{{ $loc->id }}"
-                                            x-text="@js($loc->full_location_code . ' (' . $loc->zone_name . ')') + (selectedComp ? (' — Stok: ' + locationStockQty({{ $loc->id }})) : '')"></option>
-                                @endforeach
-                            </select>
+                            <div class="relative">
+                                <input type="text"
+                                       x-model="fromSlotQuery"
+                                       @focus="fromSlotOpen = true; $el.select()"
+                                       @input="fromSlotOpen = true"
+                                       @keydown.enter.prevent="onFromSlotEnter()"
+                                       placeholder="Ketik kode rak/slot asal (mis. R1-L1-04)..."
+                                       autocomplete="off"
+                                       class="w-full pl-3 pr-10 py-2 text-xs font-mono font-semibold border border-slate-300 rounded-xl focus:ring-1 focus:ring-slate-900 focus:outline-none text-slate-800 bg-white">
+                                <div class="absolute right-2.5 top-2 flex items-center space-x-1">
+                                    <button type="button"
+                                            x-show="fromSlotQuery || fromSpecificCode"
+                                            @click="clearFromSlot()"
+                                            class="text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
+                                            title="Bersihkan Rak Asal">
+                                        <i class="fa-solid fa-xmark text-xs"></i>
+                                    </button>
+                                    <button type="button"
+                                            @click="fromSlotOpen = !fromSlotOpen"
+                                            class="text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer">
+                                        <i class="fa-solid fa-chevron-down text-xs transition-transform" :class="{ 'rotate-180': fromSlotOpen }"></i>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div x-show="fromSlotOpen"
+                                 style="display: none;"
+                                 class="absolute z-30 left-0 right-0 mt-1 max-h-56 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-lg divide-y divide-slate-100">
+                                <template x-for="slot in filteredFromSlots" :key="'from-' + slot.code">
+                                    <div @click="selectFromSlot(slot)"
+                                         class="px-3 py-2 hover:bg-slate-50 cursor-pointer flex items-center justify-between text-xs transition"
+                                         :class="fromSpecificCode === slot.code ? 'bg-blue-50/70' : ''">
+                                        <span class="font-mono font-semibold text-slate-900" x-text="slot.code"></span>
+                                        <template x-if="selectedComp">
+                                            <span class="text-[10px] font-bold px-2 py-0.5 rounded-md border shrink-0"
+                                                  :class="slotStockQty(slot.code) > 0 ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-slate-100 text-slate-400 border-slate-200'"
+                                                  x-text="slotStockQty(slot.code) + ' ' + (selectedComp.uom || 'PCS')"></span>
+                                        </template>
+                                    </div>
+                                </template>
+                                <div x-show="filteredFromSlots.length === 0" class="p-3 text-center text-xs text-slate-400">
+                                    Kode rak/slot tidak ditemukan
+                                </div>
+                            </div>
                         </div>
                     </template>
 
                     <template x-if="txType === 'inbound' || txType === 'transfer' || txType === 'return'">
-                        <div>
+                        <div class="relative" @click.away="closeToSlotDropdown()">
                             <label class="block text-xs font-medium text-slate-700 mb-1">Simpan ke Rak</label>
-                            <select x-model="toLocId" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-1 focus:ring-slate-900 text-slate-800 font-normal">
-                                <option value="">-- Pilih Rak Tujuan --</option>
-                                @foreach ($locations as $loc)
-                                    <option value="{{ $loc->id }}">{{ $loc->full_location_code }} ({{ $loc->zone_name }})</option>
-                                @endforeach
-                            </select>
+                            <div class="relative">
+                                <input type="text"
+                                       x-model="toSlotQuery"
+                                       @focus="toSlotOpen = true; $el.select()"
+                                       @input="toSlotOpen = true"
+                                       @keydown.enter.prevent="onToSlotEnter()"
+                                       placeholder="Ketik kode rak/slot tujuan (mis. R1-L1-04)..."
+                                       autocomplete="off"
+                                       class="w-full pl-3 pr-10 py-2 text-xs font-mono font-semibold border border-slate-300 rounded-xl focus:ring-1 focus:ring-slate-900 focus:outline-none text-slate-800 bg-white">
+                                <div class="absolute right-2.5 top-2 flex items-center space-x-1">
+                                    <button type="button"
+                                            x-show="toSlotQuery || toSpecificCode"
+                                            @click="clearToSlot()"
+                                            class="text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
+                                            title="Bersihkan Rak Tujuan">
+                                        <i class="fa-solid fa-xmark text-xs"></i>
+                                    </button>
+                                    <button type="button"
+                                            @click="toSlotOpen = !toSlotOpen"
+                                            class="text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer">
+                                        <i class="fa-solid fa-chevron-down text-xs transition-transform" :class="{ 'rotate-180': toSlotOpen }"></i>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div x-show="toSlotOpen"
+                                 style="display: none;"
+                                 class="absolute z-30 left-0 right-0 mt-1 max-h-56 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-lg divide-y divide-slate-100">
+                                <template x-for="slot in filteredToSlots" :key="'to-' + slot.code">
+                                    <div @click="selectToSlot(slot)"
+                                         class="px-3 py-2 hover:bg-slate-50 cursor-pointer flex items-center justify-between text-xs transition"
+                                         :class="toSpecificCode === slot.code ? 'bg-blue-50/70' : ''">
+                                        <span class="font-mono font-semibold text-slate-900" x-text="slot.code"></span>
+                                        <span x-show="toSpecificCode === slot.code" class="text-[10px] font-bold text-blue-700">
+                                            <i class="fa-solid fa-check"></i>
+                                        </span>
+                                    </div>
+                                </template>
+                                <div x-show="filteredToSlots.length === 0" class="p-3 text-center text-xs text-slate-400">
+                                    Kode rak/slot tidak ditemukan
+                                </div>
+                            </div>
                         </div>
                     </template>
 
@@ -339,12 +413,18 @@
                 <!-- Staged List Items -->
                 <div x-show="items.length > 0" class="space-y-1.5 pt-1">
                     <template x-for="(item, idx) in items" :key="idx">
-                        <div class="p-2 bg-slate-50 border border-slate-200 rounded-lg flex items-center justify-between text-xs">
-                            <div class="flex items-center space-x-2">
-                                <span class="font-mono text-slate-900 text-xs" x-text="item.part_number"></span>
-                                <span class="text-slate-600 truncate max-w-[150px] text-[11px]" x-text="item.name"></span>
+                        <div class="p-2 bg-slate-50 border border-slate-200 rounded-lg flex items-center justify-between gap-2 text-xs">
+                            <div class="min-w-0 flex-1">
+                                <div class="flex items-center space-x-2">
+                                    <span class="font-mono font-semibold text-slate-900 text-xs" x-text="item.part_number"></span>
+                                    <span class="text-slate-600 truncate max-w-[150px] text-[11px]" x-text="item.name"></span>
+                                </div>
+                                <div class="text-[10px] font-mono text-slate-500 mt-0.5 flex items-center gap-1.5 flex-wrap">
+                                    <span x-text="item.route_label"></span>
+                                    <span x-show="item.full_relocation" class="px-1.5 py-0.2 rounded bg-blue-100 text-blue-800 font-sans font-semibold text-[9px]">Pindah Sepenuhnya</span>
+                                </div>
                             </div>
-                            <div class="flex items-center space-x-2">
+                            <div class="flex items-center space-x-2 shrink-0">
                                 <span class="font-semibold text-slate-800 text-xs" x-text="item.quantity + ' ' + item.uom"></span>
                                 <button type="button" @click="removeItem(idx)" class="text-slate-400 hover:text-rose-600 p-1 cursor-pointer">
                                     <i class="fa-solid fa-trash-can text-xs"></i>
@@ -361,7 +441,13 @@
                         <input type="hidden" name="items[0][component_id]" :value="selectedComp.id">
                         <input type="hidden" name="items[0][quantity]" :value="itemQty">
                         <input type="hidden" name="items[0][from_location_id]" :value="(txType === 'inbound') ? '' : (fromLocId || '')">
+                        <input type="hidden" name="items[0][from_shelf_level]" :value="(txType === 'inbound') ? '' : (fromShelfLevel || '')">
+                        <input type="hidden" name="items[0][from_slot_number]" :value="(txType === 'inbound') ? '' : (fromSlotNumber || '')">
+                        <input type="hidden" name="items[0][from_specific_code]" :value="(txType === 'inbound') ? '' : (fromSpecificCode || '')">
                         <input type="hidden" name="items[0][to_location_id]" :value="(txType === 'outbound') ? '' : (toLocId || '')">
+                        <input type="hidden" name="items[0][to_shelf_level]" :value="(txType === 'outbound') ? '' : (toShelfLevel || '')">
+                        <input type="hidden" name="items[0][to_slot_number]" :value="(txType === 'outbound') ? '' : (toSlotNumber || '')">
+                        <input type="hidden" name="items[0][to_specific_code]" :value="(txType === 'outbound') ? '' : (toSpecificCode || '')">
                         <input type="hidden" name="items[0][full_relocation]" :value="(txType === 'transfer' && fullRelocation) ? 1 : 0">
                     </div>
                 </template>
@@ -372,7 +458,13 @@
                         <input type="hidden" :name="'items[' + idx + '][component_id]'" :value="item.component_id">
                         <input type="hidden" :name="'items[' + idx + '][quantity]'" :value="item.quantity">
                         <input type="hidden" :name="'items[' + idx + '][from_location_id]'" :value="item.from_location_id || ''">
+                        <input type="hidden" :name="'items[' + idx + '][from_shelf_level]'" :value="item.from_shelf_level || ''">
+                        <input type="hidden" :name="'items[' + idx + '][from_slot_number]'" :value="item.from_slot_number || ''">
+                        <input type="hidden" :name="'items[' + idx + '][from_specific_code]'" :value="item.from_specific_code || ''">
                         <input type="hidden" :name="'items[' + idx + '][to_location_id]'" :value="item.to_location_id || ''">
+                        <input type="hidden" :name="'items[' + idx + '][to_shelf_level]'" :value="item.to_shelf_level || ''">
+                        <input type="hidden" :name="'items[' + idx + '][to_slot_number]'" :value="item.to_slot_number || ''">
+                        <input type="hidden" :name="'items[' + idx + '][to_specific_code]'" :value="item.to_specific_code || ''">
                         <input type="hidden" :name="'items[' + idx + '][full_relocation]'" :value="item.full_relocation ? 1 : 0">
                     </div>
                 </template>
@@ -424,15 +516,27 @@
                         </div>
 
                         <template x-if="items.length === 0 && selectedComp">
-                            <div class="pt-2 border-t border-slate-200/80 space-y-1">
+                            <div class="pt-2 border-t border-slate-200/80 space-y-1.5">
                                 <div class="flex items-center justify-between gap-2">
                                     <span class="text-slate-500">Komponen</span>
                                     <span class="font-bold text-slate-900 text-right" x-text="selectedComp.part_number + ' — ' + selectedComp.name"></span>
+                                </div>
+                                <div class="flex items-center justify-between gap-2">
+                                    <span class="text-slate-500">Lokasi Rak</span>
+                                    <span class="font-mono font-bold text-slate-900 text-right" x-text="currentRouteLabel()"></span>
                                 </div>
                                 <div class="flex items-center justify-between">
                                     <span class="text-slate-500">Jumlah</span>
                                     <span class="font-mono font-bold text-slate-900" x-text="itemQty + ' ' + (selectedComp.uom || 'PCS')"></span>
                                 </div>
+                                <template x-if="txType === 'transfer'">
+                                    <div class="flex items-center justify-between">
+                                        <span class="text-slate-500">Mode Pindah</span>
+                                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border"
+                                              :class="fullRelocation ? 'bg-blue-50 text-blue-800 border-blue-200' : 'bg-slate-100 text-slate-700 border-slate-200'"
+                                              x-text="fullRelocation ? 'Pindah Rak Sepenuhnya' : 'Pindah Sebagian'"></span>
+                                    </div>
+                                </template>
                             </div>
                         </template>
 
@@ -470,8 +574,18 @@
                 selectedComp: null,
                 itemQty: '',
                 fromLocId: '',
+                fromShelfLevel: '',
+                fromSlotNumber: '',
+                fromSpecificCode: '',
+                fromSlotQuery: '',
+                fromSlotOpen: false,
                 toLocId: '',
-                fullRelocation: false,
+                toShelfLevel: '',
+                toSlotNumber: '',
+                toSpecificCode: '',
+                toSlotQuery: '',
+                toSlotOpen: false,
+                fullRelocation: '{{ $defaultType }}' === 'transfer',
                 items: [],
                 errorMessage: null,
                 scannerActive: false,
@@ -479,6 +593,8 @@
                 dropdownOpen: false,
                 confirmModalOpen: false,
                 confirmedSubmit: false,
+
+                allSlots: {!! json_encode($slotCatalog) !!},
 
                 allComponents: {!! json_encode($components->map(function($c) {
                     return [
@@ -489,8 +605,11 @@
                         'total_stock' => (float) ($c->total_stock ?? 0),
                         'minimum_stock' => (float) ($c->minimum_stock ?? 0),
                         'default_location_id' => $c->default_location_id,
+                        'default_slot_code' => $c->default_slot_code ?? null,
                         'primary_stock_location_id' => $c->primary_stock_location_id ?? null,
+                        'primary_stock_slot_code' => $c->primary_stock_slot_code ?? null,
                         'location_stocks' => $c->location_stocks ?? new \stdClass(),
+                        'slot_stocks' => $c->slot_stocks ?? new \stdClass(),
                         'is_low_stock' => (($c->minimum_stock ?? 0) > 0 && ($c->total_stock ?? 0) < $c->minimum_stock),
                     ];
                 })) !!},
@@ -506,17 +625,171 @@
                     ).slice(0, 40);
                 },
 
+                matchesSlotQuery(code, query) {
+                    const q = (query || '').trim().toLowerCase();
+                    if (!q) return true;
+                    const lowerCode = (code || '').toLowerCase();
+                    if (lowerCode.includes(q)) return true;
+                    const compactQ = q.replace(/[\s\-_]+/g, '');
+                    const compactCode = lowerCode.replace(/[\s\-_]+/g, '');
+                    return compactQ !== '' && compactCode.includes(compactQ);
+                },
+
+                get filteredFromSlots() {
+                    const rawQ = (this.fromSlotQuery || '').trim();
+                    const isUnchangedSelected = rawQ !== '' && this.fromSpecificCode && rawQ.toLowerCase() === this.fromSpecificCode.toLowerCase();
+                    const effectiveQ = isUnchangedSelected ? '' : rawQ;
+
+                    let list = effectiveQ
+                        ? this.allSlots.filter(s => this.matchesSlotQuery(s.code, effectiveQ))
+                        : this.allSlots.slice();
+
+                    if (this.selectedComp) {
+                        const withStock = [];
+                        const withoutStock = [];
+                        for (const s of list) {
+                            if (this.slotStockQty(s.code) > 0) {
+                                withStock.push(s);
+                            } else {
+                                withoutStock.push(s);
+                            }
+                        }
+                        withStock.sort((a, b) => this.slotStockQty(b.code) - this.slotStockQty(a.code));
+                        list = withStock.concat(withoutStock);
+                    }
+
+                    return list.slice(0, 60);
+                },
+
+                get filteredToSlots() {
+                    const rawQ = (this.toSlotQuery || '').trim();
+                    const isUnchangedSelected = rawQ !== '' && this.toSpecificCode && rawQ.toLowerCase() === this.toSpecificCode.toLowerCase();
+                    const effectiveQ = isUnchangedSelected ? '' : rawQ;
+
+                    const list = effectiveQ
+                        ? this.allSlots.filter(s => this.matchesSlotQuery(s.code, effectiveQ))
+                        : this.allSlots;
+
+                    return list.slice(0, 60);
+                },
+
                 init() {
+                    this.fullRelocation = (this.txType === 'transfer');
                     const presetId = '{{ request("component_id") }}';
                     if (presetId) {
                         this.lookupById(presetId);
                     }
                 },
 
-                resolveComponentLocation(comp) {
-                    if (!comp) return '';
-                    const loc = comp.primary_stock_location_id || comp.default_location_id;
-                    return loc ? String(loc) : '';
+                findSlotByCode(code) {
+                    if (!code) return null;
+                    const target = String(code).trim().toLowerCase();
+                    return this.allSlots.find(s => s.code.toLowerCase() === target) || null;
+                },
+
+                findSlotByLocationId(locId) {
+                    if (!locId) return null;
+                    return this.allSlots.find(s => String(s.location_id) === String(locId)) || null;
+                },
+
+                resolveComponentSlot(comp, preferredMode = 'origin') {
+                    if (!comp) return null;
+                    if (preferredMode === 'origin') {
+                        return this.findSlotByCode(comp.primary_stock_slot_code)
+                            || this.findSlotByCode(comp.default_slot_code)
+                            || this.findSlotByLocationId(comp.primary_stock_location_id || comp.default_location_id);
+                    }
+                    return this.findSlotByCode(comp.default_slot_code)
+                        || this.findSlotByCode(comp.primary_stock_slot_code)
+                        || this.findSlotByLocationId(comp.default_location_id || comp.primary_stock_location_id);
+                },
+
+                selectFromSlot(slot) {
+                    if (!slot) {
+                        this.clearFromSlot();
+                        return;
+                    }
+                    this.fromLocId = String(slot.location_id);
+                    this.fromShelfLevel = slot.shelf_level || '';
+                    this.fromSlotNumber = slot.slot_number || '';
+                    this.fromSpecificCode = slot.code;
+                    this.fromSlotQuery = slot.code;
+                    this.fromSlotOpen = false;
+                    this.onFromLocationChange();
+                },
+
+                clearFromSlot() {
+                    this.fromLocId = '';
+                    this.fromShelfLevel = '';
+                    this.fromSlotNumber = '';
+                    this.fromSpecificCode = '';
+                    this.fromSlotQuery = '';
+                    this.fromSlotOpen = false;
+                    this.onFromLocationChange();
+                },
+
+                closeFromSlotDropdown() {
+                    this.fromSlotOpen = false;
+                    this.fromSlotQuery = this.fromSpecificCode || '';
+                },
+
+                onFromSlotEnter() {
+                    const q = (this.fromSlotQuery || '').trim();
+                    if (!q) {
+                        this.clearFromSlot();
+                        return;
+                    }
+                    const exact = this.findSlotByCode(q);
+                    if (exact) {
+                        this.selectFromSlot(exact);
+                        return;
+                    }
+                    if (this.filteredFromSlots.length > 0) {
+                        this.selectFromSlot(this.filteredFromSlots[0]);
+                    }
+                },
+
+                selectToSlot(slot) {
+                    if (!slot) {
+                        this.clearToSlot();
+                        return;
+                    }
+                    this.toLocId = String(slot.location_id);
+                    this.toShelfLevel = slot.shelf_level || '';
+                    this.toSlotNumber = slot.slot_number || '';
+                    this.toSpecificCode = slot.code;
+                    this.toSlotQuery = slot.code;
+                    this.toSlotOpen = false;
+                },
+
+                clearToSlot() {
+                    this.toLocId = '';
+                    this.toShelfLevel = '';
+                    this.toSlotNumber = '';
+                    this.toSpecificCode = '';
+                    this.toSlotQuery = '';
+                    this.toSlotOpen = false;
+                },
+
+                closeToSlotDropdown() {
+                    this.toSlotOpen = false;
+                    this.toSlotQuery = this.toSpecificCode || '';
+                },
+
+                onToSlotEnter() {
+                    const q = (this.toSlotQuery || '').trim();
+                    if (!q) {
+                        this.clearToSlot();
+                        return;
+                    }
+                    const exact = this.findSlotByCode(q);
+                    if (exact) {
+                        this.selectToSlot(exact);
+                        return;
+                    }
+                    if (this.filteredToSlots.length > 0) {
+                        this.selectToSlot(this.filteredToSlots[0]);
+                    }
                 },
 
                 isStockLimited() {
@@ -529,17 +802,30 @@
                     return Math.max(0, Math.floor(Number(raw || 0)));
                 },
 
+                slotStockQty(slotCode) {
+                    if (!this.selectedComp || !slotCode) return 0;
+                    if (this.selectedComp.slot_stocks && this.selectedComp.slot_stocks[slotCode] !== undefined) {
+                        return Math.max(0, Math.floor(Number(this.selectedComp.slot_stocks[slotCode] || 0)));
+                    }
+                    return 0;
+                },
+
                 availableStockAtOrigin() {
                     if (!this.selectedComp) return 0;
                     if (!this.isStockLimited()) return null;
 
-                    const base = this.fromLocId
-                        ? this.locationStockQty(this.fromLocId)
-                        : Math.max(0, Math.floor(Number(this.selectedComp.total_stock || 0)));
+                    let base = 0;
+                    if (this.fromSpecificCode) {
+                        base = this.slotStockQty(this.fromSpecificCode);
+                    } else if (this.fromLocId) {
+                        base = this.locationStockQty(this.fromLocId);
+                    } else {
+                        base = Math.max(0, Math.floor(Number(this.selectedComp.total_stock || 0)));
+                    }
 
                     const stagedQty = this.items
                         .filter(it => Number(it.component_id) === Number(this.selectedComp.id)
-                            && String(it.from_location_id || '') === String(this.fromLocId || ''))
+                            && String(it.from_specific_code || it.from_location_id || '') === String(this.fromSpecificCode || this.fromLocId || ''))
                         .reduce((sum, it) => sum + (Number(it.quantity) || 0), 0);
 
                     return Math.max(0, base - stagedQty);
@@ -549,6 +835,8 @@
                     const max = this.availableStockAtOrigin();
                     if (max !== null && max > 0) {
                         this.itemQty = max;
+                    } else if (this.txType === 'transfer' && this.fullRelocation) {
+                        this.itemQty = '';
                     }
                 },
 
@@ -601,19 +889,23 @@
 
                 setTxType(type) {
                     this.txType = type;
-                    if (type !== 'transfer') {
-                        this.fullRelocation = false;
-                    }
-                    const resolvedLoc = this.resolveComponentLocation(this.selectedComp);
+                    this.fullRelocation = (type === 'transfer');
+
                     if (type === 'inbound') {
-                        this.fromLocId = '';
-                        this.toLocId = resolvedLoc;
+                        this.clearFromSlot();
+                        const destSlot = this.resolveComponentSlot(this.selectedComp, 'destination');
+                        if (destSlot) this.selectToSlot(destSlot);
+                        else this.clearToSlot();
                     } else if (type === 'outbound') {
-                        this.toLocId = '';
-                        this.fromLocId = resolvedLoc;
+                        this.clearToSlot();
+                        const origSlot = this.resolveComponentSlot(this.selectedComp, 'origin');
+                        if (origSlot) this.selectFromSlot(origSlot);
+                        else this.clearFromSlot();
                     } else {
-                        this.fromLocId = resolvedLoc;
-                        this.toLocId = '';
+                        this.clearToSlot();
+                        const origSlot = this.resolveComponentSlot(this.selectedComp, 'origin');
+                        if (origSlot) this.selectFromSlot(origSlot);
+                        else this.clearFromSlot();
                     }
                     this.onFromLocationChange();
                 },
@@ -622,23 +914,31 @@
                     this.selectedComp = {
                         ...comp,
                         location_stocks: comp.location_stocks || {},
+                        slot_stocks: comp.slot_stocks || {},
                         image_url: comp.image_url || ('/components/' + comp.id + '/photo-stream')
                     };
                     this.searchQuery = comp.part_number + ' - ' + comp.name;
                     this.itemQty = '';
-                    this.fullRelocation = false;
-                    const resolvedLoc = this.resolveComponentLocation(comp);
+                    this.fullRelocation = (this.txType === 'transfer');
 
-                    // Contextual location defaults based on transaction type:
                     if (this.txType === 'inbound') {
-                        this.fromLocId = '';
-                        this.toLocId = resolvedLoc;
+                        this.clearFromSlot();
+                        const destSlot = this.resolveComponentSlot(comp, 'destination');
+                        if (destSlot) this.selectToSlot(destSlot);
+                        else this.clearToSlot();
                     } else if (this.txType === 'outbound') {
-                        this.fromLocId = resolvedLoc;
-                        this.toLocId = '';
+                        this.clearToSlot();
+                        const origSlot = this.resolveComponentSlot(comp, 'origin');
+                        if (origSlot) this.selectFromSlot(origSlot);
+                        else this.clearFromSlot();
                     } else {
-                        this.fromLocId = resolvedLoc;
-                        this.toLocId = '';
+                        this.clearToSlot();
+                        const origSlot = this.resolveComponentSlot(comp, 'origin');
+                        if (origSlot) this.selectFromSlot(origSlot);
+                        else this.clearFromSlot();
+                        if (this.fullRelocation) {
+                            this.setMaxQty();
+                        }
                     }
 
                     this.dropdownOpen = false;
@@ -649,6 +949,26 @@
                     this.selectedComp = null;
                     this.searchQuery = '';
                     this.dropdownOpen = false;
+                    this.clearFromSlot();
+                    this.clearToSlot();
+                },
+
+                currentRouteLabel() {
+                    if (this.txType === 'inbound') {
+                        return 'Masuk -> ' + (this.toSpecificCode || 'Otomatis');
+                    }
+                    if (this.txType === 'outbound') {
+                        return (this.fromSpecificCode || 'Otomatis') + ' -> Keluar';
+                    }
+                    return (this.fromSpecificCode || 'Otomatis') + ' -> ' + (this.toSpecificCode || '-');
+                },
+
+                isSameTransferSpot() {
+                    if (!this.toLocId) return false;
+                    if (this.fromSpecificCode && this.toSpecificCode) {
+                        return this.fromSpecificCode.toLowerCase() === this.toSpecificCode.toLowerCase();
+                    }
+                    return String(this.fromLocId || '') !== '' && String(this.fromLocId || '') === String(this.toLocId || '');
                 },
 
                 onInputSearch() {
@@ -789,25 +1109,14 @@
                     }
                     if (this.txType === 'transfer') {
                         if (!this.toLocId) {
-                            alert('Silakan pilih rak tujuan untuk Transfer Rak.');
+                            alert('Silakan pilih rak/slot tujuan untuk Transfer Rak.');
                             return;
                         }
-                        if (String(this.fromLocId || '') === String(this.toLocId || '')) {
-                            alert('Rak asal dan rak tujuan tidak boleh sama.');
+                        if (this.isSameTransferSpot()) {
+                            alert('Rak/slot asal dan rak/slot tujuan tidak boleh sama.');
                             return;
                         }
                     }
-
-                    const fromLocElem = document.querySelector('select[x-model="fromLocId"]');
-                    const toLocElem = document.querySelector('select[x-model="toLocId"]');
-
-                    const fromLocText = (this.fromLocId && fromLocElem && fromLocElem.selectedIndex > 0)
-                        ? fromLocElem.options[fromLocElem.selectedIndex]?.text
-                        : (this.fromLocId ? null : '- (Tanpa Rak)');
-
-                    const toLocText = (this.toLocId && toLocElem && toLocElem.selectedIndex > 0)
-                        ? toLocElem.options[toLocElem.selectedIndex]?.text
-                        : (this.toLocId ? null : '- (Tanpa Rak)');
 
                     const fromLocIdVal = (this.txType === 'inbound') ? null : (this.fromLocId || null);
                     const toLocIdVal = (this.txType === 'outbound') ? null : (this.toLocId || null);
@@ -820,16 +1129,21 @@
                         image_url: this.selectedComp.image_url,
                         quantity: Math.floor(this.itemQty),
                         from_location_id: fromLocIdVal,
-                        from_location_name: (this.txType === 'inbound') ? '- (Supplier / Eksternal)' : fromLocText,
+                        from_shelf_level: (this.txType === 'inbound') ? '' : (this.fromShelfLevel || ''),
+                        from_slot_number: (this.txType === 'inbound') ? '' : (this.fromSlotNumber || ''),
+                        from_specific_code: (this.txType === 'inbound') ? '' : (this.fromSpecificCode || ''),
                         to_location_id: toLocIdVal,
-                        to_location_name: (this.txType === 'outbound') ? '- (Lini / Karoseri)' : toLocText,
+                        to_shelf_level: (this.txType === 'outbound') ? '' : (this.toShelfLevel || ''),
+                        to_slot_number: (this.txType === 'outbound') ? '' : (this.toSlotNumber || ''),
+                        to_specific_code: (this.txType === 'outbound') ? '' : (this.toSpecificCode || ''),
+                        route_label: this.currentRouteLabel(),
                         full_relocation: (this.txType === 'transfer' && this.fullRelocation),
                     });
 
-                    // Reset staging box for next item
+                    // Reset staging box for next item (pertahankan default centang khusus Transfer Rak)
                     this.clearSelection();
                     this.itemQty = '';
-                    this.fullRelocation = false;
+                    this.fullRelocation = (this.txType === 'transfer');
                 },
 
                 removeItem(idx) {
@@ -859,12 +1173,12 @@
                         if (this.txType === 'transfer') {
                             if (!this.toLocId) {
                                 e.preventDefault();
-                                alert('Silakan pilih rak tujuan untuk Transfer Rak.');
+                                alert('Silakan pilih rak/slot tujuan untuk Transfer Rak.');
                                 return false;
                             }
-                            if (String(this.fromLocId || '') === String(this.toLocId || '')) {
+                            if (this.isSameTransferSpot()) {
                                 e.preventDefault();
-                                alert('Rak asal dan rak tujuan tidak boleh sama.');
+                                alert('Rak/slot asal dan rak/slot tujuan tidak boleh sama.');
                                 return false;
                             }
                         }

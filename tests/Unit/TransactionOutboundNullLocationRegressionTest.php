@@ -213,7 +213,7 @@ class TransactionOutboundNullLocationRegressionTest extends TestCase
         $compInView = $createView->getData()['components']->firstWhere('id', $comp->id);
         $this->assertEquals($holding->id, $compInView->primary_stock_location_id);
         $renderedHtml = $createView->render();
-        $this->assertStringContainsString('resolveComponentLocation', $renderedHtml);
+        $this->assertStringContainsString('resolveComponentSlot', $renderedHtml);
 
         $apiResp = app(ComponentController::class)->searchApi(Request::create('/api/components/search', 'GET', ['q' => 'CSPP10360040040']));
         $apiData = $apiResp->getData(true);

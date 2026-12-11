@@ -10,6 +10,7 @@ use App\Models\TransactionItem;
 use App\Services\ActivityLogger;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -41,46 +42,93 @@ class TransactionController extends Controller
             Location::ensureDefaultLocationExists();
             $locations = Location::orderBy('zone_code')->orderBy('rack_number')->get();
         }
+        $locationsById = $locations->keyBy('id');
 
-        // Ultra-fast query builder aggregation (eliminates 5000 disk I/O file_exists calls and 613 N+1 queries)
+        $hasCompSlotCols = Schema::hasColumn('components', 'default_shelf_level')
+            && Schema::hasColumn('components', 'default_slot_number');
+        $hasSbSlotCols = Schema::hasColumn('stock_balances', 'shelf_level')
+            && Schema::hasColumn('stock_balances', 'slot_number')
+            && Schema::hasColumn('stock_balances', 'specific_location_code');
+
+        $groupCols = [
+            'components.id',
+            'components.part_number',
+            'components.name',
+            'components.uom',
+            'components.minimum_stock',
+            'components.default_location_id',
+        ];
+        if ($hasCompSlotCols) {
+            $groupCols[] = 'components.default_shelf_level';
+            $groupCols[] = 'components.default_slot_number';
+        }
+
+        // Ultra-fast query builder aggregation (eliminates disk I/O and N+1 queries)
         $components = DB::table('components')
             ->leftJoin('stock_balances', 'components.id', '=', 'stock_balances.component_id')
             ->where('components.is_active', true)
-            ->groupBy('components.id', 'components.part_number', 'components.name', 'components.uom', 'components.minimum_stock', 'components.default_location_id')
-            ->select(
-                'components.id',
-                'components.part_number',
-                'components.name',
-                'components.uom',
-                'components.minimum_stock',
-                'components.default_location_id',
-                DB::raw('COALESCE(SUM(stock_balances.quantity), 0) as total_stock')
-            )
+            ->groupBy($groupCols)
+            ->select(array_merge($groupCols, [
+                DB::raw('COALESCE(SUM(stock_balances.quantity), 0) as total_stock'),
+            ]))
             ->orderBy('components.name')
             ->get();
+
+        $stockSelect = ['component_id', 'location_id', 'quantity'];
+        if ($hasSbSlotCols) {
+            $stockSelect = ['component_id', 'location_id', 'shelf_level', 'slot_number', 'specific_location_code', 'quantity'];
+        }
 
         $stockRows = StockBalance::where('quantity', '>', 0)
             ->orderByDesc('quantity')
             ->orderBy('id')
-            ->get(['component_id', 'location_id', 'quantity']);
+            ->get($stockSelect);
 
         $primaryStockLocations = $stockRows
             ->unique('component_id')
             ->pluck('location_id', 'component_id');
 
         $locationStocksByComponent = [];
+        $slotStocksByComponent = [];
+        $primarySlotByComponent = [];
+
         foreach ($stockRows as $row) {
             $cid = (int) $row->component_id;
             $lid = (string) $row->location_id;
-            $locationStocksByComponent[$cid][$lid] = (float) (($locationStocksByComponent[$cid][$lid] ?? 0) + (float) $row->quantity);
+            $qty = (float) $row->quantity;
+            $locationStocksByComponent[$cid][$lid] = (float) (($locationStocksByComponent[$cid][$lid] ?? 0) + $qty);
+
+            $loc = $locationsById->get($row->location_id);
+            $slotCode = $this->formatStockBalanceSlotCode($row, $loc);
+            if ($slotCode !== null) {
+                $slotStocksByComponent[$cid][$slotCode] = (float) (($slotStocksByComponent[$cid][$slotCode] ?? 0) + $qty);
+                if (!isset($primarySlotByComponent[$cid])) {
+                    $primarySlotByComponent[$cid] = $slotCode;
+                }
+            }
         }
+
+        $slotCatalog = $this->buildSlotCatalog($locations, $stockRows, $locationsById);
 
         foreach ($components as $comp) {
             $comp->primary_stock_location_id = $primaryStockLocations->get($comp->id);
+            $comp->primary_stock_slot_code = $primarySlotByComponent[(int) $comp->id] ?? null;
             $comp->location_stocks = $locationStocksByComponent[(int) $comp->id] ?? new \stdClass();
+            $comp->slot_stocks = $slotStocksByComponent[(int) $comp->id] ?? new \stdClass();
+
+            $defaultSlotCode = null;
+            if (!empty($comp->default_location_id)) {
+                $defLoc = $locationsById->get($comp->default_location_id);
+                if ($defLoc) {
+                    $defLvl = $hasCompSlotCols ? ($comp->default_shelf_level ?? null) : null;
+                    $defSlot = $hasCompSlotCols ? ($comp->default_slot_number ?? null) : null;
+                    $defaultSlotCode = $this->formatLocationDefaultSlotCode($defLoc, $defLvl, $defSlot);
+                }
+            }
+            $comp->default_slot_code = $defaultSlotCode;
         }
 
-        return view('transactions.create', compact('defaultType', 'locations', 'components'));
+        return view('transactions.create', compact('defaultType', 'locations', 'components', 'slotCatalog'));
     }
 
     public function store(Request $request)
@@ -94,13 +142,27 @@ class TransactionController extends Controller
             'items' => 'required|array|min:1',
             'items.*.component_id' => 'required|exists:components,id',
             'items.*.from_location_id' => 'nullable|exists:locations,id',
+            'items.*.from_shelf_level' => 'nullable|string|max:15',
+            'items.*.from_slot_number' => 'nullable|string|max:15',
+            'items.*.from_specific_code' => 'nullable|string|max:60',
             'items.*.to_location_id' => 'nullable|exists:locations,id',
+            'items.*.to_shelf_level' => 'nullable|string|max:15',
+            'items.*.to_slot_number' => 'nullable|string|max:15',
+            'items.*.to_specific_code' => 'nullable|string|max:60',
             'items.*.quantity' => 'required|numeric|min:0.01',
             'items.*.full_relocation' => 'nullable|boolean',
             'items.*.notes' => 'nullable|string',
         ]);
 
-        return DB::transaction(function () use ($validated) {
+        $hasTxItemSlotCols = Schema::hasColumn('transaction_items', 'from_specific_code')
+            && Schema::hasColumn('transaction_items', 'to_specific_code');
+        $hasCompSlotCols = Schema::hasColumn('components', 'default_shelf_level')
+            && Schema::hasColumn('components', 'default_slot_number');
+        $hasSbSlotCols = Schema::hasColumn('stock_balances', 'shelf_level')
+            && Schema::hasColumn('stock_balances', 'slot_number')
+            && Schema::hasColumn('stock_balances', 'specific_location_code');
+
+        return DB::transaction(function () use ($validated, $hasTxItemSlotCols, $hasCompSlotCols, $hasSbSlotCols) {
             $type = $validated['type'];
             $prefix = match ($type) {
                 'inbound' => 'TRX-IN',
@@ -131,9 +193,6 @@ class TransactionController extends Controller
                 $componentId = (int) $itemData['component_id'];
                 $qty = (float) $itemData['quantity'];
 
-                // Normalize and guarantee non-null location IDs for stock_balances writes:
-                // Inbound/return originate externally (no from_location_id).
-                // Outbound goes to assembly/customer (no to_location_id).
                 $requestedFromId = !empty($itemData['from_location_id']) ? (int) $itemData['from_location_id'] : null;
                 $requestedToId = !empty($itemData['to_location_id']) ? (int) $itemData['to_location_id'] : null;
 
@@ -145,21 +204,74 @@ class TransactionController extends Controller
                     ? null
                     : $this->resolveDestinationLocationId($componentId, $requestedToId);
 
+                $fromSlot = $this->normalizeSlotPayload(
+                    $fromLocId,
+                    $itemData['from_shelf_level'] ?? null,
+                    $itemData['from_slot_number'] ?? null,
+                    $itemData['from_specific_code'] ?? null
+                );
+
+                // Jika lokasi asal auto-resolved tanpa slot eksplisit, ambil slot berstok terbesar di lokasi tsb
+                if ($fromLocId !== null && !$fromSlot['has_slot'] && $requestedFromId === null && $hasSbSlotCols) {
+                    $originRow = StockBalance::where('component_id', $componentId)
+                        ->where('location_id', $fromLocId)
+                        ->where('quantity', '>', 0)
+                        ->orderByDesc('quantity')
+                        ->first(['shelf_level', 'slot_number', 'specific_location_code']);
+                    if ($originRow && (!empty($originRow->shelf_level) || !empty($originRow->specific_location_code))) {
+                        $fromSlot = $this->normalizeSlotPayload(
+                            $fromLocId,
+                            $originRow->shelf_level,
+                            $originRow->slot_number,
+                            $originRow->specific_location_code
+                        );
+                    }
+                }
+
+                $toSlot = $this->normalizeSlotPayload(
+                    $toLocId,
+                    $itemData['to_shelf_level'] ?? null,
+                    $itemData['to_slot_number'] ?? null,
+                    $itemData['to_specific_code'] ?? null
+                );
+
+                // Jika inbound/return auto-resolved ke rak utama komponen tanpa slot eksplisit, ikuti default level/slot master
+                if ($toLocId !== null && !$toSlot['has_slot'] && $requestedToId === null && $hasCompSlotCols) {
+                    $compDef = Component::whereKey($componentId)->first(['default_location_id', 'default_shelf_level', 'default_slot_number']);
+                    if ($compDef && (int) $compDef->default_location_id === $toLocId && !empty($compDef->default_shelf_level)) {
+                        $toSlot = $this->normalizeSlotPayload(
+                            $toLocId,
+                            $compDef->default_shelf_level,
+                            $compDef->default_slot_number,
+                            null
+                        );
+                    }
+                }
+
                 if (in_array($type, ['outbound', 'transfer'], true) && $fromLocId !== null) {
                     if ($type === 'transfer' && $toLocId !== null && $fromLocId === $toLocId) {
-                        throw ValidationException::withMessages([
-                            'items' => 'Rak asal dan rak tujuan tidak boleh sama pada transaksi Transfer Rak.',
-                        ]);
+                        $isSameSpot = false;
+                        if ($fromSlot['has_slot'] && $toSlot['has_slot']) {
+                            $isSameSpot = strcasecmp((string) $fromSlot['specific_code'], (string) $toSlot['specific_code']) === 0;
+                        } elseif (!$fromSlot['has_slot'] && !$toSlot['has_slot']) {
+                            $isSameSpot = true;
+                        }
+
+                        if ($isSameSpot) {
+                            throw ValidationException::withMessages([
+                                'items' => 'Rak/slot asal dan rak/slot tujuan tidak boleh sama pada transaksi Transfer Rak.',
+                            ]);
+                        }
                     }
 
-                    $availableAtOrigin = (float) StockBalance::where('component_id', $componentId)
-                        ->where('location_id', $fromLocId)
-                        ->lockForUpdate()
-                        ->sum('quantity');
+                    $availQuery = StockBalance::where('component_id', $componentId)
+                        ->where('location_id', $fromLocId);
+                    $this->applySlotFilter($availQuery, $fromSlot, $hasSbSlotCols);
+                    $availableAtOrigin = (float) $availQuery->lockForUpdate()->sum('quantity');
 
                     if ($qty > $availableAtOrigin + 0.0001) {
                         $compName = Component::whereKey($componentId)->value('name') ?? 'Komponen';
-                        $locCode = Location::whereKey($fromLocId)->value('rack_code') ?? "ID {$fromLocId}";
+                        $locCode = $fromSlot['specific_code'] ?: (Location::whereKey($fromLocId)->value('rack_code') ?? "ID {$fromLocId}");
                         $availFormatted = rtrim(rtrim(number_format($availableAtOrigin, 2, '.', ''), '0'), '.');
                         $reqFormatted = rtrim(rtrim(number_format($qty, 2, '.', ''), '0'), '.');
 
@@ -171,7 +283,7 @@ class TransactionController extends Controller
 
                 $isFullRelocation = $type === 'transfer' && !empty($itemData['full_relocation']);
 
-                TransactionItem::create([
+                $txItemPayload = [
                     'transaction_id' => $transaction->id,
                     'component_id' => $componentId,
                     'from_location_id' => $fromLocId,
@@ -180,32 +292,50 @@ class TransactionController extends Controller
                     'notes' => $isFullRelocation
                         ? trim(($itemData['notes'] ?? '') . ' [Pindah Rak Sepenuhnya]')
                         : ($itemData['notes'] ?? null),
-                ]);
+                ];
+                if ($hasTxItemSlotCols) {
+                    $txItemPayload['from_specific_code'] = $fromSlot['specific_code'];
+                    $txItemPayload['to_specific_code'] = $toSlot['specific_code'];
+                }
+
+                TransactionItem::create($txItemPayload);
 
                 if ($fromLocId !== null) {
-                    $this->deductStockFromLocation($componentId, $fromLocId, $qty);
+                    $this->deductStockFromLocation($componentId, $fromLocId, $qty, $fromSlot, $hasSbSlotCols);
                 }
 
                 if ($toLocId !== null) {
-                    $this->addStockToLocation($componentId, $toLocId, $qty);
+                    $this->addStockToLocation($componentId, $toLocId, $qty, $toSlot, $hasSbSlotCols);
                 }
 
                 if ($isFullRelocation && $fromLocId !== null && $toLocId !== null) {
-                    StockBalance::where('component_id', $componentId)
+                    $cleanupQuery = StockBalance::where('component_id', $componentId)
                         ->where('location_id', $fromLocId)
-                        ->where('quantity', '<=', 0)
-                        ->delete();
+                        ->where('quantity', '<=', 0);
+                    $this->applySlotFilter($cleanupQuery, $fromSlot, $hasSbSlotCols);
+                    $cleanupQuery->delete();
 
-                    Component::whereKey($componentId)->update([
-                        'default_location_id' => $toLocId,
-                    ]);
+                    $compUpdate = ['default_location_id' => $toLocId];
+                    if ($hasCompSlotCols) {
+                        $compUpdate['default_shelf_level'] = $toSlot['shelf_level'];
+                        $compUpdate['default_slot_number'] = $toSlot['slot_number'];
+                    }
+                    Component::whereKey($componentId)->update($compUpdate);
                 }
 
                 ActivityLogger::transaction(
                     $type,
                     "Mencatat transaksi {$type} {$transaction->transaction_number} (SPK: " . ($transaction->spk_number ?: '-') . ") untuk 1 komponen.",
                     $transaction,
-                    ['type' => $type, 'spk_number' => $transaction->spk_number, 'component_id' => $componentId, 'quantity' => $qty]
+                    [
+                        'type' => $type,
+                        'spk_number' => $transaction->spk_number,
+                        'component_id' => $componentId,
+                        'quantity' => $qty,
+                        'from_specific_code' => $fromSlot['specific_code'],
+                        'to_specific_code' => $toSlot['specific_code'],
+                        'full_relocation' => $isFullRelocation,
+                    ]
                 );
 
                 $createdTransactions[] = $transaction;
@@ -267,21 +397,32 @@ class TransactionController extends Controller
     }
 
     /**
-     * Add positive stock quantity to the specified non-null location.
+     * Add positive stock quantity to the specified non-null location (and specific slot when provided).
      */
-    protected function addStockToLocation(int $componentId, int $locationId, float $qty): void
+    protected function addStockToLocation(int $componentId, int $locationId, float $qty, array $toSlot = [], bool $hasSbSlotCols = false): void
     {
-        $balance = StockBalance::where('component_id', $componentId)
-            ->where('location_id', $locationId)
-            ->orderByDesc('quantity')
-            ->first();
+        $query = StockBalance::where('component_id', $componentId)
+            ->where('location_id', $locationId);
+        $this->applySlotFilter($query, $toSlot, $hasSbSlotCols);
+
+        $balance = $query->orderByDesc('quantity')->first();
 
         if (!$balance) {
-            $balance = new StockBalance([
+            $attrs = [
                 'component_id' => $componentId,
                 'location_id' => $locationId,
                 'quantity' => 0,
-            ]);
+            ];
+            if ($hasSbSlotCols) {
+                $attrs['shelf_level'] = $toSlot['shelf_level'] ?? null;
+                $attrs['slot_number'] = $toSlot['slot_number'] ?? null;
+                $attrs['specific_location_code'] = $toSlot['specific_code'] ?? null;
+            }
+            $balance = new StockBalance($attrs);
+        } elseif ($hasSbSlotCols && !empty($toSlot['specific_code']) && empty($balance->specific_location_code)) {
+            $balance->shelf_level = $toSlot['shelf_level'] ?? $balance->shelf_level;
+            $balance->slot_number = $toSlot['slot_number'] ?? $balance->slot_number;
+            $balance->specific_location_code = $toSlot['specific_code'];
         }
 
         $balance->quantity = (float) $balance->quantity + $qty;
@@ -289,14 +430,15 @@ class TransactionController extends Controller
     }
 
     /**
-     * Deduct stock quantity cleanly from existing balance rows at the origin location.
+     * Deduct stock quantity cleanly from existing balance rows at the origin location (and slot when provided).
      */
-    protected function deductStockFromLocation(int $componentId, int $locationId, float $qty): void
+    protected function deductStockFromLocation(int $componentId, int $locationId, float $qty, array $fromSlot = [], bool $hasSbSlotCols = false): void
     {
-        $balances = StockBalance::where('component_id', $componentId)
-            ->where('location_id', $locationId)
-            ->orderByDesc('quantity')
-            ->get();
+        $query = StockBalance::where('component_id', $componentId)
+            ->where('location_id', $locationId);
+        $this->applySlotFilter($query, $fromSlot, $hasSbSlotCols);
+
+        $balances = $query->orderByDesc('quantity')->get();
 
         $remaining = $qty;
         foreach ($balances as $balance) {
@@ -309,6 +451,249 @@ class TransactionController extends Controller
             $balance->save();
             $remaining -= $take;
         }
+    }
+
+    /**
+     * Build flat naturally-sorted catalog of pure slot codes (e.g. R1-L1-01, Floor 1B, HOLDING).
+     */
+    protected function buildSlotCatalog($locations, $stockRows, $locationsById): array
+    {
+        $catalogMap = [];
+
+        foreach ($locations as $loc) {
+            $isHolding = strtoupper((string) $loc->rack_code) === 'HOLDING';
+            if ($isHolding || $loc->is_pallet) {
+                $code = $isHolding ? 'HOLDING' : $loc->clean_rack_code;
+                $catalogMap[$code] = [
+                    'code' => $code,
+                    'location_id' => (int) $loc->id,
+                    'shelf_level' => null,
+                    'slot_number' => null,
+                    'is_floor' => true,
+                    'sort_group' => $isHolding ? 3 : 2,
+                ];
+                continue;
+            }
+
+            $totalLevels = max(1, (int) ($loc->total_levels ?: 1));
+            $cleanRack = $loc->clean_rack_code ?: 'R1';
+            $sortGroup = preg_match('/^R\d+$/i', $cleanRack) ? 0 : 1;
+
+            for ($lvl = 1; $lvl <= $totalLevels; $lvl++) {
+                $slotsCount = $loc->getSlotsForLevel($lvl);
+                $levelCode = "L{$lvl}";
+                for ($s = 1; $s <= $slotsCount; $s++) {
+                    $slotCode = str_pad((string) $s, 2, '0', STR_PAD_LEFT);
+                    $fullCode = "{$cleanRack}-{$levelCode}-{$slotCode}";
+                    $catalogMap[$fullCode] = [
+                        'code' => $fullCode,
+                        'location_id' => (int) $loc->id,
+                        'shelf_level' => $levelCode,
+                        'slot_number' => $slotCode,
+                        'is_floor' => false,
+                        'sort_group' => $sortGroup,
+                    ];
+                }
+            }
+        }
+
+        // Safety net: pastikan setiap slot aktif di stock_balances (>0) selalu tersedia dalam katalog
+        foreach ($stockRows as $row) {
+            $loc = $locationsById->get($row->location_id);
+            if (!$loc) {
+                continue;
+            }
+            $code = $this->formatStockBalanceSlotCode($row, $loc);
+            if ($code === null || isset($catalogMap[$code])) {
+                continue;
+            }
+            $isHolding = strtoupper((string) $loc->rack_code) === 'HOLDING';
+            $parsed = $this->parseLevelSlotFromCode($code);
+            $catalogMap[$code] = [
+                'code' => $code,
+                'location_id' => (int) $loc->id,
+                'shelf_level' => $isHolding || $loc->is_pallet ? null : ($row->shelf_level ?: $parsed['shelf_level']),
+                'slot_number' => $isHolding || $loc->is_pallet ? null : ($row->slot_number ?: $parsed['slot_number']),
+                'is_floor' => $isHolding || $loc->is_pallet,
+                'sort_group' => $isHolding ? 3 : ($loc->is_pallet ? 2 : (preg_match('/^R\d+-/i', $code) ? 0 : 1)),
+            ];
+        }
+
+        $items = array_values($catalogMap);
+        usort($items, function (array $a, array $b) {
+            if ($a['sort_group'] !== $b['sort_group']) {
+                return $a['sort_group'] <=> $b['sort_group'];
+            }
+            return strnatcasecmp($a['code'], $b['code']);
+        });
+
+        return array_map(function (array $entry) {
+            unset($entry['sort_group']);
+            return $entry;
+        }, $items);
+    }
+
+    protected function formatStockBalanceSlotCode($row, ?Location $loc): ?string
+    {
+        if (!$loc) {
+            return null;
+        }
+
+        if (strtoupper((string) $loc->rack_code) === 'HOLDING') {
+            return 'HOLDING';
+        }
+
+        if ($loc->is_pallet) {
+            return $loc->clean_rack_code;
+        }
+
+        $rawSpecific = trim((string) ($row->specific_location_code ?? ''));
+        if ($rawSpecific !== '') {
+            if (strcasecmp($rawSpecific, 'HOLDING-TRANSIT') === 0) {
+                return 'HOLDING';
+            }
+            // Normalisasi kode lama berawalan zona (mis. 1-R3-L3-05 -> R3-L3-05)
+            $cleanRack = $loc->clean_rack_code;
+            if (preg_match('/^[^-]+-(' . preg_quote($cleanRack, '/') . '-L\d+-\d+)$/i', $rawSpecific, $m)) {
+                return strtoupper($m[1]);
+            }
+            return $rawSpecific;
+        }
+
+        $lvl = $row->shelf_level ?? null;
+        $slot = $row->slot_number ?? null;
+        if (!empty($lvl) || !empty($slot)) {
+            return $loc->formatSpecificCode($lvl ?: 'L1', $slot ?: '01');
+        }
+
+        return $loc->clean_rack_code;
+    }
+
+    protected function formatLocationDefaultSlotCode(Location $loc, ?string $shelfLevel, ?string $slotNumber): string
+    {
+        if (strtoupper((string) $loc->rack_code) === 'HOLDING') {
+            return 'HOLDING';
+        }
+        if ($loc->is_pallet) {
+            return $loc->clean_rack_code;
+        }
+        if (!empty($shelfLevel) || !empty($slotNumber)) {
+            return $loc->formatSpecificCode($shelfLevel ?: 'L1', $slotNumber ?: '01');
+        }
+        return $loc->formatSpecificCode('L1', '01');
+    }
+
+    protected function parseLevelSlotFromCode(?string $code): array
+    {
+        $raw = trim((string) $code);
+        if ($raw !== '' && preg_match('/-L(\d+)-(\d+)$/i', $raw, $m)) {
+            return [
+                'shelf_level' => 'L' . (int) $m[1],
+                'slot_number' => str_pad((string) ((int) $m[2]), 2, '0', STR_PAD_LEFT),
+            ];
+        }
+
+        return ['shelf_level' => null, 'slot_number' => null];
+    }
+
+    protected function normalizeSlotPayload(?int $locationId, ?string $shelfLevel, ?string $slotNumber, ?string $specificCode): array
+    {
+        if ($locationId === null) {
+            return [
+                'location_id' => null,
+                'shelf_level' => null,
+                'slot_number' => null,
+                'specific_code' => null,
+                'has_slot' => false,
+            ];
+        }
+
+        $loc = Location::find($locationId);
+        if (!$loc) {
+            return [
+                'location_id' => $locationId,
+                'shelf_level' => null,
+                'slot_number' => null,
+                'specific_code' => $specificCode ? trim($specificCode) : null,
+                'has_slot' => false,
+            ];
+        }
+
+        if (strtoupper((string) $loc->rack_code) === 'HOLDING') {
+            return [
+                'location_id' => $locationId,
+                'shelf_level' => null,
+                'slot_number' => null,
+                'specific_code' => 'HOLDING',
+                'has_slot' => false,
+            ];
+        }
+
+        if ($loc->is_pallet) {
+            return [
+                'location_id' => $locationId,
+                'shelf_level' => null,
+                'slot_number' => null,
+                'specific_code' => $loc->clean_rack_code,
+                'has_slot' => false,
+            ];
+        }
+
+        $lvl = trim((string) $shelfLevel);
+        $slot = trim((string) $slotNumber);
+        if ($lvl === '' || $slot === '') {
+            $parsed = $this->parseLevelSlotFromCode($specificCode);
+            if ($lvl === '' && $parsed['shelf_level']) {
+                $lvl = $parsed['shelf_level'];
+            }
+            if ($slot === '' && $parsed['slot_number']) {
+                $slot = $parsed['slot_number'];
+            }
+        }
+
+        if ($lvl !== '' && $slot !== '') {
+            $lvlDigits = preg_replace('/[^0-9]/', '', $lvl) ?: '1';
+            $slotDigits = preg_replace('/[^0-9]/', '', $slot) ?: '01';
+            $normLvl = 'L' . (int) $lvlDigits;
+            $normSlot = str_pad((string) ((int) $slotDigits), 2, '0', STR_PAD_LEFT);
+
+            return [
+                'location_id' => $locationId,
+                'shelf_level' => $normLvl,
+                'slot_number' => $normSlot,
+                'specific_code' => $loc->formatSpecificCode($normLvl, $normSlot),
+                'has_slot' => true,
+            ];
+        }
+
+        return [
+            'location_id' => $locationId,
+            'shelf_level' => null,
+            'slot_number' => null,
+            'specific_code' => $loc->clean_rack_code,
+            'has_slot' => false,
+        ];
+    }
+
+    protected function applySlotFilter($query, array $slot, bool $hasSbSlotCols): void
+    {
+        if (!$hasSbSlotCols || empty($slot['has_slot']) || empty($slot['specific_code'])) {
+            return;
+        }
+
+        $code = $slot['specific_code'];
+        $lvl = $slot['shelf_level'];
+        $slotNum = $slot['slot_number'];
+
+        $query->where(function ($q) use ($code, $lvl, $slotNum) {
+            $q->where('specific_location_code', $code)
+              ->orWhere('specific_location_code', 'like', "%-{$code}");
+            if ($lvl && $slotNum) {
+                $q->orWhere(function ($q2) use ($lvl, $slotNum) {
+                    $q2->where('shelf_level', $lvl)->where('slot_number', $slotNum);
+                });
+            }
+        });
     }
 
     public function show(Transaction $transaction)
@@ -426,8 +811,8 @@ class TransactionController extends Controller
                 $uom = $item->component?->uom ?: 'PCS';
                 $qty = (float) $item->quantity;
 
-                $fromCode = $item->fromLocation?->rack_code;
-                $toCode = $item->toLocation?->rack_code;
+                $fromCode = ($item->from_specific_code || $item->fromLocation) ? $item->from_display_code : null;
+                $toCode = ($item->to_specific_code || $item->toLocation) ? $item->to_display_code : null;
                 if ($fromCode && $toCode) {
                     $rackInfo = "Rak: {$fromCode} -> {$toCode}";
                 } elseif ($toCode) {

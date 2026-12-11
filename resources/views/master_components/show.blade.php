@@ -434,11 +434,11 @@
                                         </td>
                                         <td class="py-3 px-4 text-[11px] text-slate-600">
                                             @if($tx?->type === 'transfer')
-                                                <span>{{ $ti->fromLocation?->full_rack_code ?? '-' }} &rarr; {{ $ti->toLocation?->full_rack_code ?? '-' }}</span>
+                                                <span>{{ ($ti->from_specific_code || $ti->fromLocation) ? $ti->from_display_code : '-' }} &rarr; {{ ($ti->to_specific_code || $ti->toLocation) ? $ti->to_display_code : '-' }}</span>
                                             @elseif($isInbound)
-                                                <span>Masuk ke: <strong>{{ $ti->toLocation?->full_rack_code ?? 'Gudang' }}</strong></span>
+                                                <span>Masuk ke: <strong>{{ ($ti->to_specific_code || $ti->toLocation) ? $ti->to_display_code : 'Gudang' }}</strong></span>
                                             @elseif($isOutbound)
-                                                <span>Dari: <strong>{{ $ti->fromLocation?->full_rack_code ?? 'Gudang' }}</strong></span>
+                                                <span>Dari: <strong>{{ ($ti->from_specific_code || $ti->fromLocation) ? $ti->from_display_code : 'Gudang' }}</strong></span>
                                             @endif
                                             @if($tx?->notes)
                                                 <div class="text-[10px] text-slate-400 truncate max-w-[220px]" title="{{ $tx->notes }}">{{ $tx->notes }}</div>

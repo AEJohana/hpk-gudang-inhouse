@@ -215,9 +215,10 @@ class TransactionFormSimplificationTest extends TestCase
         $view->assertSee('readonly', false);
         $view->assertSee('Real-time');
 
-        // 4. Assert rack fallback option exists
-        $view->assertSee('-- Tidak Ada Rak Terdaftar --');
-        $view->assertSee('-- Pilih Rak Tujuan --');
+        // 4. Assert searchable slot combobox placeholders exist without legacy zone names
+        $view->assertSee('Ketik kode rak/slot asal (mis. R1-L1-04)...');
+        $view->assertSee('Ketik kode rak/slot tujuan (mis. R1-L1-04)...');
+        $view->assertDontSee('Area Fabrikasi');
     }
 
     /**

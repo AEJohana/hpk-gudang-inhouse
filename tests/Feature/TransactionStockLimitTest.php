@@ -162,6 +162,8 @@ class TransactionStockLimitTest extends TestCase
             $table->string('uom')->default('PCS');
             $table->integer('minimum_stock')->default(0);
             $table->unsignedBigInteger('default_location_id')->nullable();
+            $table->string('default_shelf_level')->nullable();
+            $table->string('default_slot_number')->nullable();
             $table->boolean('is_active')->default(true);
             $table->string('source', 20)->default('master');
             $table->timestamps();
@@ -193,7 +195,9 @@ class TransactionStockLimitTest extends TestCase
             $table->unsignedBigInteger('transaction_id');
             $table->unsignedBigInteger('component_id');
             $table->unsignedBigInteger('from_location_id')->nullable();
+            $table->string('from_specific_code', 60)->nullable();
             $table->unsignedBigInteger('to_location_id')->nullable();
+            $table->string('to_specific_code', 60)->nullable();
             $table->decimal('quantity', 12, 2);
             $table->text('notes')->nullable();
             $table->timestamps();
@@ -335,5 +339,117 @@ class TransactionStockLimitTest extends TestCase
 
         $resp->assertRedirect();
         $this->assertEquals(510.0, (float) StockBalance::where('component_id', $this->component->id)->where('location_id', $this->rack1->id)->sum('quantity'));
+    }
+
+    public function test_create_page_uses_pure_slot_codes_without_area_labels_and_defaults_full_relocation_for_transfer(): void
+    {
+        $this->rack1->update(['zone_name' => 'Area Fabrikasi & Staging Trailer']);
+
+        $resp = $this->actingAs($this->staff)
+            ->get(route('transactions.create', ['type' => 'transfer']));
+
+        $resp->assertStatus(200);
+        $resp->assertSee('R1-L1-01');
+        $resp->assertSee('R2-L1-01');
+        $resp->assertDontSee('Area Fabrikasi');
+        $resp->assertDontSee('Rak 1 - Lantai 1-4');
+        $resp->assertSee("fullRelocation: 'transfer' === 'transfer'", false);
+    }
+
+    public function test_transfer_between_different_slots_on_same_rack_succeeds_and_updates_master_slot_on_full_relocation(): void
+    {
+        $resp = $this->actingAs($this->staff)
+            ->post(route('transactions.store'), [
+                'type' => 'transfer',
+                'items' => [[
+                    'component_id' => $this->component->id,
+                    'from_location_id' => $this->rack1->id,
+                    'from_shelf_level' => 'L1',
+                    'from_slot_number' => '01',
+                    'from_specific_code' => 'R1-L1-01',
+                    'to_location_id' => $this->rack1->id,
+                    'to_shelf_level' => 'L2',
+                    'to_slot_number' => '04',
+                    'to_specific_code' => 'R1-L2-04',
+                    'quantity' => 10,
+                    'full_relocation' => 1,
+                ]],
+            ]);
+
+        $resp->assertRedirect();
+
+        // Slot lama dihapus karena full_relocation, slot baru di rak yang sama menerima stok penuh
+        $this->assertSame(0, StockBalance::where('component_id', $this->component->id)->where('specific_location_code', 'R1-L1-01')->count());
+        $newBalance = StockBalance::where('component_id', $this->component->id)->where('specific_location_code', 'R1-L2-04')->first();
+        $this->assertNotNull($newBalance);
+        $this->assertEquals(10.0, (float) $newBalance->quantity);
+        $this->assertSame('L2', $newBalance->shelf_level);
+        $this->assertSame('04', $newBalance->slot_number);
+
+        // Master komponen ikut ter-update sampai Lantai & Slot
+        $this->component->refresh();
+        $this->assertSame($this->rack1->id, (int) $this->component->default_location_id);
+        $this->assertSame('L2', $this->component->default_shelf_level);
+        $this->assertSame('04', $this->component->default_slot_number);
+
+        // Riwayat transaction_items mencatat kode slot spesifik
+        $txItem = TransactionItem::where('component_id', $this->component->id)->latest('id')->first();
+        $this->assertSame('R1-L1-01', $txItem->from_specific_code);
+        $this->assertSame('R1-L2-04', $txItem->to_specific_code);
+        $this->assertSame('R1-L1-01', $txItem->from_display_code);
+        $this->assertSame('R1-L2-04', $txItem->to_display_code);
+    }
+
+    public function test_transfer_to_exact_same_slot_is_rejected(): void
+    {
+        $resp = $this->actingAs($this->staff)
+            ->post(route('transactions.store'), [
+                'type' => 'transfer',
+                'items' => [[
+                    'component_id' => $this->component->id,
+                    'from_location_id' => $this->rack1->id,
+                    'from_shelf_level' => 'L1',
+                    'from_slot_number' => '01',
+                    'from_specific_code' => 'R1-L1-01',
+                    'to_location_id' => $this->rack1->id,
+                    'to_shelf_level' => 'L1',
+                    'to_slot_number' => '01',
+                    'to_specific_code' => 'R1-L1-01',
+                    'quantity' => 5,
+                ]],
+            ]);
+
+        $resp->assertSessionHasErrors('items');
+    }
+
+    public function test_partial_slot_transfer_preserves_remaining_stock_in_origin_slot(): void
+    {
+        $resp = $this->actingAs($this->staff)
+            ->post(route('transactions.store'), [
+                'type' => 'transfer',
+                'items' => [[
+                    'component_id' => $this->component->id,
+                    'from_location_id' => $this->rack1->id,
+                    'from_shelf_level' => 'L1',
+                    'from_slot_number' => '01',
+                    'from_specific_code' => 'R1-L1-01',
+                    'to_location_id' => $this->rack2->id,
+                    'to_shelf_level' => 'L3',
+                    'to_slot_number' => '02',
+                    'to_specific_code' => 'R2-L3-02',
+                    'quantity' => 4,
+                    'full_relocation' => 0,
+                ]],
+            ]);
+
+        $resp->assertRedirect();
+
+        $origin = StockBalance::where('component_id', $this->component->id)->where('specific_location_code', 'R1-L1-01')->first();
+        $dest = StockBalance::where('component_id', $this->component->id)->where('specific_location_code', 'R2-L3-02')->first();
+
+        $this->assertNotNull($origin);
+        $this->assertNotNull($dest);
+        $this->assertEquals(6.0, (float) $origin->quantity);
+        $this->assertEquals(4.0, (float) $dest->quantity);
     }
 }

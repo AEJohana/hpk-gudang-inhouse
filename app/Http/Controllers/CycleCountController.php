@@ -215,8 +215,12 @@ class CycleCountController extends Controller
             ->get(['zone_code', 'zone_name'])
             ->groupBy('zone_code')
             ->mapWithKeys(function ($group, $code) {
-                $name = $group->first()?->zone_name ?: "Area {$code}";
-                return [(string) $code => "Area {$code} — {$name}"];
+                $name = trim((string) ($group->pluck('zone_name')->filter()->first() ?? ''));
+                $defaultLabel = "Area {$code}";
+                if ($name === '' || strcasecmp($name, $defaultLabel) === 0) {
+                    return [(string) $code => $defaultLabel];
+                }
+                return [(string) $code => "{$defaultLabel} — {$name}"];
             })
             ->all();
 

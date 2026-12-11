@@ -123,7 +123,7 @@ class LocationMasterController extends Controller
             'warehouse_id' => $warehouse->id,
             'zone_id' => $zone?->id,
             'zone_code' => $zone?->code ?: '1',
-            'zone_name' => $zone?->name ?: 'Area 1',
+            'zone_name' => null,
             'aisle' => null,
             'rack_number' => $rackNumber,
             'storage_type' => $storageType,

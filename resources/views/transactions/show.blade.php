@@ -118,14 +118,14 @@
                                     </span>
                                     <span class="text-emerald-800 font-mono font-bold shrink-0">
                                         <i class="fa-solid fa-warehouse text-emerald-600 mr-1"></i>
-                                        Rak: {{ $item->toLocation ? $item->toLocation->full_location_code : 'Area Transit' }}
+                                        Rak: {{ ($item->to_specific_code || $item->toLocation) ? $item->to_display_code : 'Area Transit' }}
                                     </span>
                                 </div>
                             @elseif (($transaction->type ?? '') === 'outbound')
                                 <div class="pt-2 border-t border-slate-200/80 flex items-center justify-between text-[11px] bg-blue-50/40 -mx-3.5 -mb-3.5 p-2.5 rounded-b-xl border-t border-blue-100">
                                     <span class="text-blue-800 font-mono font-bold truncate mr-2">
                                         <i class="fa-solid fa-box-open text-blue-600 mr-1"></i>
-                                        Ambil: {{ $item->fromLocation ? $item->fromLocation->full_location_code : 'Gudang' }}
+                                        Ambil: {{ ($item->from_specific_code || $item->fromLocation) ? $item->from_display_code : 'Gudang' }}
                                     </span>
                                     <span class="text-slate-600 shrink-0">
                                         <i class="fa-solid fa-arrow-right text-slate-400 mr-1"></i>
@@ -135,11 +135,11 @@
                             @elseif (($transaction->type ?? '') === 'transfer')
                                 <div class="pt-2 border-t border-slate-200/80 flex items-center justify-between text-[11px] bg-amber-50/40 -mx-3.5 -mb-3.5 p-2.5 rounded-b-xl border-t border-amber-100 font-mono">
                                     <span class="text-slate-700 truncate mr-2">
-                                        <span class="text-slate-400">Dari:</span> {{ $item->fromLocation ? $item->fromLocation->full_location_code : 'Gudang' }}
+                                        <span class="text-slate-400">Dari:</span> {{ ($item->from_specific_code || $item->fromLocation) ? $item->from_display_code : 'Gudang' }}
                                     </span>
                                     <i class="fa-solid fa-arrow-right text-[10px] text-amber-500 mx-1"></i>
                                     <span class="text-amber-800 font-bold shrink-0">
-                                        <span class="text-slate-400">Ke:</span> {{ $item->toLocation ? $item->toLocation->full_location_code : 'Gudang' }}
+                                        <span class="text-slate-400">Ke:</span> {{ ($item->to_specific_code || $item->toLocation) ? $item->to_display_code : 'Gudang' }}
                                     </span>
                                 </div>
                             @else
@@ -150,7 +150,7 @@
                                     </span>
                                     <span class="text-purple-800 font-mono font-bold shrink-0">
                                         <i class="fa-solid fa-warehouse text-purple-600 mr-1"></i>
-                                        Rak: {{ $item->toLocation ? $item->toLocation->full_location_code : 'Area Retur' }}
+                                        Rak: {{ ($item->to_specific_code || $item->toLocation) ? $item->to_display_code : 'Area Retur' }}
                                     </span>
                                 </div>
                             @endif
@@ -207,22 +207,22 @@
                                         @if (($transaction->type ?? 'inbound') === 'inbound')
                                             <span class="text-slate-800 font-semibold">{{ !empty($transaction->is_from_work_request) ? ($transaction->reference_document ?: 'Hasil Fabrikasi WR') : ($transaction->reference_document ? 'PO/SJ: ' . $transaction->reference_document : 'Supplier / Vendor Eksternal') }}</span>
                                         @elseif (($transaction->type ?? '') === 'outbound')
-                                            {{ $item->fromLocation ? $item->fromLocation->full_location_code : 'Gudang' }}
+                                            {{ ($item->from_specific_code || $item->fromLocation) ? $item->from_display_code : 'Gudang' }}
                                         @elseif (($transaction->type ?? '') === 'transfer')
-                                            {{ $item->fromLocation ? $item->fromLocation->full_location_code : 'Gudang' }}
+                                            {{ ($item->from_specific_code || $item->fromLocation) ? $item->from_display_code : 'Gudang' }}
                                         @else
                                             {{ $transaction->reference_document ?: 'Lini Perakitan' }}
                                         @endif
                                     </td>
                                     <td class="py-3 px-3 print:py-2 print:px-2 font-mono text-[11px] print:text-[10px] break-words">
                                         @if (($transaction->type ?? 'inbound') === 'inbound')
-                                            <span class="font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 inline-block">{{ $item->toLocation ? $item->toLocation->full_location_code : 'Area Transit / Holding' }}</span>
+                                            <span class="font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 inline-block">{{ ($item->to_specific_code || $item->toLocation) ? $item->to_display_code : 'Area Transit / Holding' }}</span>
                                         @elseif (($transaction->type ?? '') === 'outbound')
                                             <span class="text-blue-900 font-semibold">{{ $transaction->spk_number ? ('SPK: ' . $transaction->spk_number) : 'Lini Karoseri' }}</span>
                                         @elseif (($transaction->type ?? '') === 'transfer')
-                                            <span class="font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200 inline-block">{{ $item->toLocation ? $item->toLocation->full_location_code : 'Gudang' }}</span>
+                                            <span class="font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200 inline-block">{{ ($item->to_specific_code || $item->toLocation) ? $item->to_display_code : 'Gudang' }}</span>
                                         @else
-                                            <span class="font-bold text-purple-800 bg-purple-50 px-2 py-0.5 rounded border border-purple-200 inline-block">{{ $item->toLocation ? $item->toLocation->full_location_code : 'Area Retur' }}</span>
+                                            <span class="font-bold text-purple-800 bg-purple-50 px-2 py-0.5 rounded border border-purple-200 inline-block">{{ ($item->to_specific_code || $item->toLocation) ? $item->to_display_code : 'Area Retur' }}</span>
                                         @endif
                                     </td>
                                     <td class="py-3 px-3 print:py-2 print:px-2 text-right font-extrabold text-slate-900 text-sm print:text-xs whitespace-nowrap">

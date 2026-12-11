@@ -288,9 +288,8 @@
                             <td class="py-4 px-4">
                                 @if ($component->defaultLocation)
                                     <span class="font-mono text-xs font-bold text-slate-800 block">
-                                        {{ $component->default_full_location_code !== '-' ? $component->default_full_location_code : $component->defaultLocation->full_location_code }}
+                                        {{ $component->default_full_location_code !== '-' ? $component->default_full_location_code : $component->defaultLocation->clean_rack_code }}
                                     </span>
-                                    <span class="text-[10px] text-teal-700 font-medium">{{ $component->defaultLocation->display_rack_name }} &bull; {{ $component->defaultLocation->zone_name }}</span>
                                 @else
                                     <div class="inline-flex flex-col items-start gap-1">
                                         <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">

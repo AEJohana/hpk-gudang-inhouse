@@ -202,22 +202,22 @@
                                                 @if (($tx->type ?? 'outbound') === 'inbound')
                                                     <span class="text-slate-800 font-semibold">{{ !empty($tx->is_from_work_request) ? ($tx->reference_document ?: 'Hasil Fabrikasi WR') : ($tx->reference_document ? 'PO/SJ: ' . $tx->reference_document : 'Supplier / Vendor Eksternal') }}</span>
                                                 @elseif (($tx->type ?? '') === 'outbound')
-                                                    {{ $item->fromLocation ? $item->fromLocation->full_location_code : 'Gudang' }}
+                                                    {{ ($item->from_specific_code || $item->fromLocation) ? $item->from_display_code : 'Gudang' }}
                                                 @elseif (($tx->type ?? '') === 'transfer')
-                                                    {{ $item->fromLocation ? $item->fromLocation->full_location_code : 'Gudang' }}
+                                                    {{ ($item->from_specific_code || $item->fromLocation) ? $item->from_display_code : 'Gudang' }}
                                                 @else
                                                     {{ $tx->reference_document ?: 'Lini Perakitan' }}
                                                 @endif
                                             </td>
                                             <td class="py-1.5 px-2 font-mono text-[9px] break-words">
                                                 @if (($tx->type ?? 'outbound') === 'inbound')
-                                                    <span class="font-bold text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 inline-block">{{ $item->toLocation ? $item->toLocation->full_location_code : 'Area Transit / Holding' }}</span>
+                                                    <span class="font-bold text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 inline-block">{{ ($item->to_specific_code || $item->toLocation) ? $item->to_display_code : 'Area Transit / Holding' }}</span>
                                                 @elseif (($tx->type ?? '') === 'outbound')
                                                     <span class="text-blue-900 font-semibold">{{ $tx->spk_number ? ('SPK: ' . $tx->spk_number) : 'Lini Karoseri' }}</span>
                                                 @elseif (($tx->type ?? '') === 'transfer')
-                                                    <span class="font-bold text-amber-800 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200 inline-block">{{ $item->toLocation ? $item->toLocation->full_location_code : 'Gudang' }}</span>
+                                                    <span class="font-bold text-amber-800 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200 inline-block">{{ ($item->to_specific_code || $item->toLocation) ? $item->to_display_code : 'Gudang' }}</span>
                                                 @else
-                                                    <span class="font-bold text-purple-800 bg-purple-50 px-1.5 py-0.5 rounded border border-purple-200 inline-block">{{ $item->toLocation ? $item->toLocation->full_location_code : 'Area Retur' }}</span>
+                                                    <span class="font-bold text-purple-800 bg-purple-50 px-1.5 py-0.5 rounded border border-purple-200 inline-block">{{ ($item->to_specific_code || $item->toLocation) ? $item->to_display_code : 'Area Retur' }}</span>
                                                 @endif
                                             </td>
                                             <td class="py-1.5 px-2 text-right font-extrabold text-slate-900 whitespace-nowrap">
