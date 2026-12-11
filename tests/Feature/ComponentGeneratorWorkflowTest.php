@@ -714,4 +714,273 @@ class ComponentGeneratorWorkflowTest extends TestCase
             'item_status' => 'pending_engineering',
         ]);
     }
+
+    public function test_legacy_create_and_show_routes_redirect_to_index_modal_with_rbac(): void
+    {
+        // View halaman terpisah lama sudah dibersihkan (Guardrail #8)
+        $this->assertFileDoesNotExist(resource_path('views/component_generators/create.blade.php'));
+        $this->assertFileDoesNotExist(resource_path('views/component_generators/show.blade.php'));
+
+        // User tanpa izin create tetap ditolak 403 di route /create
+        $this->actingAs($this->normalUser)
+            ->get(route('component-generators.create'))
+            ->assertStatus(403);
+
+        // Admin mengakses /create -> smart redirect membuka Pop-up Ajukan di index
+        $this->actingAs($this->admin)
+            ->get(route('component-generators.create'))
+            ->assertRedirect(route('component-generators.index', ['open_create' => 1]));
+
+        $batch = ComponentGeneratorBatch::create([
+            'batch_number' => 'CG-' . date('Ym') . '-701',
+            'title' => 'Batch Smart Redirect',
+            'status' => 'submitted',
+            'requested_by' => $this->admin->id,
+        ]);
+
+        // Mengakses /generator-komponen/{batch} -> smart redirect membuka Pop-up Detail + mempertahankan flash message
+        $this->actingAs($this->admin)
+            ->withSession(['success' => 'Pesan uji reflash'])
+            ->get(route('component-generators.show', $batch))
+            ->assertRedirect(route('component-generators.index', ['open_batch' => $batch->id]))
+            ->assertSessionHas('success', 'Pesan uji reflash');
+    }
+
+    public function test_turn_based_visibility_and_modal_endpoint_authorization_across_roles(): void
+    {
+        $dept = Department::firstOrFail();
+
+        $staffEng = User::create([
+            'name' => 'Staff Eng Turn',
+            'username' => 'staff_eng_turn',
+            'password' => bcrypt('password'),
+            'department_id' => $dept->id,
+            'work_area' => 'engineering',
+            'is_active' => true,
+        ]);
+        $staffEng->givePermissionTo(['generator-komponen.view', 'generator-komponen.verify']);
+
+        $kepalaEng = User::create([
+            'name' => 'Kepala Eng Turn',
+            'username' => 'kepala_eng_turn',
+            'password' => bcrypt('password'),
+            'department_id' => $dept->id,
+            'work_area' => 'engineering',
+            'is_active' => true,
+        ]);
+        $kepalaEng->givePermissionTo(['generator-komponen.view', 'generator-komponen.approve']);
+
+        $staffGudang = User::create([
+            'name' => 'Staff Gudang Turn',
+            'username' => 'staff_gdg_turn',
+            'password' => bcrypt('password'),
+            'department_id' => $dept->id,
+            'work_area' => 'gudang',
+            'is_active' => true,
+        ]);
+        $staffGudang->givePermissionTo(['generator-komponen.view', 'generator-komponen.create', 'generator-komponen.finalize']);
+
+        $batch = ComponentGeneratorBatch::create([
+            'batch_number' => 'CG-' . date('Ym') . '-702',
+            'title' => 'Batch Uji Giliran Role',
+            'status' => 'submitted',
+            'requested_by' => $staffGudang->id,
+        ]);
+        $item = ComponentGeneratorItem::create([
+            'batch_id' => $batch->id,
+            'requested_name' => 'Bushing Lengan Ayun',
+            'material_type' => 'As Bulat S45C',
+            'generated_code' => 'GEN-' . date('Ym') . '-702',
+            'final_code' => 'GEN-' . date('Ym') . '-702',
+            'final_name' => 'Bushing Lengan Ayun',
+            'item_status' => 'pending_engineering',
+        ]);
+        $batch->load('items');
+
+        // 1. Tahap submitted -> giliran Staff Engineering
+        $this->assertSame('verify', $batch->getAvailableActionForUser($staffEng)['mode']);
+        $this->assertNull($batch->getAvailableActionForUser($kepalaEng));
+        $this->assertNull($batch->getAvailableActionForUser($staffGudang));
+
+        $this->actingAs($staffEng)->get(route('component-generators.index'))
+            ->assertStatus(200)
+            ->assertSee('Cek Engineering (0/1)');
+
+        $this->actingAs($staffEng)->getJson(route('component-generators.modal', [$batch, 'verify']))
+            ->assertStatus(200)
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('mode', 'verify');
+
+        $this->actingAs($staffEng)->getJson(route('component-generators.modal', [$batch, 'approve']))
+            ->assertStatus(403);
+        $this->actingAs($staffEng)->getJson(route('component-generators.modal', [$batch, 'finalize']))
+            ->assertStatus(403);
+
+        // Kepala Engineering hanya melihat mode pemantauan saat tahap submitted
+        $this->actingAs($kepalaEng)->get(route('component-generators.index'))
+            ->assertStatus(200)
+            ->assertDontSee('Cek Engineering (0/1)');
+        $this->actingAs($kepalaEng)->getJson(route('component-generators.modal', [$batch, 'verify']))
+            ->assertStatus(403);
+        $detailJson = $this->actingAs($kepalaEng)->getJson(route('component-generators.modal', [$batch, 'detail']))
+            ->assertStatus(200)
+            ->assertJsonPath('mode', 'detail')
+            ->json();
+        $this->assertStringContainsString('Mode Pemantauan', $detailJson['html']);
+
+        // 2. Tahap pending_head_approval -> giliran Kepala Engineering, Staff Eng fallback ke detail
+        $item->update(['item_status' => 'verified_engineering']);
+        $batch->update(['status' => 'pending_head_approval']);
+        $batch->refresh()->load('items');
+
+        $this->assertSame('approve', $batch->getAvailableActionForUser($kepalaEng)['mode']);
+        $this->assertNull($batch->getAvailableActionForUser($staffEng));
+
+        $this->actingAs($kepalaEng)->getJson(route('component-generators.modal', [$batch, 'approve']))
+            ->assertStatus(200)
+            ->assertJsonPath('mode', 'approve');
+
+        // Fallback aman saat Staff Eng memanggil /modal/verify pada tahap yang sudah lewat
+        $this->actingAs($staffEng)->getJson(route('component-generators.modal', [$batch, 'verify']))
+            ->assertStatus(200)
+            ->assertJsonPath('mode', 'detail')
+            ->assertJsonPath('requested_mode', 'verify');
+
+        // 3. Tahap approved_engineering -> giliran Staff Gudang
+        $item->update(['item_status' => 'approved_head']);
+        $batch->update(['status' => 'approved_engineering']);
+        $batch->refresh()->load('items');
+
+        $this->assertSame('finalize', $batch->getAvailableActionForUser($staffGudang)['mode']);
+        $this->actingAs($staffGudang)->getJson(route('component-generators.modal', [$batch, 'finalize']))
+            ->assertStatus(200)
+            ->assertJsonPath('mode', 'finalize');
+        $this->actingAs($staffGudang)->getJson(route('component-generators.modal', [$batch, 'approve']))
+            ->assertStatus(403);
+
+        // 4. Tahap completed -> tidak ada giliran aktif; /modal/finalize fallback ke detail
+        $item->update(['item_status' => 'registered']);
+        $batch->update(['status' => 'completed']);
+        $batch->refresh()->load('items');
+
+        $this->assertNull($batch->getAvailableActionForUser($staffGudang));
+        $this->actingAs($staffGudang)->getJson(route('component-generators.modal', [$batch, 'finalize']))
+            ->assertStatus(200)
+            ->assertJsonPath('mode', 'detail');
+    }
+
+    public function test_full_4_stage_ajax_popup_workflow_updates_modal_html_and_summary_in_place(): void
+    {
+        // TAHAP 1: Pengajuan Multi-Komponen via AJAX Pop-up Create
+        $createRes = $this->actingAs($this->admin)->postJson(route('component-generators.store'), [
+            'title' => 'Batch AJAX Pop-up 2 Item',
+            'notes' => 'Uji alur pop-up penuh',
+            'items' => [
+                [
+                    'requested_name' => 'Plat Penahan Bak A',
+                    'material_type' => 'Plat Baja SS400',
+                    'length_mm' => '400',
+                    'width_or_diameter_mm' => '120',
+                    'thickness_or_height_mm' => '8',
+                ],
+                [
+                    'requested_name' => 'Plat Penahan Bak B',
+                    'material_type' => 'Plat Baja ST37',
+                    'length_mm' => '500',
+                    'width_or_diameter_mm' => '150',
+                    'thickness_or_height_mm' => '10',
+                ],
+            ],
+        ]);
+
+        $createRes->assertStatus(201)
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('mode', 'detail')
+            ->assertJsonPath('batch_status', 'submitted')
+            ->assertJsonPath('summary.submitted_count', 1);
+
+        $batch = ComponentGeneratorBatch::with('items')->findOrFail($createRes->json('batch_id'));
+        [$item1, $item2] = $batch->items->all();
+
+        // TAHAP 2: Verifikasi per item via AJAX -> modal tetap terbuka di mode verify
+        $v1 = $this->actingAs($this->admin)->postJson(route('component-generators.verify-item', [$batch, $item1]), [
+            'action' => 'verify',
+            'final_code' => 'HPK-AJAX-01',
+            'final_name' => 'Plat Penahan Bak A Final',
+            'material_type' => 'Plat Baja SS400',
+            'length_mm' => '400',
+        ]);
+        $v1->assertStatus(200)
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('mode', 'verify');
+        $this->assertStringContainsString('1 / 2 Selesai Dicek', $v1->json('html'));
+
+        // Submit ke Head saat masih ada 1 item pending -> ditolak 422 JSON
+        $this->actingAs($this->admin)->postJson(route('component-generators.submit-to-head', $batch))
+            ->assertStatus(422)
+            ->assertJsonPath('ok', false);
+
+        $v2 = $this->actingAs($this->admin)->postJson(route('component-generators.verify-item', [$batch, $item2]), [
+            'action' => 'verify',
+            'final_code' => 'HPK-AJAX-02',
+            'final_name' => 'Plat Penahan Bak B Final',
+            'material_type' => 'Plat Baja ST37',
+            'length_mm' => '500',
+        ]);
+        $v2->assertStatus(200)
+            ->assertJsonPath('mode', 'verify');
+        $this->assertStringContainsString('2 / 2 Selesai Dicek', $v2->json('html'));
+
+        // Kirim ke Approval Kepala Engineering via AJAX -> beralih ke detail & summary ter-update
+        $this->actingAs($this->admin)->postJson(route('component-generators.submit-to-head', $batch))
+            ->assertStatus(200)
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('mode', 'detail')
+            ->assertJsonPath('batch_status', 'pending_head_approval')
+            ->assertJsonPath('summary.submitted_count', 0)
+            ->assertJsonPath('summary.pending_head_count', 1);
+
+        // TAHAP 3: Approval Kepala Engineering via AJAX (setujui kedua item)
+        $this->actingAs($this->admin)->postJson(route('component-generators.head-decision', $batch), [
+            'head_summary_notes' => 'Disetujui penuh via pop-up',
+            'decisions' => [
+                $item1->id => ['decision' => 'approve', 'notes' => 'OK'],
+                $item2->id => ['decision' => 'approve', 'notes' => 'OK'],
+            ],
+        ])->assertStatus(200)
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('mode', 'detail')
+            ->assertJsonPath('batch_status', 'approved_engineering')
+            ->assertJsonPath('summary.pending_head_count', 0)
+            ->assertJsonPath('summary.approved_eng_count', 1);
+
+        // TAHAP 4: Finalisasi item #1 -> masih ada 1 item, modal TETAP terbuka di mode finalize
+        $f1 = $this->actingAs($this->admin)->postJson(route('component-generators.finalize-item', [$batch, $item1]), [
+            'category' => 'subframe',
+            'uom' => 'Pcs',
+            'minimum_stock' => 5,
+        ]);
+        $f1->assertStatus(200)
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('mode', 'finalize')
+            ->assertJsonPath('batch_status', 'approved_engineering')
+            ->assertJsonPath('summary.approved_eng_count', 1);
+        $this->assertStringContainsString('1 / 2 Terdaftar Master', $f1->json('html'));
+
+        // Finalisasi item #2 (terakhir) -> batch selesai, modal beralih ke mode detail & KPI completed = 1
+        $f2 = $this->actingAs($this->admin)->postJson(route('component-generators.finalize-item', [$batch, $item2]), [
+            'category' => 'subframe',
+            'uom' => 'Pcs',
+            'minimum_stock' => 10,
+        ]);
+        $f2->assertStatus(200)
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('mode', 'detail')
+            ->assertJsonPath('batch_status', 'completed')
+            ->assertJsonPath('summary.approved_eng_count', 0)
+            ->assertJsonPath('summary.completed_count', 1);
+
+        $this->assertDatabaseHas('components', ['part_number' => 'HPK-AJAX-01', 'source' => 'master']);
+        $this->assertDatabaseHas('components', ['part_number' => 'HPK-AJAX-02', 'source' => 'master']);
+    }
 }

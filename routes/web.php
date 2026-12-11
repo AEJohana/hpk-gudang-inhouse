@@ -101,6 +101,9 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('/create', [ComponentGeneratorController::class, 'create'])->middleware('can:generator-komponen.create')->name('create');
         Route::post('/', [ComponentGeneratorController::class, 'store'])->middleware('can:generator-komponen.create')->name('store');
         Route::get('/{batch}', [ComponentGeneratorController::class, 'show'])->name('show');
+        Route::get('/{batch}/modal/{mode}', [ComponentGeneratorController::class, 'modal'])
+            ->whereIn('mode', ['detail', 'verify', 'approve', 'finalize'])
+            ->name('modal');
         Route::post('/{batch}/items/{item}/verify', [ComponentGeneratorController::class, 'verifyItem'])->middleware('can:generator-komponen.verify')->name('verify-item');
         Route::post('/{batch}/submit-to-head', [ComponentGeneratorController::class, 'submitToHead'])->middleware('can:generator-komponen.verify')->name('submit-to-head');
         Route::post('/{batch}/head-decision', [ComponentGeneratorController::class, 'headDecision'])->middleware('can:generator-komponen.approve')->name('head-decision');

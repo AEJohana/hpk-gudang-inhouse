@@ -25,17 +25,35 @@
 
             <div class="flex items-center shrink-0 ml-auto">
                 @can('generator-komponen.create')
-                <a href="{{ route('component-generators.create') }}"
-                   class="px-3 py-1.5 bg-[#0a2342] hover:bg-slate-800 text-white font-medium text-xs rounded-xl shadow-xs transition flex items-center space-x-1.5 cursor-pointer whitespace-nowrap">
+                <button type="button"
+                        onclick="window.dispatchEvent(new CustomEvent('cg-open-create'))"
+                        class="px-3 py-1.5 bg-[#0a2342] hover:bg-slate-800 text-white font-medium text-xs rounded-xl shadow-xs transition flex items-center space-x-1.5 cursor-pointer whitespace-nowrap">
                     <i class="fa-solid fa-plus text-indigo-300 text-[11px]"></i>
                     <span>Ajukan Komponen</span>
-                </a>
+                </button>
                 @endcan
             </div>
         </div>
     </x-slot>
 
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 space-y-5">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 space-y-5"
+         x-data="generatorWorkspace({
+            summary: @js($summary),
+            modalUrlTemplate: @js(route('component-generators.modal', ['batch' => '__BATCH__', 'mode' => '__MODE__'])),
+            canCreate: @js(auth()->user()?->can('generator-komponen.create') ?? false)
+         })"
+         @cg-open-create.window="openCreateModal()"
+         @keydown.escape.window="handleEscapeKey()">
+
+        {{-- Floating Feedback Toast (AJAX Success & Copy ERP) --}}
+        <div x-show="toastMessage"
+             x-cloak
+             x-transition
+             class="fixed bottom-5 right-5 z-[70] max-w-md px-4 py-2.5 rounded-2xl text-white text-xs font-semibold shadow-xl border flex items-center gap-2.5"
+             :class="toastType === 'error' ? 'bg-rose-700 border-rose-400/50' : 'bg-[#0a2342] border-indigo-400/40'">
+            <i class="fa-solid shrink-0" :class="toastType === 'error' ? 'fa-circle-exclamation text-rose-200' : 'fa-circle-check text-emerald-400'"></i>
+            <span x-text="toastMessage" class="leading-snug"></span>
+        </div>
 
         @php
             $baseQuery = array_filter([
@@ -51,7 +69,7 @@
                 <div class="flex items-center justify-between gap-3">
                     <div class="min-w-0">
                         <p class="text-xs font-bold uppercase tracking-wider text-amber-700 truncate">Cek Engineering</p>
-                        <h3 class="text-3xl font-extrabold text-slate-900 mt-1">{{ number_format($summary['submitted_count']) }}</h3>
+                        <h3 class="text-3xl font-extrabold text-slate-900 mt-1" x-text="formatNumber(summary.submitted_count)">{{ number_format($summary['submitted_count']) }}</h3>
                         <p class="text-[11px] text-slate-500 mt-0.5 truncate">Menunggu cek kode &amp; duplikat</p>
                     </div>
                     <div class="w-12 h-12 rounded-xl flex items-center justify-center shrink-0 transition-transform group-hover:scale-110 {{ $statusFilter === 'submitted' ? 'bg-amber-500 text-slate-950 shadow-sm' : 'bg-amber-100 text-amber-700' }}">
@@ -69,7 +87,7 @@
                 <div class="flex items-center justify-between gap-3">
                     <div class="min-w-0">
                         <p class="text-xs font-bold uppercase tracking-wider text-purple-700 truncate">Approval Ka. Eng</p>
-                        <h3 class="text-3xl font-extrabold text-slate-900 mt-1">{{ number_format($summary['pending_head_count']) }}</h3>
+                        <h3 class="text-3xl font-extrabold text-slate-900 mt-1" x-text="formatNumber(summary.pending_head_count)">{{ number_format($summary['pending_head_count']) }}</h3>
                         <p class="text-[11px] text-slate-500 mt-0.5 truncate">Menunggu persetujuan Kepala Eng</p>
                     </div>
                     <div class="w-12 h-12 rounded-xl flex items-center justify-center shrink-0 transition-transform group-hover:scale-110 {{ $statusFilter === 'pending_head_approval' ? 'bg-purple-600 text-white shadow-sm' : 'bg-purple-100 text-purple-700' }}">
@@ -87,7 +105,7 @@
                 <div class="flex items-center justify-between gap-3">
                     <div class="min-w-0">
                         <p class="text-xs font-bold uppercase tracking-wider text-blue-700 truncate">Finalisasi Gudang</p>
-                        <h3 class="text-3xl font-extrabold text-slate-900 mt-1">{{ number_format($summary['approved_eng_count']) }}</h3>
+                        <h3 class="text-3xl font-extrabold text-slate-900 mt-1" x-text="formatNumber(summary.approved_eng_count)">{{ number_format($summary['approved_eng_count']) }}</h3>
                         <p class="text-[11px] text-slate-500 mt-0.5 truncate">Input rak, safety stock, &amp; sahkan</p>
                     </div>
                     <div class="w-12 h-12 rounded-xl flex items-center justify-center shrink-0 transition-transform group-hover:scale-110 {{ $statusFilter === 'approved_engineering' ? 'bg-blue-600 text-white shadow-sm' : 'bg-blue-100 text-blue-700' }}">
@@ -105,7 +123,7 @@
                 <div class="flex items-center justify-between gap-3">
                     <div class="min-w-0">
                         <p class="text-xs font-bold uppercase tracking-wider text-emerald-700 truncate">Terdaftar Master</p>
-                        <h3 class="text-3xl font-extrabold text-slate-900 mt-1">{{ number_format($summary['completed_count']) }}</h3>
+                        <h3 class="text-3xl font-extrabold text-slate-900 mt-1" x-text="formatNumber(summary.completed_count)">{{ number_format($summary['completed_count']) }}</h3>
                         <p class="text-[11px] text-slate-500 mt-0.5 truncate">Batch selesai masuk katalog resmi</p>
                     </div>
                     <div class="w-12 h-12 rounded-xl flex items-center justify-center shrink-0 transition-transform group-hover:scale-110 {{ $statusFilter === 'completed' ? 'bg-emerald-600 text-white shadow-sm' : 'bg-emerald-100 text-emerald-700' }}">
@@ -127,42 +145,42 @@
                        class="px-2.5 py-1.5 rounded-xl xl:rounded-full text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap {{ $statusFilter === 'submitted' ? 'bg-[#0a2342] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                         <i class="fa-solid fa-magnifying-glass-chart {{ $statusFilter === 'submitted' ? 'text-amber-400' : 'text-amber-500' }} text-[11px]"></i>
                         <span>Cek Eng</span>
-                        <span class="px-1.5 py-0.2 rounded-full text-[10px] font-black {{ $statusFilter === 'submitted' ? 'bg-amber-400 text-slate-950' : 'bg-slate-100 text-slate-700' }}">{{ $summary['submitted_count'] }}</span>
+                        <span class="px-1.5 py-0.2 rounded-full text-[10px] font-black {{ $statusFilter === 'submitted' ? 'bg-amber-400 text-slate-950' : 'bg-slate-100 text-slate-700' }}" x-text="summary.submitted_count">{{ $summary['submitted_count'] }}</span>
                     </a>
 
                     <a href="{{ route('component-generators.index', ['status' => 'pending_head_approval'] + $baseQuery) }}"
                        class="px-2.5 py-1.5 rounded-xl xl:rounded-full text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap {{ $statusFilter === 'pending_head_approval' ? 'bg-[#0a2342] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                         <i class="fa-solid fa-user-check {{ $statusFilter === 'pending_head_approval' ? 'text-purple-400' : 'text-purple-500' }} text-[11px]"></i>
                         <span>Approval Ka.Eng</span>
-                        <span class="px-1.5 py-0.2 rounded-full text-[10px] font-black {{ $statusFilter === 'pending_head_approval' ? 'bg-purple-400 text-slate-950' : 'bg-slate-100 text-slate-700' }}">{{ $summary['pending_head_count'] }}</span>
+                        <span class="px-1.5 py-0.2 rounded-full text-[10px] font-black {{ $statusFilter === 'pending_head_approval' ? 'bg-purple-400 text-slate-950' : 'bg-slate-100 text-slate-700' }}" x-text="summary.pending_head_count">{{ $summary['pending_head_count'] }}</span>
                     </a>
 
                     <a href="{{ route('component-generators.index', ['status' => 'approved_engineering'] + $baseQuery) }}"
                        class="px-2.5 py-1.5 rounded-xl xl:rounded-full text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap {{ $statusFilter === 'approved_engineering' ? 'bg-[#0a2342] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                         <i class="fa-solid fa-boxes-packing {{ $statusFilter === 'approved_engineering' ? 'text-blue-400' : 'text-blue-500' }} text-[11px]"></i>
                         <span>Finalisasi</span>
-                        <span class="px-1.5 py-0.2 rounded-full text-[10px] font-black {{ $statusFilter === 'approved_engineering' ? 'bg-blue-400 text-slate-950' : 'bg-slate-100 text-slate-700' }}">{{ $summary['approved_eng_count'] }}</span>
+                        <span class="px-1.5 py-0.2 rounded-full text-[10px] font-black {{ $statusFilter === 'approved_engineering' ? 'bg-blue-400 text-slate-950' : 'bg-slate-100 text-slate-700' }}" x-text="summary.approved_eng_count">{{ $summary['approved_eng_count'] }}</span>
                     </a>
 
                     <a href="{{ route('component-generators.index', ['status' => 'completed'] + $baseQuery) }}"
                        class="px-2.5 py-1.5 rounded-xl xl:rounded-full text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap {{ $statusFilter === 'completed' ? 'bg-[#0a2342] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                         <i class="fa-solid fa-circle-check {{ $statusFilter === 'completed' ? 'text-emerald-400' : 'text-emerald-500' }} text-[11px]"></i>
                         <span>Selesai</span>
-                        <span class="px-1.5 py-0.2 rounded-full text-[10px] font-black {{ $statusFilter === 'completed' ? 'bg-emerald-400 text-slate-950' : 'bg-slate-100 text-slate-700' }}">{{ $summary['completed_count'] }}</span>
+                        <span class="px-1.5 py-0.2 rounded-full text-[10px] font-black {{ $statusFilter === 'completed' ? 'bg-emerald-400 text-slate-950' : 'bg-slate-100 text-slate-700' }}" x-text="summary.completed_count">{{ $summary['completed_count'] }}</span>
                     </a>
 
                     <a href="{{ route('component-generators.index', ['status' => 'closed_rejected'] + $baseQuery) }}"
                        class="px-2.5 py-1.5 rounded-xl xl:rounded-full text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap {{ $statusFilter === 'closed_rejected' ? 'bg-[#0a2342] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                         <i class="fa-solid fa-circle-xmark {{ $statusFilter === 'closed_rejected' ? 'text-rose-400' : 'text-rose-500' }} text-[11px]"></i>
                         <span>Ditutup</span>
-                        <span class="px-1.5 py-0.2 rounded-full text-[10px] font-black {{ $statusFilter === 'closed_rejected' ? 'bg-rose-400 text-slate-950' : 'bg-slate-100 text-slate-700' }}">{{ $summary['closed_rejected_count'] }}</span>
+                        <span class="px-1.5 py-0.2 rounded-full text-[10px] font-black {{ $statusFilter === 'closed_rejected' ? 'bg-rose-400 text-slate-950' : 'bg-slate-100 text-slate-700' }}" x-text="summary.closed_rejected_count">{{ $summary['closed_rejected_count'] }}</span>
                     </a>
 
                     <a href="{{ route('component-generators.index', ['status' => 'all'] + $baseQuery) }}"
                        class="px-2.5 py-1.5 rounded-xl xl:rounded-full text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap {{ $statusFilter === 'all' ? 'bg-[#0a2342] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                         <i class="fa-solid fa-layer-group {{ $statusFilter === 'all' ? 'text-indigo-400' : 'text-slate-400' }} text-[11px]"></i>
                         <span>Semua</span>
-                        <span class="px-1.5 py-0.2 rounded-full text-[10px] font-black {{ $statusFilter === 'all' ? 'bg-indigo-400 text-slate-950' : 'bg-slate-100 text-slate-700' }}">{{ $summary['total_count'] }}</span>
+                        <span class="px-1.5 py-0.2 rounded-full text-[10px] font-black {{ $statusFilter === 'all' ? 'bg-indigo-400 text-slate-950' : 'bg-slate-100 text-slate-700' }}" x-text="summary.total_count">{{ $summary['total_count'] }}</span>
                     </a>
                 </div>
 
@@ -194,9 +212,10 @@
             </div>
         </div>
 
-        {{-- List Data Batch Generator Komponen --}}
+        {{-- List Data Batch Generator Komponen (Turn-Based Command Table ala WR) --}}
         <div id="generator-results">
         @fragment('results')
+        <div data-cg-summary='@json($summary)' class="space-y-3">
         <x-pagination-bar :paginator="$batches" position="top" />
 
         {{-- Desktop Table --}}
@@ -207,54 +226,106 @@
                         <tr class="bg-slate-50 border-b border-slate-200 text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
                             <th class="py-2.5 px-3 w-36">No. Batch &amp; Tanggal</th>
                             <th class="py-2.5 px-3">Judul Pengajuan &amp; Daftar Komponen</th>
-                            <th class="py-2.5 px-3 text-center w-44">Ringkasan Item</th>
+                            <th class="py-2.5 px-3 w-56">Progres 4 Tahap &amp; Item</th>
                             <th class="py-2.5 px-3 w-48">Status &amp; Pengaju</th>
-                            <th class="py-2.5 px-3 text-right w-32">Aksi</th>
+                            <th class="py-2.5 px-3 text-right w-56">Aksi / Giliran</th>
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-slate-100 text-xs">
                         @forelse ($batches as $batch)
                             @php
-                                $totalItems = $batch->items->count();
-                                $registeredItems = $batch->items->where('item_status', 'registered')->count();
-                                $approvedItems = $batch->items->whereIn('item_status', ['approved_head', 'registered'])->count();
-                                $rejectedItems = $batch->items->whereIn('item_status', ['eliminated_duplicate', 'rejected_head'])->count();
+                                $p = $batch->item_progress_summary;
+                                $currentStep = $batch->current_step_number;
+                                $userAction = $batch->getAvailableActionForUser(auth()->user());
+                                $miniSteps = [
+                                    1 => 'Gdg',
+                                    2 => 'Eng',
+                                    3 => 'Ka.E',
+                                    4 => 'Mst',
+                                ];
+                                $actionBtnClass = $userAction ? match ($userAction['color']) {
+                                    'amber' => 'bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold shadow-xs',
+                                    'purple' => 'bg-purple-600 hover:bg-purple-700 text-white font-bold shadow-xs',
+                                    'blue' => 'bg-blue-600 hover:bg-blue-700 text-white font-bold shadow-xs',
+                                    default => 'bg-[#0a2342] hover:bg-slate-800 text-white font-bold shadow-xs',
+                                } : '';
                             @endphp
                             <tr class="hover:bg-slate-50/70 transition">
                                 <td class="py-2.5 px-3 whitespace-nowrap">
-                                    <span class="font-mono font-semibold text-indigo-900 block">{{ $batch->batch_number }}</span>
+                                    <button type="button"
+                                            @click="openBatchModal({{ $batch->id }}, 'detail')"
+                                            class="font-mono font-bold text-indigo-900 hover:text-indigo-600 hover:underline block text-left cursor-pointer"
+                                            title="Klik untuk membuka Detail &amp; Pelacakan">
+                                        {{ $batch->batch_number }}
+                                    </button>
                                     <span class="text-[10px] text-slate-400">{{ $batch->created_at?->format('d M Y') ?? '-' }}</span>
                                 </td>
 
                                 <td class="py-2.5 px-3 max-w-md">
-                                    <a href="{{ route('component-generators.show', $batch) }}" class="font-semibold text-slate-900 hover:text-indigo-700 block truncate transition">
+                                    <button type="button"
+                                            @click="openBatchModal({{ $batch->id }}, 'detail')"
+                                            class="font-semibold text-slate-900 hover:text-indigo-700 block truncate text-left max-w-full transition cursor-pointer">
                                         {{ $batch->title }}
-                                    </a>
+                                    </button>
                                     <div class="flex flex-wrap gap-1 mt-1">
                                         @foreach ($batch->items->take(3) as $it)
                                             <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200/80 font-mono truncate max-w-[180px]" title="{{ $it->effective_code }} - {{ $it->effective_name }}">
                                                 {{ $it->effective_code }}
                                             </span>
                                         @endforeach
-                                        @if ($totalItems > 3)
-                                            <span class="text-[10px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-semibold">+{{ $totalItems - 3 }} lainnya</span>
+                                        @if ($p['total'] > 3)
+                                            <span class="text-[10px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-semibold">+{{ $p['total'] - 3 }} lainnya</span>
                                         @endif
                                     </div>
                                 </td>
 
-                                <td class="py-2.5 px-3 text-center whitespace-nowrap">
-                                    <span class="font-semibold text-slate-900 block">{{ $totalItems }} Komponen</span>
-                                    <span class="text-[10px] text-slate-500">
-                                        @if ($registeredItems > 0)
-                                            <span class="text-emerald-700 font-medium">{{ $registeredItems }} Master</span>
-                                        @elseif ($approvedItems > 0)
-                                            <span class="text-blue-700 font-medium">{{ $approvedItems }} Disetujui</span>
+                                <td class="py-2.5 px-3 whitespace-nowrap">
+                                    {{-- Visual Mini 4-Step Progress Tracker --}}
+                                    <div class="flex items-center gap-1">
+                                        @foreach ($miniSteps as $sNum => $sLabel)
+                                            @php
+                                                $isRejectedStep = $batch->status === 'closed_rejected' && $sNum === 3;
+                                                $isSkippedStep = $batch->status === 'closed_rejected' && $sNum === 4;
+                                                $isDoneStep = !$isRejectedStep && !$isSkippedStep && $currentStep > $sNum;
+                                                $isActiveStep = !$isRejectedStep && !$isSkippedStep && $currentStep === $sNum;
+                                                $pillClass = $isRejectedStep
+                                                    ? 'bg-rose-100 text-rose-700 border-rose-300'
+                                                    : ($isDoneStep
+                                                        ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                                        : ($isActiveStep
+                                                            ? 'bg-indigo-600 text-white border-indigo-600 font-bold'
+                                                            : 'bg-slate-100 text-slate-400 border-slate-200'));
+                                            @endphp
+                                            <span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[9px] font-semibold border {{ $pillClass }}">
+                                                @if ($isDoneStep)
+                                                    <i class="fa-solid fa-check text-[8px]"></i>
+                                                @elseif ($isRejectedStep)
+                                                    <i class="fa-solid fa-xmark text-[8px]"></i>
+                                                @elseif ($isActiveStep)
+                                                    <span class="w-1.5 h-1.5 rounded-full bg-amber-300 animate-pulse"></span>
+                                                @endif
+                                                <span>{{ $sLabel }}</span>
+                                            </span>
+                                            @if ($sNum < 4)
+                                                <i class="fa-solid fa-chevron-right text-[7px] text-slate-300"></i>
+                                            @endif
+                                        @endforeach
+                                    </div>
+                                    <div class="text-[10px] text-slate-500 mt-1">
+                                        <strong class="text-slate-700">{{ $p['total'] }} Item</strong>
+                                        @if ($batch->status === 'submitted')
+                                            &bull; <span class="text-amber-700 font-medium">{{ $p['checked_eng'] }}/{{ $p['total'] }} dicek</span>
+                                        @elseif ($batch->status === 'pending_head_approval')
+                                            &bull; <span class="text-purple-700 font-medium">{{ $p['verified'] }} lolos</span>
+                                        @elseif ($p['registered'] > 0)
+                                            &bull; <span class="text-emerald-700 font-medium">{{ $p['registered'] }}/{{ $p['approved_total'] }} Master</span>
+                                        @elseif ($p['approved_total'] > 0)
+                                            &bull; <span class="text-blue-700 font-medium">{{ $p['approved_total'] }} disetujui</span>
                                         @endif
-                                        @if ($rejectedItems > 0)
-                                            @if ($registeredItems > 0 || $approvedItems > 0) &bull; @endif
-                                            <span class="text-rose-600 font-medium">{{ $rejectedItems }} Ditolak/Duplikat</span>
+                                        @if ($p['discarded_total'] > 0)
+                                            &bull; <span class="text-rose-600 font-medium">{{ $p['discarded_total'] }} ditolak/dup</span>
                                         @endif
-                                    </span>
+                                    </div>
                                 </td>
 
                                 <td class="py-2.5 px-3">
@@ -265,11 +336,29 @@
                                 </td>
 
                                 <td class="py-2.5 px-3 text-right whitespace-nowrap">
-                                    <a href="{{ route('component-generators.show', $batch) }}"
-                                       class="px-2.5 py-1 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-700 text-[11px] font-medium rounded-lg transition inline-flex items-center space-x-1">
-                                        <span>{{ in_array($batch->status, ['completed', 'closed_rejected'], true) ? 'Detail' : 'Proses' }}</span>
-                                        <i class="fa-solid fa-chevron-right text-[9px]"></i>
-                                    </a>
+                                    <div class="inline-flex items-center justify-end gap-1.5">
+                                        @if ($userAction)
+                                            <button type="button"
+                                                    @click="openBatchModal({{ $batch->id }}, '{{ $userAction['mode'] }}')"
+                                                    class="px-2.5 py-1.5 text-[11px] rounded-lg transition inline-flex items-center gap-1.5 cursor-pointer {{ $actionBtnClass }}">
+                                                <i class="fa-solid {{ $userAction['icon'] }} text-[10px]"></i>
+                                                <span>{{ $userAction['label'] }}</span>
+                                            </button>
+                                            <button type="button"
+                                                    @click="openBatchModal({{ $batch->id }}, 'detail')"
+                                                    class="px-2 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 hover:text-slate-900 text-[11px] font-semibold rounded-lg border border-slate-200 transition cursor-pointer"
+                                                    title="Lihat Detail &amp; Timeline">
+                                                <i class="fa-regular fa-eye"></i>
+                                            </button>
+                                        @else
+                                            <button type="button"
+                                                    @click="openBatchModal({{ $batch->id }}, 'detail')"
+                                                    class="px-2.5 py-1.5 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-700 text-[11px] font-semibold rounded-lg border border-slate-200 transition inline-flex items-center gap-1.5 cursor-pointer">
+                                                <i class="fa-regular fa-eye text-[10px]"></i>
+                                                <span>Detail</span>
+                                            </button>
+                                        @endif
+                                    </div>
                                 </td>
                             </tr>
                         @empty
@@ -291,25 +380,58 @@
         {{-- Mobile Card List --}}
         <div class="block md:hidden space-y-2.5">
             @forelse ($batches as $batch)
+                @php
+                    $p = $batch->item_progress_summary;
+                    $userAction = $batch->getAvailableActionForUser(auth()->user());
+                    $mobileBtnClass = $userAction ? match ($userAction['color']) {
+                        'amber' => 'bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold',
+                        'purple' => 'bg-purple-600 hover:bg-purple-700 text-white font-bold',
+                        'blue' => 'bg-blue-600 hover:bg-blue-700 text-white font-bold',
+                        default => 'bg-[#0a2342] text-white font-bold',
+                    } : '';
+                @endphp
                 <div class="bg-white rounded-xl p-3 border border-slate-200/80 shadow-2xs space-y-2">
                     <div class="flex items-start justify-between gap-2">
                         <div class="min-w-0">
-                            <span class="font-mono font-semibold text-indigo-900 text-xs block">{{ $batch->batch_number }}</span>
+                            <button type="button" @click="openBatchModal({{ $batch->id }}, 'detail')" class="font-mono font-bold text-indigo-900 text-xs block hover:underline cursor-pointer">{{ $batch->batch_number }}</button>
                             <span class="text-[10px] text-slate-400">{{ $batch->created_at?->format('d M Y') ?? '-' }}</span>
                         </div>
                         <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-medium border shrink-0 {{ $batch->status_badge['class'] }}">
                             {{ $batch->status_badge['label'] }}
                         </span>
                     </div>
-                    <a href="{{ route('component-generators.show', $batch) }}" class="font-semibold text-xs text-slate-900 block hover:text-indigo-700">
+                    <button type="button" @click="openBatchModal({{ $batch->id }}, 'detail')" class="font-semibold text-xs text-slate-900 block text-left hover:text-indigo-700 cursor-pointer">
                         {{ $batch->title }}
-                    </a>
-                    <p class="text-[11px] text-slate-500">{{ $batch->items->count() }} Komponen diajukan</p>
-                    <div class="flex items-center justify-between pt-2 border-t border-slate-100">
+                    </button>
+                    <p class="text-[11px] text-slate-500">
+                        {{ $p['total'] }} Komponen &bull;
+                        @if ($batch->status === 'submitted')
+                            {{ $p['checked_eng'] }}/{{ $p['total'] }} selesai dicek
+                        @elseif ($batch->status === 'pending_head_approval')
+                            {{ $p['verified'] }} lolos verifikasi
+                        @elseif ($p['registered'] > 0)
+                            {{ $p['registered'] }}/{{ $p['approved_total'] }} terdaftar Master
+                        @else
+                            {{ $batch->waiting_stage_label }}
+                        @endif
+                    </p>
+                    <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
                         <span class="text-[10px] text-slate-400 truncate pr-2">Oleh: {{ $batch->requestedBy?->name ?? 'User Dihapus' }}</span>
-                        <a href="{{ route('component-generators.show', $batch) }}" class="px-2.5 py-1 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-700 font-medium text-[11px] rounded-lg">
-                            Buka &rarr;
-                        </a>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                            @if ($userAction)
+                                <button type="button"
+                                        @click="openBatchModal({{ $batch->id }}, '{{ $userAction['mode'] }}')"
+                                        class="px-2.5 py-1 text-[11px] rounded-lg inline-flex items-center gap-1 cursor-pointer {{ $mobileBtnClass }}">
+                                    <i class="fa-solid {{ $userAction['icon'] }} text-[10px]"></i>
+                                    <span>{{ $userAction['short_label'] }}</span>
+                                </button>
+                            @endif
+                            <button type="button"
+                                    @click="openBatchModal({{ $batch->id }}, 'detail')"
+                                    class="px-2.5 py-1 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-700 font-semibold text-[11px] rounded-lg cursor-pointer">
+                                Detail
+                            </button>
+                        </div>
                     </div>
                 </div>
             @empty
@@ -325,8 +447,526 @@
         </div>
 
         <x-pagination-bar :paginator="$batches" position="bottom" />
+        </div>
         @endfragment
         </div>
 
+        {{-- Pop-up Modals (Modular Partials) --}}
+        @include('component_generators.partials._create_modal')
+        @include('component_generators.partials._batch_modal_shell')
+
     </div>
+
+    <script>
+        window.generatorWorkspace = function generatorWorkspace(config) {
+            const makeEmptyRow = () => ({
+                _key: 'r_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+                requested_name: '',
+                material_type: '',
+                length_mm: '',
+                width_or_diameter_mm: '',
+                thickness_or_height_mm: '',
+                requester_notes: '',
+            });
+
+            return {
+                summary: Object.assign({
+                    submitted_count: 0,
+                    pending_head_count: 0,
+                    approved_eng_count: 0,
+                    completed_count: 0,
+                    closed_rejected_count: 0,
+                    total_count: 0,
+                }, config.summary || {}),
+                modalUrlTemplate: config.modalUrlTemplate || '',
+                canCreate: !!config.canCreate,
+
+                // Create modal state
+                createModalOpen: false,
+                createTitle: '',
+                createNotes: '',
+                createRows: [makeEmptyRow()],
+                createErrors: [],
+
+                // Batch detail/action modal state
+                batchModalOpen: false,
+                batchModalLoading: false,
+                batchModalMode: 'detail',
+                activeBatchId: null,
+                batchModalErrors: [],
+                modalAbortController: null,
+
+                // Lightbox preview state (z-60)
+                previewModal: false,
+                previewUrl: '',
+                previewIsPdf: false,
+                previewTitle: '',
+
+                // Shared AJAX, compression & toast state
+                submittingForm: false,
+                compressingCount: 0,
+                compressedInputFiles: new WeakMap(),
+                toastMessage: '',
+                toastType: 'success',
+                toastTimer: null,
+
+                init() {
+                    const params = new URLSearchParams(window.location.search);
+                    const openCreate = params.get('open_create');
+                    const openBatch = params.get('open_batch');
+                    const openMode = params.get('open_mode') || 'detail';
+
+                    if (openCreate === '1' && this.canCreate) {
+                        this.openCreateModal();
+                        this.cleanQueryParams(['open_create']);
+                    } else if (openBatch && /^\d+$/.test(openBatch)) {
+                        const safeMode = ['detail', 'verify', 'approve', 'finalize'].includes(openMode) ? openMode : 'detail';
+                        this.openBatchModal(Number(openBatch), safeMode);
+                        this.cleanQueryParams(['open_batch', 'open_mode']);
+                    }
+                },
+
+                cleanQueryParams(keys) {
+                    const url = new URL(window.location.href);
+                    let changed = false;
+                    keys.forEach((k) => {
+                        if (url.searchParams.has(k)) {
+                            url.searchParams.delete(k);
+                            changed = true;
+                        }
+                    });
+                    if (changed) {
+                        window.history.replaceState({}, '', url.toString());
+                    }
+                },
+
+                formatNumber(val) {
+                    return Number(val || 0).toLocaleString('id-ID');
+                },
+
+                formatFileSize(bytes) {
+                    if (!bytes || bytes < 1024) return (bytes || 0) + ' B';
+                    if (bytes < 1024 * 1024) return Math.round(bytes / 1024) + ' KB';
+                    return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+                },
+
+                showToast(message, type = 'success') {
+                    this.toastMessage = message || '';
+                    this.toastType = type;
+                    clearTimeout(this.toastTimer);
+                    this.toastTimer = setTimeout(() => {
+                        this.toastMessage = '';
+                    }, 3200);
+                },
+
+                handleEscapeKey() {
+                    if (this.previewModal) {
+                        this.closePreview();
+                        return;
+                    }
+                    if (this.createModalOpen) {
+                        this.closeCreateModal();
+                        return;
+                    }
+                    if (this.batchModalOpen) {
+                        this.closeBatchModal();
+                    }
+                },
+
+                // --- CREATE MODAL ---
+                openCreateModal() {
+                    if (!this.canCreate) return;
+                    this.createErrors = [];
+                    this.createModalOpen = true;
+                },
+
+                closeCreateModal() {
+                    this.createModalOpen = false;
+                },
+
+                addCreateRow() {
+                    if (this.createRows.length >= 50) {
+                        this.showToast('Maksimal 50 komponen dalam 1 batch pengajuan.', 'error');
+                        return;
+                    }
+                    this.createRows.push(makeEmptyRow());
+                },
+
+                removeCreateRow(idx) {
+                    if (this.createRows.length > 1) {
+                        this.createRows.splice(idx, 1);
+                    }
+                },
+
+                resetCreateForm() {
+                    this.createTitle = '';
+                    this.createNotes = '';
+                    this.createRows = [makeEmptyRow()];
+                    this.createErrors = [];
+                    this.compressedInputFiles = new WeakMap();
+                    if (this.$refs.createBatchForm) {
+                        this.$refs.createBatchForm.reset();
+                    }
+                },
+
+                // --- BATCH DETAIL / ACTION MODAL (ON-DEMAND AJAX) ---
+                buildModalUrl(batchId, mode) {
+                    return this.modalUrlTemplate
+                        .replace('__BATCH__', String(batchId))
+                        .replace('__MODE__', String(mode));
+                },
+
+                async openBatchModal(batchId, mode = 'detail') {
+                    if (this.modalAbortController) {
+                        this.modalAbortController.abort();
+                    }
+                    this.modalAbortController = new AbortController();
+
+                    this.activeBatchId = batchId;
+                    this.batchModalMode = mode;
+                    this.batchModalErrors = [];
+                    this.batchModalOpen = true;
+                    this.batchModalLoading = true;
+
+                    try {
+                        const response = await fetch(this.buildModalUrl(batchId, mode), {
+                            signal: this.modalAbortController.signal,
+                            headers: {
+                                'Accept': 'application/json',
+                                'X-Requested-With': 'XMLHttpRequest',
+                            },
+                        });
+
+                        if (response.status === 403) {
+                            this.batchModalLoading = false;
+                            this.batchModalErrors = ['Anda tidak memiliki izin untuk membuka tahap aksi tersebut.'];
+                            if (mode !== 'detail') {
+                                return this.openBatchModal(batchId, 'detail');
+                            }
+                            return;
+                        }
+
+                        if (!response.ok) {
+                            throw new Error('HTTP ' + response.status);
+                        }
+
+                        const data = await response.json();
+                        this.applyBatchModalPayload(data);
+                    } catch (err) {
+                        if (err.name === 'AbortError') return;
+                        this.batchModalLoading = false;
+                        this.batchModalErrors = ['Gagal memuat data modal. Periksa koneksi jaringan lalu coba lagi.'];
+                    }
+                },
+
+                switchModalMode(batchId, mode) {
+                    this.openBatchModal(batchId, mode);
+                },
+
+                applyBatchModalPayload(data) {
+                    if (!data) return;
+                    if (data.batch_id) this.activeBatchId = data.batch_id;
+                    if (data.mode) this.batchModalMode = data.mode;
+                    if (data.summary) this.summary = Object.assign({}, this.summary, data.summary);
+
+                    const container = this.$refs.batchModalContent;
+                    if (container && typeof data.html === 'string') {
+                        if (window.Alpine && typeof window.Alpine.destroyTree === 'function') {
+                            try {
+                                window.Alpine.destroyTree(container);
+                            } catch (e) {}
+                        }
+                        container.innerHTML = data.html;
+                        if (window.Alpine && typeof window.Alpine.initTree === 'function') {
+                            window.Alpine.initTree(container);
+                        }
+                    }
+
+                    this.batchModalLoading = false;
+                    this.batchModalOpen = true;
+                },
+
+                closeBatchModal() {
+                    if (this.modalAbortController) {
+                        this.modalAbortController.abort();
+                    }
+                    this.batchModalOpen = false;
+                    this.batchModalLoading = false;
+                    this.batchModalErrors = [];
+                },
+
+                // --- PHOTO AUTO-COMPRESSION (> 1 MB) ---
+                async compressImageIfNeeded(file) {
+                    const compressibleMimes = ['image/jpeg', 'image/png', 'image/webp'];
+                    if (!file || !compressibleMimes.includes((file.type || '').toLowerCase()) || file.size <= 1024 * 1024) {
+                        return { file, compressed: false };
+                    }
+
+                    return new Promise((resolve) => {
+                        const objectUrl = URL.createObjectURL(file);
+                        const img = new Image();
+                        img.onload = () => {
+                            try {
+                                const maxSide = 1920;
+                                let width = img.naturalWidth || img.width;
+                                let height = img.naturalHeight || img.height;
+                                if (width > maxSide || height > maxSide) {
+                                    const ratio = Math.min(maxSide / width, maxSide / height);
+                                    width = Math.round(width * ratio);
+                                    height = Math.round(height * ratio);
+                                }
+
+                                const canvas = document.createElement('canvas');
+                                canvas.width = width;
+                                canvas.height = height;
+                                const ctx = canvas.getContext('2d');
+                                ctx.fillStyle = '#ffffff';
+                                ctx.fillRect(0, 0, width, height);
+                                ctx.drawImage(img, 0, 0, width, height);
+
+                                canvas.toBlob((blob) => {
+                                    URL.revokeObjectURL(objectUrl);
+                                    if (!blob || blob.size >= file.size) {
+                                        resolve({ file, compressed: false });
+                                        return;
+                                    }
+                                    const baseName = file.name.replace(/\.[^.]+$/, '') || 'komponen';
+                                    const compressedFile = new File([blob], baseName + '.jpg', {
+                                        type: 'image/jpeg',
+                                        lastModified: Date.now(),
+                                    });
+                                    resolve({ file: compressedFile, compressed: true });
+                                }, 'image/jpeg', 0.82);
+                            } catch (e) {
+                                URL.revokeObjectURL(objectUrl);
+                                resolve({ file, compressed: false });
+                            }
+                        };
+                        img.onerror = () => {
+                            URL.revokeObjectURL(objectUrl);
+                            resolve({ file, compressed: false });
+                        };
+                        img.src = objectUrl;
+                    });
+                },
+
+                async handlePhotoInputChange(event) {
+                    const input = event.target;
+                    if (!input || !input.matches('input[type="file"][data-cg-photo-input]')) return;
+
+                    const statusEl = input.parentElement ? input.parentElement.querySelector('[data-cg-file-status]') : null;
+                    const file = input.files && input.files[0] ? input.files[0] : null;
+                    this.compressedInputFiles.delete(input);
+
+                    if (!file) {
+                        if (statusEl) {
+                            statusEl.textContent = 'Foto > 1 MB otomatis dikompresi sebelum dikirim.';
+                            statusEl.className = 'text-[10px] text-slate-400 mt-0.5';
+                        }
+                        return;
+                    }
+
+                    const allowedExts = ['jpg', 'jpeg', 'png', 'webp', 'svg', 'pdf'];
+                    const ext = (file.name.split('.').pop() || '').toLowerCase();
+                    if (!allowedExts.includes(ext)) {
+                        input.value = '';
+                        if (statusEl) {
+                            statusEl.textContent = 'Format file tidak didukung. Gunakan JPG, PNG, WEBP, SVG, atau PDF.';
+                            statusEl.className = 'text-[10px] text-rose-600 font-semibold mt-0.5';
+                        }
+                        return;
+                    }
+
+                    if (file.size > 15 * 1024 * 1024) {
+                        input.value = '';
+                        if (statusEl) {
+                            statusEl.textContent = 'Ukuran file melebihi batas maksimal 15 MB (' + this.formatFileSize(file.size) + ').';
+                            statusEl.className = 'text-[10px] text-rose-600 font-semibold mt-0.5';
+                        }
+                        return;
+                    }
+
+                    this.compressingCount++;
+                    if (statusEl) {
+                        statusEl.textContent = 'Memeriksa & mengompresi foto...';
+                        statusEl.className = 'text-[10px] text-indigo-600 font-semibold mt-0.5';
+                    }
+
+                    try {
+                        const originalSize = file.size;
+                        const { file: finalFile, compressed } = await this.compressImageIfNeeded(file);
+                        this.compressedInputFiles.set(input, finalFile);
+
+                        if (compressed) {
+                            try {
+                                const dt = new DataTransfer();
+                                dt.items.add(finalFile);
+                                input.files = dt.files;
+                            } catch (e) {}
+                            if (statusEl) {
+                                statusEl.textContent = 'Dikompresi otomatis: ' + this.formatFileSize(originalSize) + ' -> ' + this.formatFileSize(finalFile.size);
+                                statusEl.className = 'text-[10px] text-emerald-700 font-semibold mt-0.5';
+                            }
+                        } else if (statusEl) {
+                            statusEl.textContent = 'Siap diunggah (' + this.formatFileSize(finalFile.size) + ')';
+                            statusEl.className = 'text-[10px] text-slate-600 font-medium mt-0.5';
+                        }
+                    } finally {
+                        this.compressingCount = Math.max(0, this.compressingCount - 1);
+                    }
+                },
+
+                // --- DELEGATED AJAX FORM SUBMIT ---
+                async handleModalFormSubmit(event) {
+                    const form = event.target && event.target.closest ? event.target.closest('form[data-cg-ajax-form]') : null;
+                    if (!form) return;
+                    if (this.submittingForm || this.compressingCount > 0) return;
+
+                    const formKind = form.dataset.cgAjaxForm || 'action';
+                    const isCreate = formKind === 'create';
+
+                    this.submittingForm = true;
+                    if (isCreate) {
+                        this.createErrors = [];
+                    } else {
+                        this.batchModalErrors = [];
+                    }
+
+                    try {
+                        const formData = new FormData(form);
+                        form.querySelectorAll('input[type="file"][data-cg-photo-input]').forEach((inp) => {
+                            if (inp.name && this.compressedInputFiles.has(inp)) {
+                                formData.set(inp.name, this.compressedInputFiles.get(inp));
+                            }
+                        });
+
+                        const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+                        const response = await fetch(form.getAttribute('action'), {
+                            method: (form.getAttribute('method') || 'POST').toUpperCase(),
+                            body: formData,
+                            headers: {
+                                'Accept': 'application/json',
+                                'X-Requested-With': 'XMLHttpRequest',
+                                ...(csrfToken ? { 'X-CSRF-TOKEN': csrfToken } : {}),
+                            },
+                        });
+
+                        if (response.status === 413) {
+                            const msg = 'Total ukuran foto terlalu besar untuk server (HTTP 413). Kurangi ukuran atau jumlah lampiran foto.';
+                            if (isCreate) this.createErrors = [msg];
+                            else this.batchModalErrors = [msg];
+                            return;
+                        }
+
+                        const data = await response.json().catch(() => null);
+
+                        if (!response.ok || !data || data.ok === false) {
+                            const errs = [];
+                            if (data && data.errors && typeof data.errors === 'object') {
+                                Object.values(data.errors).forEach((arr) => {
+                                    if (Array.isArray(arr)) {
+                                        arr.forEach((m) => errs.push(String(m)));
+                                    }
+                                });
+                            }
+                            if (errs.length === 0) {
+                                errs.push((data && data.message) ? String(data.message) : ('Gagal memproses permintaan (HTTP ' + response.status + ').'));
+                            }
+                            if (isCreate) this.createErrors = errs;
+                            else this.batchModalErrors = errs;
+                            return;
+                        }
+
+                        if (isCreate) {
+                            this.resetCreateForm();
+                            this.closeCreateModal();
+                        }
+
+                        this.applyBatchModalPayload(data);
+                        if (data.message) {
+                            this.showToast(data.message, 'success');
+                        }
+                        this.refreshBoard();
+                    } catch (err) {
+                        const msg = 'Koneksi ke server terputus saat menyimpan data. Silakan coba lagi.';
+                        if (isCreate) this.createErrors = [msg];
+                        else this.batchModalErrors = [msg];
+                    } finally {
+                        this.submittingForm = false;
+                    }
+                },
+
+                // --- LIVE BOARD REFRESH (KPI + TABLE WITHOUT RELOAD) ---
+                async refreshBoard() {
+                    const targetEl = document.getElementById('generator-results');
+                    if (!targetEl) return;
+
+                    try {
+                        const fetchUrl = new URL(window.location.href);
+                        fetchUrl.searchParams.set('_live', '1');
+
+                        const response = await fetch(fetchUrl.toString(), {
+                            headers: {
+                                'X-Requested-With': 'XMLHttpRequest',
+                                'X-Live-Filter': '1',
+                                'Accept': 'text/html',
+                            },
+                        });
+
+                        if (!response.ok) return;
+
+                        const html = await response.text();
+                        targetEl.innerHTML = html;
+
+                        const summaryNode = targetEl.querySelector('[data-cg-summary]');
+                        if (summaryNode && summaryNode.dataset.cgSummary) {
+                            try {
+                                const parsed = JSON.parse(summaryNode.dataset.cgSummary);
+                                this.summary = Object.assign({}, this.summary, parsed);
+                            } catch (e) {}
+                        }
+
+                        if (window.Alpine && typeof window.Alpine.initTree === 'function') {
+                            window.Alpine.initTree(targetEl);
+                        }
+                    } catch (e) {
+                        console.error('Refresh board gagal:', e);
+                    }
+                },
+
+                // --- LIGHTBOX PREVIEW & COPY ERP ---
+                openPreview(url, isPdf, title = '') {
+                    this.previewUrl = url || '';
+                    this.previewIsPdf = !!isPdf;
+                    this.previewTitle = title || 'Pratinjau Foto / Gambar CAD';
+                    this.previewModal = true;
+                },
+
+                closePreview() {
+                    this.previewModal = false;
+                },
+
+                async copyText(text, message) {
+                    try {
+                        if (navigator.clipboard && window.isSecureContext) {
+                            await navigator.clipboard.writeText(text);
+                        } else {
+                            const ta = document.createElement('textarea');
+                            ta.value = text;
+                            ta.style.position = 'fixed';
+                            ta.style.opacity = '0';
+                            document.body.appendChild(ta);
+                            ta.focus();
+                            ta.select();
+                            document.execCommand('copy');
+                            document.body.removeChild(ta);
+                        }
+                        this.showToast(message || 'Disalin ke clipboard!', 'success');
+                    } catch (e) {
+                        this.showToast('Gagal menyalin teks ke clipboard.', 'error');
+                    }
+                },
+            };
+        };
+    </script>
 </x-app-layout>

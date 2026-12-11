@@ -60,4 +60,105 @@ class ComponentGeneratorBatch extends Model
             default => ['label' => ucfirst((string) $this->status), 'class' => 'bg-slate-100 text-slate-700 border-slate-300'],
         };
     }
+
+    public function getCurrentStepNumberAttribute(): int
+    {
+        return match ($this->status) {
+            'submitted' => 2,
+            'pending_head_approval' => 3,
+            'approved_engineering' => 4,
+            'completed', 'closed_rejected' => 5,
+            default => 1,
+        };
+    }
+
+    public function getIsFinalAttribute(): bool
+    {
+        return in_array($this->status, ['completed', 'closed_rejected'], true);
+    }
+
+    public function getWaitingStageLabelAttribute(): string
+    {
+        return match ($this->status) {
+            'submitted' => 'Menunggu Cek Engineering',
+            'pending_head_approval' => 'Menunggu Approval Ka. Eng',
+            'approved_engineering' => 'Menunggu Finalisasi Gudang',
+            'completed' => 'Selesai (Terdaftar Master)',
+            'closed_rejected' => 'Ditutup (Tidak Disetujui)',
+            default => ucfirst((string) $this->status),
+        };
+    }
+
+    public function getItemProgressSummaryAttribute(): array
+    {
+        $items = $this->relationLoaded('items') ? $this->items : $this->items()->get();
+
+        $total = $items->count();
+        $pendingEng = $items->where('item_status', 'pending_engineering')->count();
+        $verified = $items->where('item_status', 'verified_engineering')->count();
+        $eliminated = $items->where('item_status', 'eliminated_duplicate')->count();
+        $approvedHead = $items->where('item_status', 'approved_head')->count();
+        $rejectedHead = $items->where('item_status', 'rejected_head')->count();
+        $registered = $items->where('item_status', 'registered')->count();
+
+        return [
+            'total' => $total,
+            'pending_eng' => $pendingEng,
+            'checked_eng' => $total - $pendingEng,
+            'verified' => $verified,
+            'eliminated' => $eliminated,
+            'approved_head' => $approvedHead,
+            'rejected_head' => $rejectedHead,
+            'registered' => $registered,
+            'approved_total' => $approvedHead + $registered,
+            'discarded_total' => $eliminated + $rejectedHead,
+        ];
+    }
+
+    public function getAvailableActionForUser(?User $user): ?array
+    {
+        if (!$user) {
+            return null;
+        }
+
+        $p = $this->item_progress_summary;
+
+        if ($this->status === 'submitted' && $user->can('generator-komponen.verify')) {
+            return [
+                'mode' => 'verify',
+                'label' => "Cek Engineering ({$p['checked_eng']}/{$p['total']})",
+                'short_label' => 'Cek Engineering',
+                'cta_label' => 'Mulai Verifikasi Engineering',
+                'icon' => 'fa-magnifying-glass-chart',
+                'color' => 'amber',
+                'description' => 'Cek kode & nama di ERP, upload foto/CAD resmi, atau eliminasi item duplikat.',
+            ];
+        }
+
+        if ($this->status === 'pending_head_approval' && $user->can('generator-komponen.approve')) {
+            return [
+                'mode' => 'approve',
+                'label' => "Approval Ka. Eng ({$p['verified']} lolos)",
+                'short_label' => 'Approval Ka. Eng',
+                'cta_label' => 'Buka Panel Approval',
+                'icon' => 'fa-user-check',
+                'color' => 'purple',
+                'description' => 'Tinjau hasil verifikasi Engineering & berikan keputusan Setujui atau Tolak per item.',
+            ];
+        }
+
+        if ($this->status === 'approved_engineering' && $user->can('generator-komponen.finalize')) {
+            return [
+                'mode' => 'finalize',
+                'label' => "Finalisasi Master ({$p['registered']}/{$p['approved_total']})",
+                'short_label' => 'Finalisasi Master',
+                'cta_label' => 'Lengkapi & Sahkan Master',
+                'icon' => 'fa-boxes-packing',
+                'color' => 'blue',
+                'description' => 'Lengkapi kategori, satuan (UoM), safety stock, & lokasi rak lalu sahkan ke Master.',
+            ];
+        }
+
+        return null;
+    }
 }

@@ -51,33 +51,26 @@ class ComponentGeneratorController extends Controller
         }
 
         $batches = $query->latest()->paginate($this->resolvePerPage($request, 15))->withQueryString();
+        $summary = $this->buildSummary();
+        $materialSuggestions = ComponentCodeGeneratorService::materialSuggestions();
 
-        $statusCounts = ComponentGeneratorBatch::selectRaw('status, COUNT(*) as total')
-            ->groupBy('status')
-            ->pluck('total', 'status');
-
-        $summary = [
-            'submitted_count' => (int) ($statusCounts['submitted'] ?? 0),
-            'pending_head_count' => (int) ($statusCounts['pending_head_approval'] ?? 0),
-            'approved_eng_count' => (int) ($statusCounts['approved_engineering'] ?? 0),
-            'completed_count' => (int) ($statusCounts['completed'] ?? 0),
-            'closed_rejected_count' => (int) ($statusCounts['closed_rejected'] ?? 0),
-            'total_count' => (int) $statusCounts->sum(),
-        ];
-
-        return view('component_generators.index', compact('batches', 'summary', 'statusFilter'))
+        return view('component_generators.index', compact('batches', 'summary', 'statusFilter', 'materialSuggestions'))
             ->fragmentIf($request->boolean('_live'), 'results');
     }
 
     public function create()
     {
-        $materialSuggestions = ComponentCodeGeneratorService::materialSuggestions();
+        session()->reflash();
 
-        return view('component_generators.create', compact('materialSuggestions'));
+        return redirect()->route('component-generators.index', ['open_create' => 1]);
     }
 
     public function store(Request $request)
     {
+        if ($uploadError = $this->detectPhpUploadError($request)) {
+            return $this->respondModalError($request, null, $uploadError, 422);
+        }
+
         $validated = $request->validate([
             'title' => 'required|string|max:255',
             'notes' => 'nullable|string|max:1000',
@@ -168,69 +161,63 @@ class ComponentGeneratorController extends Controller
             }
         }
 
-        return redirect()->route('component-generators.show', $batch)
-            ->with('success', "Pengajuan Generator Komponen {$batch->batch_number} berhasil dibuat dan diteruskan ke Engineering!");
+        return $this->respondModalSuccess(
+            $request,
+            $batch,
+            'detail',
+            "Pengajuan Generator Komponen {$batch->batch_number} berhasil dibuat dan diteruskan ke Engineering!",
+            201
+        );
     }
 
     public function show(ComponentGeneratorBatch $batch)
     {
-        $batch->load([
-            'requestedBy',
-            'engineeringCheckedBy',
-            'headApprovedBy',
-            'items.duplicateReferenceComponent.defaultLocation',
-            'items.registeredComponent.defaultLocation',
-            'items.defaultLocation',
-            'items.finalizedBy',
-        ]);
+        session()->reflash();
 
-        $potentialDuplicatesByItem = [];
-        if ($batch->status === 'submitted') {
-            foreach ($batch->items as $item) {
-                $potentialDuplicatesByItem[$item->id] = $this->codeGenerator->findPotentialDuplicates(
-                    $item->effective_code,
-                    $item->effective_name
-                );
-            }
+        return redirect()->route('component-generators.index', ['open_batch' => $batch->id]);
+    }
+
+    public function modal(Request $request, ComponentGeneratorBatch $batch, string $mode)
+    {
+        if (!in_array($mode, ['detail', 'verify', 'approve', 'finalize'], true)) {
+            abort(404);
         }
 
-        $locations = Location::query()
-            ->where(function ($q) {
-                $q->whereNull('rack_code')->orWhere('rack_code', '!=', 'HOLDING');
-            })
-            ->orderBy('zone_code')
-            ->orderBy('rack_number')
-            ->orderBy('rack_code')
-            ->get();
+        $user = $request->user();
+        if ($mode === 'verify' && (!$user || !$user->can('generator-komponen.verify'))) {
+            abort(403, 'Anda tidak memiliki izin verifikasi Engineering.');
+        }
+        if ($mode === 'approve' && (!$user || !$user->can('generator-komponen.approve'))) {
+            abort(403, 'Anda tidak memiliki izin approval Kepala Engineering.');
+        }
+        if ($mode === 'finalize' && (!$user || !$user->can('generator-komponen.finalize'))) {
+            abort(403, 'Anda tidak memiliki izin finalisasi Master Komponen.');
+        }
 
-        $categories = [
-            'subframe' => 'Subframe',
-            'assy' => 'Assy',
-            'accessories' => 'Aksesoris',
-            'pto' => 'PTO',
-            'potong_chassis' => 'Potong Chassis',
-            'spo' => 'SPO',
-        ];
+        $effectiveMode = $mode;
+        $notice = null;
+        if ($mode === 'verify' && $batch->status !== 'submitted') {
+            $effectiveMode = 'detail';
+            $notice = 'Batch ini sudah melewati tahap verifikasi Engineering.';
+        } elseif ($mode === 'approve' && $batch->status !== 'pending_head_approval') {
+            $effectiveMode = 'detail';
+            $notice = 'Batch ini tidak berada pada tahap Approval Kepala Engineering.';
+        } elseif ($mode === 'finalize' && $batch->status !== 'approved_engineering') {
+            $effectiveMode = 'detail';
+            $notice = 'Batch ini belum berada pada tahap Finalisasi Gudang atau sudah selesai.';
+        }
 
-        $uoms = ['Pcs', 'Set', 'Batang (6m)', 'Lembar', 'Kg', 'Liter', 'Box', 'Meter'];
-
-        $erpBulkCopyText = $batch->items
-            ->map(fn (ComponentGeneratorItem $i) => implode("\t", [
-                $i->effective_code,
-                $i->effective_name,
-                $i->material_type,
-                $i->dimensions_summary,
-            ]))
-            ->implode("\n");
-
-        return view('component_generators.show', compact(
-            'batch',
-            'potentialDuplicatesByItem',
-            'locations',
-            'categories',
-            'uoms',
-            'erpBulkCopyText'
-        ));
+        return response()->json([
+            'ok' => true,
+            'mode' => $effectiveMode,
+            'requested_mode' => $mode,
+            'notice' => $notice,
+            'batch_id' => $batch->id,
+            'batch_number' => $batch->batch_number,
+            'batch_status' => $batch->status,
+            'html' => $this->renderModalHtml($batch, $effectiveMode, $notice),
+            'summary' => $this->buildSummary(),
+        ]);
     }
 
     public function verifyItem(Request $request, ComponentGeneratorBatch $batch, ComponentGeneratorItem $item)
@@ -240,13 +227,12 @@ class ComponentGeneratorController extends Controller
         }
 
         if ($batch->status !== 'submitted') {
-            return redirect()->route('component-generators.show', $batch)
-                ->with('error', 'Batch ini sudah melewati tahap verifikasi Engineering.');
+            return $this->respondModalError($request, $batch, 'Batch ini sudah melewati tahap verifikasi Engineering.', 409);
         }
 
         $action = $request->input('action', 'verify');
         if (!in_array($action, ['verify', 'eliminate'], true)) {
-            return back()->with('error', 'Aksi verifikasi tidak valid.');
+            return $this->respondModalError($request, $batch, 'Aksi verifikasi tidak valid.', 422);
         }
 
         if ($action === 'eliminate') {
@@ -272,8 +258,16 @@ class ComponentGeneratorController extends Controller
                 ['item_id' => $item->id, 'duplicate_reference_component_id' => $item->duplicate_reference_component_id]
             );
 
-            return redirect()->route('component-generators.show', $batch)
-                ->with('success', "Item \"{$item->requested_name}\" ditandai Dieliminasi (Sudah Ada di DB/ERP).");
+            return $this->respondModalSuccess(
+                $request,
+                $batch,
+                'verify',
+                "Item \"{$item->requested_name}\" ditandai Dieliminasi (Sudah Ada di DB/ERP)."
+            );
+        }
+
+        if ($uploadError = $this->detectPhpUploadError($request, 'photo')) {
+            return $this->respondModalError($request, $batch, $uploadError, 422);
         }
 
         // Action === 'verify' (Lolos Verifikasi Engineering)
@@ -352,21 +346,28 @@ class ComponentGeneratorController extends Controller
             ['item_id' => $item->id, 'final_code' => $finalCode]
         );
 
-        return redirect()->route('component-generators.show', $batch)
-            ->with('success', "Item \"{$finalCode} - {$item->final_name}\" berhasil diverifikasi Engineering.");
+        return $this->respondModalSuccess(
+            $request,
+            $batch,
+            'verify',
+            "Item \"{$finalCode} - {$item->final_name}\" berhasil diverifikasi Engineering."
+        );
     }
 
     public function submitToHead(Request $request, ComponentGeneratorBatch $batch)
     {
         if ($batch->status !== 'submitted') {
-            return redirect()->route('component-generators.show', $batch)
-                ->with('error', 'Batch ini sudah diteruskan sebelumnya.');
+            return $this->respondModalError($request, $batch, 'Batch ini sudah diteruskan sebelumnya.', 409);
         }
 
         $pendingCount = $batch->items()->where('item_status', 'pending_engineering')->count();
         if ($pendingCount > 0) {
-            return redirect()->route('component-generators.show', $batch)
-                ->with('error', "Masih ada {$pendingCount} komponen yang belum dicek Engineering. Verifikasi atau eliminasi seluruh baris terlebih dahulu.");
+            return $this->respondModalError(
+                $request,
+                $batch,
+                "Masih ada {$pendingCount} komponen yang belum dicek Engineering. Verifikasi atau eliminasi seluruh baris terlebih dahulu.",
+                422
+            );
         }
 
         $batch->update([
@@ -382,15 +383,18 @@ class ComponentGeneratorController extends Controller
             $batch
         );
 
-        return redirect()->route('component-generators.show', $batch)
-            ->with('success', "Batch {$batch->batch_number} berhasil diteruskan ke Approval Kepala Engineering!");
+        return $this->respondModalSuccess(
+            $request,
+            $batch,
+            'detail',
+            "Batch {$batch->batch_number} berhasil diteruskan ke Approval Kepala Engineering!"
+        );
     }
 
     public function headDecision(Request $request, ComponentGeneratorBatch $batch)
     {
         if ($batch->status !== 'pending_head_approval') {
-            return redirect()->route('component-generators.show', $batch)
-                ->with('error', 'Batch ini tidak berada pada tahap Approval Kepala Engineering.');
+            return $this->respondModalError($request, $batch, 'Batch ini tidak berada pada tahap Approval Kepala Engineering.', 409);
         }
 
         $verifiedItems = $batch->items()->where('item_status', 'verified_engineering')->get();
@@ -484,7 +488,7 @@ class ComponentGeneratorController extends Controller
             ? "Approval selesai ({$approvedCount} disetujui, {$rejectedCount} ditolak). Item yang disetujui kini masuk ke tahap Finalisasi Staff Gudang!"
             : "Approval selesai. Tidak ada item yang disetujui sehingga batch {$batch->batch_number} ditutup.";
 
-        return redirect()->route('component-generators.show', $batch)->with('success', $msg);
+        return $this->respondModalSuccess($request, $batch, 'detail', $msg);
     }
 
     public function finalizeItem(Request $request, ComponentGeneratorBatch $batch, ComponentGeneratorItem $item)
@@ -494,8 +498,16 @@ class ComponentGeneratorController extends Controller
         }
 
         if ($batch->status !== 'approved_engineering' || $item->item_status !== 'approved_head') {
-            return redirect()->route('component-generators.show', $batch)
-                ->with('error', 'Item ini belum disetujui Kepala Engineering atau sudah terdaftar di Master Komponen.');
+            return $this->respondModalError(
+                $request,
+                $batch,
+                'Item ini belum disetujui Kepala Engineering atau sudah terdaftar di Master Komponen.',
+                409
+            );
+        }
+
+        if ($uploadError = $this->detectPhpUploadError($request, 'photo')) {
+            return $this->respondModalError($request, $batch, $uploadError, 422);
         }
 
         $validated = $request->validate([
@@ -513,8 +525,12 @@ class ComponentGeneratorController extends Controller
 
         $finalCode = $item->effective_code;
         if (Component::where('part_number', $finalCode)->exists()) {
-            return redirect()->route('component-generators.show', $batch)
-                ->with('error', "Gagal mendaftarkan: kode \"{$finalCode}\" ternyata sudah terdaftar di Master Komponen.");
+            return $this->respondModalError(
+                $request,
+                $batch,
+                "Gagal mendaftarkan: kode \"{$finalCode}\" ternyata sudah terdaftar di Master Komponen.",
+                422
+            );
         }
 
         $previousStagingPath = $item->photo_path;
@@ -618,8 +634,188 @@ class ComponentGeneratorController extends Controller
 
         Cache::forget('dashboard_kpi_metrics');
 
-        return redirect()->route('component-generators.show', $batch)
-            ->with('success', "Komponen {$registeredComponent->part_number} - {$registeredComponent->name} resmi terdaftar di Master Komponen!");
+        $batch->refresh();
+        $nextMode = $batch->status === 'completed' ? 'detail' : 'finalize';
+
+        return $this->respondModalSuccess(
+            $request,
+            $batch,
+            $nextMode,
+            "Komponen {$registeredComponent->part_number} - {$registeredComponent->name} resmi terdaftar di Master Komponen!"
+        );
+    }
+
+    protected function buildSummary(): array
+    {
+        $statusCounts = ComponentGeneratorBatch::selectRaw('status, COUNT(*) as total')
+            ->groupBy('status')
+            ->pluck('total', 'status');
+
+        return [
+            'submitted_count' => (int) ($statusCounts['submitted'] ?? 0),
+            'pending_head_count' => (int) ($statusCounts['pending_head_approval'] ?? 0),
+            'approved_eng_count' => (int) ($statusCounts['approved_engineering'] ?? 0),
+            'completed_count' => (int) ($statusCounts['completed'] ?? 0),
+            'closed_rejected_count' => (int) ($statusCounts['closed_rejected'] ?? 0),
+            'total_count' => (int) $statusCounts->sum(),
+        ];
+    }
+
+    protected function renderModalHtml(ComponentGeneratorBatch $batch, string $mode, ?string $notice = null): string
+    {
+        $batch->load([
+            'requestedBy',
+            'engineeringCheckedBy',
+            'headApprovedBy',
+            'items.duplicateReferenceComponent.defaultLocation',
+            'items.registeredComponent.defaultLocation',
+            'items.defaultLocation',
+            'items.finalizedBy',
+        ]);
+
+        $potentialDuplicatesByItem = [];
+        if ($mode === 'verify' && $batch->status === 'submitted') {
+            foreach ($batch->items as $item) {
+                $potentialDuplicatesByItem[$item->id] = $this->codeGenerator->findPotentialDuplicates(
+                    $item->effective_code,
+                    $item->effective_name
+                );
+            }
+        }
+
+        $locations = collect();
+        $categories = [
+            'subframe' => 'Subframe',
+            'assy' => 'Assy',
+            'accessories' => 'Aksesoris',
+            'pto' => 'PTO',
+            'potong_chassis' => 'Potong Chassis',
+            'spo' => 'SPO',
+        ];
+        $uoms = ['Pcs', 'Set', 'Batang (6m)', 'Lembar', 'Kg', 'Liter', 'Box', 'Meter'];
+
+        if ($mode === 'finalize') {
+            $locations = Location::query()
+                ->where(function ($q) {
+                    $q->whereNull('rack_code')->orWhere('rack_code', '!=', 'HOLDING');
+                })
+                ->orderBy('zone_code')
+                ->orderBy('rack_number')
+                ->orderBy('rack_code')
+                ->get();
+        }
+
+        $erpBulkCopyText = $batch->items
+            ->map(fn (ComponentGeneratorItem $i) => implode("\t", [
+                $i->effective_code,
+                $i->effective_name,
+                $i->material_type,
+                $i->dimensions_summary,
+            ]))
+            ->implode("\n");
+
+        $availableAction = $batch->getAvailableActionForUser(auth()->user());
+
+        return view("component_generators.partials._modal_{$mode}", compact(
+            'batch',
+            'potentialDuplicatesByItem',
+            'locations',
+            'categories',
+            'uoms',
+            'erpBulkCopyText',
+            'availableAction',
+            'notice'
+        ))->render();
+    }
+
+    protected function respondModalSuccess(
+        Request $request,
+        ComponentGeneratorBatch $batch,
+        string $mode,
+        string $message,
+        int $status = 200
+    ) {
+        if ($request->expectsJson()) {
+            $batch->refresh();
+
+            return response()->json([
+                'ok' => true,
+                'message' => $message,
+                'mode' => $mode,
+                'batch_id' => $batch->id,
+                'batch_number' => $batch->batch_number,
+                'batch_status' => $batch->status,
+                'html' => $this->renderModalHtml($batch, $mode),
+                'summary' => $this->buildSummary(),
+            ], $status);
+        }
+
+        return redirect()->route('component-generators.show', $batch)->with('success', $message);
+    }
+
+    protected function respondModalError(
+        Request $request,
+        ?ComponentGeneratorBatch $batch,
+        string $message,
+        int $status = 422
+    ) {
+        if ($request->expectsJson()) {
+            return response()->json([
+                'ok' => false,
+                'message' => $message,
+            ], $status);
+        }
+
+        if ($batch) {
+            return redirect()->route('component-generators.show', $batch)->with('error', $message);
+        }
+
+        return back()->with('error', $message);
+    }
+
+    protected function detectPhpUploadError(Request $request, ?string $singleField = null): ?string
+    {
+        $contentLength = (int) $request->server('CONTENT_LENGTH', 0);
+        if ($contentLength > 0 && empty($request->all()) && empty($request->files->all())) {
+            $maxPost = ini_get('post_max_size') ?: '8M';
+
+            return "Total ukuran data & foto yang dikirim melebihi batas upload server ({$maxPost}). Kurangi ukuran atau jumlah lampiran foto.";
+        }
+
+        $filesToInspect = [];
+        if ($singleField !== null) {
+            $filesToInspect[] = ['label' => 'foto/PDF', 'file' => $request->files->get($singleField)];
+        } else {
+            $itemsFiles = $request->files->get('items', []);
+            if (is_array($itemsFiles)) {
+                foreach ($itemsFiles as $idx => $rowFiles) {
+                    if (is_array($rowFiles) && isset($rowFiles['photo'])) {
+                        $rowNumber = is_numeric($idx) ? ((int) $idx + 1) : $idx;
+                        $filesToInspect[] = ['label' => "foto Komponen #{$rowNumber}", 'file' => $rowFiles['photo']];
+                    }
+                }
+            }
+        }
+
+        foreach ($filesToInspect as $entry) {
+            $rawFile = $entry['file'];
+            if ($rawFile instanceof \Symfony\Component\HttpFoundation\File\UploadedFile && !$rawFile->isValid()) {
+                $errCode = $rawFile->getError();
+                if ($errCode !== UPLOAD_ERR_NO_FILE) {
+                    $maxPhpUpload = ini_get('upload_max_filesize') ?: '2M';
+                    $label = $entry['label'];
+
+                    return match ($errCode) {
+                        UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE => "Ukuran {$label} melebihi batas upload PHP server ({$maxPhpUpload}). Gunakan file lebih kecil atau naikkan batas upload server.",
+                        UPLOAD_ERR_PARTIAL => "Pengunggahan {$label} terputus sebelum selesai. Silakan unggah ulang.",
+                        UPLOAD_ERR_NO_TMP_DIR, UPLOAD_ERR_CANT_WRITE => "Server gagal menyimpan file sementara untuk {$label}. Hubungi admin server.",
+                        default => "File {$label} gagal diterima server (kode error PHP: {$errCode}).",
+                    };
+                }
+            }
+        }
+
+        return null;
     }
 
     protected function generateNextBatchNumber(): string
