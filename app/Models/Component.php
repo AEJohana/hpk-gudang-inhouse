@@ -17,6 +17,7 @@ class Component extends Model
         'part_number',
         'name',
         'category',
+        'sub_assembly_type',
         'component_category_id',
         'uom',
         'length_mm',
@@ -182,6 +183,10 @@ class Component extends Model
 
     public function getCategoryLabelAttribute(): string
     {
+        if ($this->relationLoaded('componentCategory') && $this->componentCategory && !empty($this->componentCategory->name)) {
+            return (string) $this->componentCategory->name;
+        }
+
         if (empty($this->category)) {
             return 'Belum Dikategorikan';
         }

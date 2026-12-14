@@ -26,6 +26,7 @@ class ComponentGeneratorItem extends Model
         'engineering_notes',
         'head_approval_notes',
         'category',
+        'sub_assembly_type',
         'uom',
         'minimum_stock',
         'default_location_id',
@@ -92,6 +93,57 @@ class ComponentGeneratorItem extends Model
         }
 
         return !empty($parts) ? implode(' × ', $parts) . ' mm' : '-';
+    }
+
+    public function getDimensionsCombinedAttribute(): string
+    {
+        $tokens = [];
+        foreach ([$this->length_mm, $this->width_or_diameter_mm, $this->thickness_or_height_mm] as $val) {
+            $trimmed = trim((string) ($val ?? ''));
+            if ($trimmed !== '') {
+                $tokens[] = $trimmed;
+            }
+        }
+
+        return !empty($tokens) ? implode(' × ', $tokens) . ' mm' : '-';
+    }
+
+    public function getCategoryLabelAttribute(): string
+    {
+        $raw = trim((string) ($this->category ?? ''));
+        if ($raw === '') {
+            return '-';
+        }
+
+        $key = strtolower($raw);
+        $fallback = [
+            'subframe' => 'Subframe',
+            'assy' => 'Assy',
+            'accessories' => 'Aksesoris',
+            'pto' => 'PTO',
+            'potong_chassis' => 'Potong Chassis',
+            'spo' => 'SPO',
+            'hydraulic' => 'Komponen Hidrolik & Presisi',
+            'raw_material' => 'Raw Material Baja',
+            'fastener' => 'Hardware & Fastener',
+            'electrical' => 'Electrical & Lighting',
+            'chemical_paint' => 'Chemical & Cat',
+        ];
+
+        if (isset($fallback[$key])) {
+            return $fallback[$key];
+        }
+
+        if (\Illuminate\Support\Facades\Schema::hasTable('component_categories')) {
+            $matched = ComponentCategory::whereRaw('LOWER(code) = ?', [$key])
+                ->orWhereRaw('LOWER(name) = ?', [$key])
+                ->value('name');
+            if ($matched) {
+                return (string) $matched;
+            }
+        }
+
+        return ucfirst(str_replace('_', ' ', $raw));
     }
 
     public function getPhotoUrlAttribute(): ?string

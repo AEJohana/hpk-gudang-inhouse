@@ -65,7 +65,7 @@
                     <!-- Pengaturan Dropdown -->
                     <x-dropdown align="left" width="56">
                         <x-slot name="trigger">
-                            <button type="button" class="px-3 py-1.5 text-xs font-semibold rounded-lg transition flex items-center {{ request()->routeIs('admin.settings.*', 'admin.operational-settings.*') ? 'bg-white/15 text-amber-300 font-bold' : 'text-slate-300 hover:bg-white/10 hover:text-white' }}">
+                            <button type="button" class="px-3 py-1.5 text-xs font-semibold rounded-lg transition flex items-center {{ request()->routeIs('admin.settings.*', 'admin.operational-settings.*', 'admin.generator-settings.*') ? 'bg-white/15 text-amber-300 font-bold' : 'text-slate-300 hover:bg-white/10 hover:text-white' }}">
                                 <i class="fa-solid fa-gears me-1.5 text-[11px]"></i>
                                 <span>Pengaturan</span>
                                 <i class="fa-solid fa-chevron-down text-[9px] ms-1.5 opacity-70 transition-transform duration-200" :class="{ 'rotate-180': open }"></i>
@@ -77,6 +77,9 @@
                             </x-dropdown-link>
                             <x-dropdown-link :href="route('admin.operational-settings.index')" class="text-xs">
                                 <i class="fa-solid fa-sliders me-2 text-amber-600"></i> Pengaturan Operasional
+                            </x-dropdown-link>
+                            <x-dropdown-link :href="route('admin.generator-settings.index')" class="text-xs">
+                                <i class="fa-solid fa-wand-magic-sparkles me-2 text-violet-600"></i> Generator Komponen
                             </x-dropdown-link>
                         </x-slot>
                     </x-dropdown>

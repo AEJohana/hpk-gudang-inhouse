@@ -100,6 +100,10 @@
                     <i class="fa-solid fa-sliders"></i>
                     <span>Pengaturan Operasional</span>
                 </a>
+                <a href="{{ route('admin.generator-settings.index') }}" class="hpk-sidebar-item {{ request()->routeIs('admin.generator-settings.*') ? 'active' : '' }}">
+                    <i class="fa-solid fa-wand-magic-sparkles"></i>
+                    <span>Generator Komponen</span>
+                </a>
                 <a href="{{ route('admin.audit-logs.index') }}" class="hpk-sidebar-item {{ request()->routeIs('admin.audit-logs.*', 'activities.*') ? 'active' : '' }}">
                     <i class="fa-solid fa-clipboard-list"></i>
                     <span>Audit Log</span>

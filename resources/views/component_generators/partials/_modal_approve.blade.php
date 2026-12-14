@@ -81,7 +81,15 @@
                             <div class="min-w-0">
                                 <span class="font-mono font-bold text-xs text-indigo-900">{{ $vItem->effective_code }}</span>
                                 <p class="font-bold text-xs text-slate-900">{{ $vItem->effective_name }}</p>
-                                <p class="text-[11px] text-slate-500">Bahan: <strong>{{ $vItem->material_type }}</strong> &bull; Ukuran: <span class="font-mono">{{ $vItem->dimensions_summary }}</span></p>
+                                <div class="flex flex-wrap items-center gap-1 mt-0.5">
+                                    @if ($vItem->category)
+                                        <span class="px-1.5 py-0.2 rounded bg-teal-50 text-teal-800 border border-teal-200 text-[10px] font-semibold">Kat: {{ $vItem->category_label }}</span>
+                                    @endif
+                                    @if ($vItem->sub_assembly_type)
+                                        <span class="px-1.5 py-0.2 rounded bg-violet-50 text-violet-800 border border-violet-200 text-[10px] font-semibold">Sub: {{ $vItem->sub_assembly_type }}</span>
+                                    @endif
+                                </div>
+                                <p class="text-[11px] text-slate-500 mt-0.5">Bahan: <strong>{{ $vItem->material_type }}</strong> &bull; Ukuran: <span class="font-mono">{{ $vItem->dimensions_summary }}</span></p>
                                 @if ($vItem->engineering_notes)
                                     <p class="text-[11px] text-indigo-700 mt-0.5"><i class="fa-solid fa-note-sticky mr-1"></i>Cat. Eng: {{ $vItem->engineering_notes }}</p>
                                 @endif

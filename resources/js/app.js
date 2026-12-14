@@ -5,6 +5,7 @@ import { initSmoothScroll, destroySmoothScroll } from './animations/smooth-scrol
 import { initNumberCounters, initMotionSpring, initResponsiveGridFlip, cleanupMotionEffects } from './animations/motion-effects';
 import { initLiveFilters, cleanupLiveFilters } from './components/live-filter';
 import { initSilentFileDrops, cleanupSilentFileDrops } from './components/silent-file-drop';
+import { initSmartSelects, cleanupSmartSelects } from './components/smart-select';
 import { downloadRackCodesPdf } from './utils/rack-code-pdf';
 
 window.Alpine = Alpine;
@@ -19,6 +20,7 @@ function initPageInteractions() {
     initResponsiveGridFlip();
     initLiveFilters();
     initSilentFileDrops();
+    initSmartSelects();
 }
 
 // Lifecycle listener: Turbo load menangani pemuatan awal dan setiap navigasi berikutnya
@@ -29,6 +31,7 @@ document.addEventListener('turbo:render', () => {
     if (window.Alpine) {
         window.Alpine.initTree(document.body);
     }
+    initSmartSelects();
 });
 
 // Lifecycle listener: Bersihkan sebelum pergantian halaman Turbo
@@ -37,6 +40,7 @@ document.addEventListener('turbo:before-render', () => {
     cleanupMotionEffects();
     cleanupLiveFilters();
     cleanupSilentFileDrops();
+    cleanupSmartSelects();
 });
 
 // Safely close camera scanner before leaving page
@@ -48,6 +52,7 @@ document.addEventListener('turbo:before-visit', () => {
     cleanupMotionEffects();
     cleanupLiveFilters();
     cleanupSilentFileDrops();
+    cleanupSmartSelects();
 });
 
 Alpine.start();

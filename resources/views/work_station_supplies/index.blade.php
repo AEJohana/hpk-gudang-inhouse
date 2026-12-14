@@ -217,6 +217,7 @@
                     <!-- Filter Jumlah Baris per Halaman (30, 50, 100) -->
                     <select name="per_page"
                             data-default-value="30"
+                            data-smart-search="false"
                             aria-label="Jumlah Baris per Halaman"
                             class="h-8 py-0 pl-3 pr-7 rounded-full bg-white border border-slate-200/80 shadow-2xs text-xs font-semibold leading-tight text-slate-700 focus:border-teal-500 focus:ring-teal-500/20 cursor-pointer">
                         <option value="30" {{ $historyPerPage === 30 ? 'selected' : '' }}>30 Baris</option>

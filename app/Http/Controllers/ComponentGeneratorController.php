@@ -3,9 +3,11 @@
 namespace App\Http\Controllers;
 
 use App\Models\Component;
+use App\Models\ComponentCategory;
 use App\Models\ComponentGeneratorBatch;
 use App\Models\ComponentGeneratorItem;
 use App\Models\Location;
+use App\Models\SubAssemblyType;
 use App\Services\ActivityLogger;
 use App\Services\ComponentCodeGeneratorService;
 use App\Services\ComponentPhotoStorageService;
@@ -15,6 +17,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -45,7 +48,9 @@ class ComponentGeneratorController extends Controller
                                 ->orWhere('final_name', 'like', "%{$s}%")
                                 ->orWhere('generated_code', 'like', "%{$s}%")
                                 ->orWhere('final_code', 'like', "%{$s}%")
-                                ->orWhere('material_type', 'like', "%{$s}%");
+                                ->orWhere('material_type', 'like', "%{$s}%")
+                                ->orWhere('category', 'like', "%{$s}%")
+                                ->orWhere('sub_assembly_type', 'like', "%{$s}%");
                   });
             });
         }
@@ -53,8 +58,17 @@ class ComponentGeneratorController extends Controller
         $batches = $query->latest()->paginate($this->resolvePerPage($request, 15))->withQueryString();
         $summary = $this->buildSummary();
         $materialSuggestions = ComponentCodeGeneratorService::materialSuggestions();
+        $categories = $this->loadActiveCategories();
+        $subAssemblyTypes = $this->loadActiveSubAssemblyTypes();
 
-        return view('component_generators.index', compact('batches', 'summary', 'statusFilter', 'materialSuggestions'))
+        return view('component_generators.index', compact(
+            'batches',
+            'summary',
+            'statusFilter',
+            'materialSuggestions',
+            'categories',
+            'subAssemblyTypes'
+        ))
             ->fragmentIf($request->boolean('_live'), 'results');
     }
 
@@ -65,6 +79,38 @@ class ComponentGeneratorController extends Controller
         return redirect()->route('component-generators.index', ['open_create' => 1]);
     }
 
+    /**
+     * Endpoint AJAX real-time Tahap 1 untuk memeriksa kemiripan Nama & Dimensi gabungan (P×L×T)
+     * terhadap Master Komponen resmi (masterCatalog) dan antrean batch Generator aktif lain.
+     */
+    public function checkSimilar(Request $request)
+    {
+        $validated = $request->validate([
+            'name' => 'nullable|string|max:255',
+            'length_mm' => 'nullable|string|max:100',
+            'width_or_diameter_mm' => 'nullable|string|max:100',
+            'thickness_or_height_mm' => 'nullable|string|max:100',
+        ]);
+
+        $result = $this->codeGenerator->findSimilarComponents(
+            name: (string) ($validated['name'] ?? ''),
+            lengthMm: $validated['length_mm'] ?? null,
+            widthMm: $validated['width_or_diameter_mm'] ?? null,
+            thicknessMm: $validated['thickness_or_height_mm'] ?? null,
+            code: '',
+            limit: 6,
+            includePending: true
+        );
+
+        return response()->json([
+            'ok' => true,
+            'master_matches' => $result['master_matches'],
+            'pending_matches' => $result['pending_matches'],
+            'dimension_query_display' => $result['dimension_query_display'],
+            'total_matches' => count($result['master_matches']) + count($result['pending_matches']),
+        ]);
+    }
+
     public function store(Request $request)
     {
         if ($uploadError = $this->detectPhpUploadError($request)) {
@@ -72,35 +118,48 @@ class ComponentGeneratorController extends Controller
         }
 
         $validated = $request->validate([
-            'title' => 'required|string|max:255',
+            'title' => 'nullable|string|max:255',
             'notes' => 'nullable|string|max:1000',
             'items' => 'required|array|min:1|max:50',
             'items.*.requested_name' => 'required|string|max:255',
+            'items.*.category' => 'required|string|max:100',
+            'items.*.sub_assembly_type' => 'required|string|max:120',
             'items.*.material_type' => 'required|string|max:120',
-            'items.*.length_mm' => 'nullable|string|max:100',
-            'items.*.width_or_diameter_mm' => 'nullable|string|max:100',
-            'items.*.thickness_or_height_mm' => 'nullable|string|max:100',
+            'items.*.length_mm' => 'required|string|max:100',
+            'items.*.width_or_diameter_mm' => 'required|string|max:100',
+            'items.*.thickness_or_height_mm' => 'required|string|max:100',
             'items.*.requester_notes' => 'nullable|string|max:500',
-            'items.*.photo' => 'nullable|file|mimes:jpg,jpeg,png,webp,svg,pdf|max:15360',
+            'items.*.photo' => 'required|file|mimes:jpg,jpeg,png,webp,svg,pdf|max:15360',
         ], [
-            'title.required' => 'Judul pengajuan batch komponen wajib diisi.',
             'items.required' => 'Minimal harus ada 1 komponen yang diajukan.',
             'items.*.requested_name.required' => 'Nama komponen pada setiap baris wajib diisi.',
+            'items.*.category.required' => 'Kategori komponen pada setiap baris wajib dipilih.',
+            'items.*.sub_assembly_type.required' => 'Tipe Sub Assembly pada setiap baris wajib dipilih.',
             'items.*.material_type.required' => 'Jenis bahan pada setiap baris wajib diisi.',
+            'items.*.length_mm.required' => 'Dimensi Panjang (mm) pada setiap baris wajib diisi.',
+            'items.*.width_or_diameter_mm.required' => 'Dimensi Diameter / Lebar (mm) pada setiap baris wajib diisi.',
+            'items.*.thickness_or_height_mm.required' => 'Dimensi Tebal / Tinggi (mm) pada setiap baris wajib diisi.',
+            'items.*.photo.required' => 'Foto / Sketsa / PDF komponen pada setiap baris wajib dilampirkan.',
+            'items.*.photo.file' => 'Lampiran foto/dokumen pada setiap baris harus berupa berkas yang valid.',
             'items.*.photo.mimes' => 'Format foto/lampiran harus JPG, PNG, WEBP, SVG, atau PDF.',
             'items.*.photo.max' => 'Ukuran foto/lampiran maksimal 15MB per komponen.',
         ]);
 
-        [$batch, $createdItems] = Cache::lock('component_generator_store_lock', 10)->block(5, function () use ($validated) {
+        $autoTitle = trim((string) ($validated['title'] ?? ''));
+        if ($autoTitle === '') {
+            $autoTitle = $this->buildAutoBatchTitle($validated['items']);
+        }
+
+        [$batch, $createdItems] = Cache::lock('component_generator_store_lock', 10)->block(5, function () use ($validated, $autoTitle) {
             $maxAttempts = 3;
             for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
                 try {
-                    return DB::transaction(function () use ($validated) {
+                    return DB::transaction(function () use ($validated, $autoTitle) {
                         $batchNumber = $this->generateNextBatchNumber();
 
                         $createdBatch = ComponentGeneratorBatch::create([
                             'batch_number' => $batchNumber,
-                            'title' => trim($validated['title']),
+                            'title' => $autoTitle,
                             'notes' => !empty($validated['notes']) ? trim((string) $validated['notes']) : null,
                             'status' => 'submitted',
                             'requested_by' => auth()->id(),
@@ -115,10 +174,12 @@ class ComponentGeneratorController extends Controller
                             $itemsMap[$index] = ComponentGeneratorItem::create([
                                 'batch_id' => $createdBatch->id,
                                 'requested_name' => trim($itemData['requested_name']),
+                                'category' => trim($itemData['category']),
+                                'sub_assembly_type' => trim($itemData['sub_assembly_type']),
                                 'material_type' => trim($itemData['material_type']),
-                                'length_mm' => !empty($itemData['length_mm']) ? trim((string) $itemData['length_mm']) : null,
-                                'width_or_diameter_mm' => !empty($itemData['width_or_diameter_mm']) ? trim((string) $itemData['width_or_diameter_mm']) : null,
-                                'thickness_or_height_mm' => !empty($itemData['thickness_or_height_mm']) ? trim((string) $itemData['thickness_or_height_mm']) : null,
+                                'length_mm' => trim((string) $itemData['length_mm']),
+                                'width_or_diameter_mm' => trim((string) $itemData['width_or_diameter_mm']),
+                                'thickness_or_height_mm' => trim((string) $itemData['thickness_or_height_mm']),
                                 'requester_notes' => !empty($itemData['requester_notes']) ? trim((string) $itemData['requester_notes']) : null,
                                 'generated_code' => $generatedCode,
                                 'final_code' => $generatedCode,
@@ -274,6 +335,8 @@ class ComponentGeneratorController extends Controller
         $validated = $request->validate([
             'final_code' => 'required|string|max:100',
             'final_name' => 'required|string|max:255',
+            'category' => 'nullable|string|max:100',
+            'sub_assembly_type' => 'nullable|string|max:120',
             'material_type' => 'required|string|max:120',
             'length_mm' => 'nullable|string|max:100',
             'width_or_diameter_mm' => 'nullable|string|max:100',
@@ -318,6 +381,8 @@ class ComponentGeneratorController extends Controller
             $item->update([
                 'final_code' => $finalCode,
                 'final_name' => trim($validated['final_name']),
+                'category' => !empty($validated['category']) ? trim((string) $validated['category']) : $item->category,
+                'sub_assembly_type' => !empty($validated['sub_assembly_type']) ? trim((string) $validated['sub_assembly_type']) : $item->sub_assembly_type,
                 'material_type' => trim($validated['material_type']),
                 'length_mm' => !empty($validated['length_mm']) ? trim((string) $validated['length_mm']) : null,
                 'width_or_diameter_mm' => !empty($validated['width_or_diameter_mm']) ? trim((string) $validated['width_or_diameter_mm']) : null,
@@ -512,6 +577,7 @@ class ComponentGeneratorController extends Controller
 
         $validated = $request->validate([
             'category' => 'nullable|string|max:100',
+            'sub_assembly_type' => 'nullable|string|max:120',
             'uom' => 'required|string|max:30',
             'minimum_stock' => 'nullable|integer|min:0',
             'default_location_id' => 'nullable|exists:locations,id',
@@ -545,17 +611,23 @@ class ComponentGeneratorController extends Controller
             $slotNumber = $rawSlot !== '' ? str_pad($rawSlot, 2, '0', STR_PAD_LEFT) : '01';
         }
 
+        $finalCategory = !empty($validated['category']) ? trim((string) $validated['category']) : ($item->category ?: null);
+        $finalSubAssembly = !empty($validated['sub_assembly_type']) ? trim((string) $validated['sub_assembly_type']) : ($item->sub_assembly_type ?: null);
+        $resolvedCategoryId = $this->resolveCategoryId($finalCategory);
+
         $specParts = array_filter([
             'Bahan: ' . $item->material_type,
+            $finalSubAssembly ? ('Sub Assembly: ' . $finalSubAssembly) : null,
             !empty($validated['warehouse_notes']) ? trim((string) $validated['warehouse_notes']) : null,
         ]);
 
         // 1. Transaksi DB terlebih dahulu (cepat, tanpa I/O NAS/Mirror) agar bebas orphan file saat rollback
-        $registeredComponent = DB::transaction(function () use ($batch, $item, $validated, $finalCode, $newLocationId, $shelfLevel, $slotNumber, $previousStagingPath, $specParts) {
-            $component = Component::create([
+        $registeredComponent = DB::transaction(function () use ($batch, $item, $validated, $finalCode, $newLocationId, $shelfLevel, $slotNumber, $previousStagingPath, $specParts, $finalCategory, $finalSubAssembly, $resolvedCategoryId) {
+            $componentPayload = [
                 'part_number' => $finalCode,
                 'name' => $item->effective_name,
-                'category' => $validated['category'] ?? null,
+                'category' => $finalCategory,
+                'component_category_id' => $resolvedCategoryId,
                 'uom' => trim($validated['uom']),
                 'length_mm' => $item->length_mm,
                 'width_or_diameter_mm' => $item->width_or_diameter_mm,
@@ -568,11 +640,17 @@ class ComponentGeneratorController extends Controller
                 'image_path' => $previousStagingPath,
                 'is_active' => true,
                 'source' => 'master',
-            ]);
+            ];
+            if (Schema::hasColumn('components', 'sub_assembly_type')) {
+                $componentPayload['sub_assembly_type'] = $finalSubAssembly;
+            }
+
+            $component = Component::create($componentPayload);
 
             $item->update([
                 'photo_path' => $previousStagingPath,
-                'category' => $validated['category'] ?? null,
+                'category' => $finalCategory,
+                'sub_assembly_type' => $finalSubAssembly,
                 'uom' => trim($validated['uom']),
                 'minimum_stock' => (int) ($validated['minimum_stock'] ?? 0),
                 'default_location_id' => $newLocationId,
@@ -678,20 +756,18 @@ class ComponentGeneratorController extends Controller
             foreach ($batch->items as $item) {
                 $potentialDuplicatesByItem[$item->id] = $this->codeGenerator->findPotentialDuplicates(
                     $item->effective_code,
-                    $item->effective_name
+                    $item->effective_name,
+                    5,
+                    $item->length_mm,
+                    $item->width_or_diameter_mm,
+                    $item->thickness_or_height_mm
                 );
             }
         }
 
         $locations = collect();
-        $categories = [
-            'subframe' => 'Subframe',
-            'assy' => 'Assy',
-            'accessories' => 'Aksesoris',
-            'pto' => 'PTO',
-            'potong_chassis' => 'Potong Chassis',
-            'spo' => 'SPO',
-        ];
+        $categories = $this->loadActiveCategories();
+        $subAssemblyTypes = $this->loadActiveSubAssemblyTypes();
         $uoms = ['Pcs', 'Set', 'Batang (6m)', 'Lembar', 'Kg', 'Liter', 'Box', 'Meter'];
 
         if ($mode === 'finalize') {
@@ -721,11 +797,106 @@ class ComponentGeneratorController extends Controller
             'potentialDuplicatesByItem',
             'locations',
             'categories',
+            'subAssemblyTypes',
             'uoms',
             'erpBulkCopyText',
             'availableAction',
             'notice'
         ))->render();
+    }
+
+    /**
+     * Muat daftar kategori komponen aktif secara dinamis dari tabel component_categories
+     * dengan fallback aman 6 kategori standar HPK jika tabel belum terisi.
+     *
+     * @return array<string, string>
+     */
+    protected function loadActiveCategories(): array
+    {
+        if (Schema::hasTable('component_categories')) {
+            $rows = ComponentCategory::where('is_active', true)
+                ->orderBy('order')
+                ->orderBy('name')
+                ->get(['code', 'name']);
+
+            if ($rows->isNotEmpty()) {
+                $map = [];
+                foreach ($rows as $row) {
+                    $code = trim((string) $row->code);
+                    if ($code !== '') {
+                        $map[$code] = trim((string) $row->name);
+                    }
+                }
+                if (!empty($map)) {
+                    return $map;
+                }
+            }
+        }
+
+        return [
+            'subframe' => 'Subframe',
+            'assy' => 'Assy',
+            'accessories' => 'Aksesoris',
+            'pto' => 'PTO',
+            'potong_chassis' => 'Potong Chassis',
+            'spo' => 'SPO',
+        ];
+    }
+
+    /**
+     * Muat daftar Tipe Sub Assembly aktif yang dikelola dari Admin Panel -> Generator Komponen.
+     *
+     * @return array<int, string>
+     */
+    protected function loadActiveSubAssemblyTypes(): array
+    {
+        if (Schema::hasTable('sub_assembly_types')) {
+            return SubAssemblyType::active()->pluck('name')->all();
+        }
+
+        return [];
+    }
+
+    /**
+     * Resolusi component_category_id berdasarkan code/nama kategori.
+     */
+    protected function resolveCategoryId(?string $categoryCode): ?int
+    {
+        $clean = trim((string) ($categoryCode ?? ''));
+        if ($clean === '' || !Schema::hasTable('component_categories')) {
+            return null;
+        }
+
+        $lower = strtolower($clean);
+        $id = ComponentCategory::whereRaw('LOWER(code) = ?', [$lower])
+            ->orWhereRaw('LOWER(name) = ?', [$lower])
+            ->value('id');
+
+        return $id ? (int) $id : null;
+    }
+
+    /**
+     * Bangkitkan judul batch otomatis dari daftar nama komponen Tahap 1
+     * (setelah seksi manual "1. Informasi Batch Pengajuan" dihapus).
+     */
+    protected function buildAutoBatchTitle(array $items): string
+    {
+        $normalizedItems = array_values($items);
+        $firstName = trim((string) ($normalizedItems[0]['requested_name'] ?? 'Pengajuan Komponen Baru'));
+        if ($firstName === '') {
+            $firstName = 'Pengajuan Komponen Baru';
+        }
+
+        $total = count($items);
+        if ($total <= 1) {
+            return Str::limit($firstName, 240, '...');
+        }
+
+        $extra = $total - 1;
+        $suffix = " (+{$extra} komponen lainnya)";
+        $maxBase = max(20, 250 - strlen($suffix));
+
+        return Str::limit($firstName, $maxBase, '...') . $suffix;
     }
 
     protected function respondModalSuccess(

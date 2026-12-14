@@ -111,7 +111,15 @@
                             @endif
                         </div>
                         <p class="font-bold text-xs text-slate-900 truncate mt-0.5">{{ $item->effective_name }}</p>
-                        <p class="text-[11px] text-slate-500 truncate">
+                        <div class="flex flex-wrap items-center gap-1 mt-0.5">
+                            @if ($item->category)
+                                <span class="px-1.5 py-0.2 rounded bg-teal-50 text-teal-800 border border-teal-200 text-[10px] font-semibold">Kat: {{ $item->category_label }}</span>
+                            @endif
+                            @if ($item->sub_assembly_type)
+                                <span class="px-1.5 py-0.2 rounded bg-violet-50 text-violet-800 border border-violet-200 text-[10px] font-semibold">Sub: {{ $item->sub_assembly_type }}</span>
+                            @endif
+                        </div>
+                        <p class="text-[11px] text-slate-500 truncate mt-0.5">
                             Bahan: <strong>{{ $item->material_type }}</strong> &bull; Ukuran: <span class="font-mono">{{ $item->dimensions_summary }}</span>
                         </p>
                     </div>
@@ -158,10 +166,24 @@
                         </p>
                         <div class="space-y-1">
                             @foreach ($dups as $dup)
+                                @php
+                                    $dupMatchType = $dup->getAttribute('duplicate_match_type') ?? 'similar_name';
+                                    $dupMatchLabel = $dup->getAttribute('duplicate_match_label') ?? 'Mirip Master';
+                                    $dupDims = $dup->getAttribute('duplicate_dimensions_combined') ?: $dup->dimension_formatted;
+                                    $dupBadgeClass = $dupMatchType === 'exact_both'
+                                        ? 'bg-rose-100 text-rose-800 border-rose-300'
+                                        : ($dupMatchType === 'exact_dimension'
+                                            ? 'bg-amber-100 text-amber-900 border-amber-300'
+                                            : 'bg-yellow-50 text-amber-800 border-amber-200');
+                                @endphp
                                 <div class="flex flex-wrap items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-amber-200/80">
                                     <div class="min-w-0">
-                                        <span class="font-mono font-bold text-slate-900">{{ $dup->part_number }}</span>
-                                        <span class="text-slate-600">&mdash; {{ $dup->name }}</span>
+                                        <div class="flex flex-wrap items-center gap-1.5">
+                                            <span class="font-mono font-bold text-slate-900">{{ $dup->part_number }}</span>
+                                            <span class="px-1.5 py-0.2 rounded-full text-[9px] font-bold border {{ $dupBadgeClass }}">{{ $dupMatchLabel }}</span>
+                                        </div>
+                                        <div class="text-slate-700 font-medium">{{ $dup->name }}</div>
+                                        <div class="text-[10px] text-slate-500 font-mono">P×L×T: {{ $dupDims }} &bull; Rak: {{ $dup->default_full_location_code }}</div>
                                     </div>
                                     <div class="flex items-center gap-1.5 shrink-0">
                                         <button type="button"
@@ -217,6 +239,30 @@
                     </div>
 
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div>
+                            <label class="block text-[10px] font-semibold text-slate-600 mb-0.5">Kategori Komponen</label>
+                            <select name="category" class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white">
+                                <option value="">-- Pilih Kategori --</option>
+                                @foreach ($categories as $catKey => $catLabel)
+                                    <option value="{{ $catKey }}" @selected($item->category === $catKey)>{{ $catLabel }}</option>
+                                @endforeach
+                                @if ($item->category && !array_key_exists($item->category, $categories))
+                                    <option value="{{ $item->category }}" selected>{{ $item->category_label }}</option>
+                                @endif
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-[10px] font-semibold text-slate-600 mb-0.5">Tipe Sub Assembly</label>
+                            <select name="sub_assembly_type" class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white">
+                                <option value="">-- Pilih Tipe Sub Assembly --</option>
+                                @foreach ($subAssemblyTypes as $saName)
+                                    <option value="{{ $saName }}" @selected($item->sub_assembly_type === $saName)>{{ $saName }}</option>
+                                @endforeach
+                                @if ($item->sub_assembly_type && !in_array($item->sub_assembly_type, $subAssemblyTypes, true))
+                                    <option value="{{ $item->sub_assembly_type }}" selected>{{ $item->sub_assembly_type }}</option>
+                                @endif
+                            </select>
+                        </div>
                         <div>
                             <label class="block text-[10px] font-semibold text-slate-600 mb-0.5">Jenis Bahan <span class="text-rose-500">*</span></label>
                             <input type="text" name="material_type" value="{{ $item->material_type }}" required class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg">

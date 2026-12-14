@@ -276,7 +276,15 @@
                                     <span class="px-2 py-0.5 rounded-full text-[10px] font-medium border {{ $item->status_badge['class'] }}">{{ $item->status_badge['label'] }}</span>
                                 </div>
                                 <p class="font-bold text-xs text-slate-900 mt-0.5">{{ $item->effective_name }}</p>
-                                <p class="text-[11px] text-slate-500">
+                                <div class="flex flex-wrap items-center gap-1 mt-0.5">
+                                    @if ($item->category)
+                                        <span class="px-1.5 py-0.2 rounded bg-teal-50 text-teal-800 border border-teal-200 text-[10px] font-semibold">Kat: {{ $item->category_label }}</span>
+                                    @endif
+                                    @if ($item->sub_assembly_type)
+                                        <span class="px-1.5 py-0.2 rounded bg-violet-50 text-violet-800 border border-violet-200 text-[10px] font-semibold">Sub: {{ $item->sub_assembly_type }}</span>
+                                    @endif
+                                </div>
+                                <p class="text-[11px] text-slate-500 mt-0.5">
                                     Bahan: <strong class="text-slate-700">{{ $item->material_type }}</strong> &bull;
                                     Ukuran: <span class="font-mono text-slate-700">{{ $item->dimensions_summary }}</span>
                                 </p>

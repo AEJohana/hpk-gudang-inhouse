@@ -99,6 +99,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::prefix('generator-komponen')->name('component-generators.')->middleware(['can:generator-komponen.view'])->group(function () {
         Route::get('/', [ComponentGeneratorController::class, 'index'])->name('index');
         Route::get('/create', [ComponentGeneratorController::class, 'create'])->middleware('can:generator-komponen.create')->name('create');
+        Route::get('/check-similar', [ComponentGeneratorController::class, 'checkSimilar'])->middleware('can:generator-komponen.create')->name('check-similar');
         Route::post('/', [ComponentGeneratorController::class, 'store'])->middleware('can:generator-komponen.create')->name('store');
         Route::get('/{batch}', [ComponentGeneratorController::class, 'show'])->name('show');
         Route::get('/{batch}/modal/{mode}', [ComponentGeneratorController::class, 'modal'])
@@ -304,6 +305,15 @@ Route::middleware(['auth', 'verified'])->group(function () {
         // Pengaturan Operasional (Dinamis Lapangan)
         Route::get('operational-settings', [\App\Http\Controllers\Admin\OperationalSettingController::class, 'index'])->name('operational-settings.index');
         Route::post('operational-settings', [\App\Http\Controllers\Admin\OperationalSettingController::class, 'update'])->name('operational-settings.update');
+
+        // Pengaturan Generator Komponen (Master Dropdown Tipe Sub Assembly)
+        Route::prefix('generator-komponen')->name('generator-settings.')->group(function () {
+            Route::get('/', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'index'])->name('index');
+            Route::post('/sub-assemblies', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'store'])->name('sub-assemblies.store');
+            Route::put('/sub-assemblies/{subAssemblyType}', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'update'])->name('sub-assemblies.update');
+            Route::post('/sub-assemblies/{subAssemblyType}/toggle', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'toggleStatus'])->name('sub-assemblies.toggle');
+            Route::delete('/sub-assemblies/{subAssemblyType}', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'destroy'])->name('sub-assemblies.destroy');
+        });
 
         Route::get('audit-logs', [\App\Http\Controllers\Admin\AuditLogController::class, 'index'])->name('audit-logs.index');
 

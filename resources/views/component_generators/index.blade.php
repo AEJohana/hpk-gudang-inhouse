@@ -40,6 +40,8 @@
          x-data="generatorWorkspace({
             summary: @js($summary),
             modalUrlTemplate: @js(route('component-generators.modal', ['batch' => '__BATCH__', 'mode' => '__MODE__'])),
+            checkSimilarUrl: @js(route('component-generators.check-similar')),
+            materialSuggestions: @js($materialSuggestions),
             canCreate: @js(auth()->user()?->can('generator-komponen.create') ?? false)
          })"
          @cg-open-create.window="openCreateModal()"
@@ -225,7 +227,7 @@
                     <thead>
                         <tr class="bg-slate-50 border-b border-slate-200 text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
                             <th class="py-2.5 px-3 w-36">No. Batch &amp; Tanggal</th>
-                            <th class="py-2.5 px-3">Judul Pengajuan &amp; Daftar Komponen</th>
+                            <th class="py-2.5 px-3">Daftar Komponen &amp; Ringkasan</th>
                             <th class="py-2.5 px-3 w-64">Progres 4 Tahap &amp; Item</th>
                             <th class="py-2.5 px-3 w-48">Status &amp; Pengaju</th>
                             <th class="py-2.5 px-3 text-right w-56">Aksi / Giliran</th>
@@ -462,11 +464,18 @@
             const makeEmptyRow = () => ({
                 _key: 'r_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
                 requested_name: '',
+                category: '',
+                sub_assembly_type: '',
                 material_type: '',
+                materialOpen: false,
+                materialHighlightIdx: 0,
                 length_mm: '',
                 width_or_diameter_mm: '',
                 thickness_or_height_mm: '',
                 requester_notes: '',
+                similarLoading: false,
+                similarMaster: [],
+                similarPending: [],
             });
 
             return {
@@ -479,14 +488,16 @@
                     total_count: 0,
                 }, config.summary || {}),
                 modalUrlTemplate: config.modalUrlTemplate || '',
+                checkSimilarUrl: config.checkSimilarUrl || '',
+                materialSuggestions: Array.isArray(config.materialSuggestions) ? config.materialSuggestions : [],
                 canCreate: !!config.canCreate,
 
                 // Create modal state
                 createModalOpen: false,
-                createTitle: '',
-                createNotes: '',
                 createRows: [makeEmptyRow()],
                 createErrors: [],
+                similarTimers: {},
+                similarControllers: {},
 
                 // Batch detail/action modal state
                 batchModalOpen: false,
@@ -592,15 +603,149 @@
                     this.createRows.push(makeEmptyRow());
                 },
 
+                filteredMaterialSuggestions(query) {
+                    const q = (query || '').trim().toLowerCase();
+                    if (!q) return this.materialSuggestions;
+                    return this.materialSuggestions.filter((m) => String(m).toLowerCase().includes(q));
+                },
+
+                selectMaterialSuggestion(row, value) {
+                    if (!row) return;
+                    row.material_type = value;
+                    row.materialOpen = false;
+                },
+
+                moveMaterialHighlight(row, delta) {
+                    if (!row) return;
+                    const list = this.filteredMaterialSuggestions(row.material_type);
+                    if (list.length === 0) return;
+                    row.materialOpen = true;
+                    const cur = Number.isInteger(row.materialHighlightIdx) ? row.materialHighlightIdx : 0;
+                    row.materialHighlightIdx = (cur + delta + list.length) % list.length;
+                },
+
+                handleMaterialEnter(row, event) {
+                    if (!row || !row.materialOpen) return;
+                    const list = this.filteredMaterialSuggestions(row.material_type);
+                    if (list.length > 0 && list[row.materialHighlightIdx] !== undefined) {
+                        event.preventDefault();
+                        this.selectMaterialSuggestion(row, list[row.materialHighlightIdx]);
+                    } else {
+                        row.materialOpen = false;
+                    }
+                },
+
                 removeCreateRow(idx) {
                     if (this.createRows.length > 1) {
+                        const removed = this.createRows[idx];
+                        if (removed && removed._key) {
+                            this.clearRowSimilarityState(removed._key);
+                        }
                         this.createRows.splice(idx, 1);
                     }
                 },
 
+                clearRowSimilarityState(rowKey) {
+                    if (this.similarTimers[rowKey]) {
+                        clearTimeout(this.similarTimers[rowKey]);
+                        delete this.similarTimers[rowKey];
+                    }
+                    if (this.similarControllers[rowKey]) {
+                        try {
+                            this.similarControllers[rowKey].abort();
+                        } catch (e) {}
+                        delete this.similarControllers[rowKey];
+                    }
+                },
+
+                scheduleSimilarityCheck(row) {
+                    if (!row || !row._key || !this.checkSimilarUrl) return;
+                    const key = row._key;
+
+                    if (this.similarTimers[key]) {
+                        clearTimeout(this.similarTimers[key]);
+                        delete this.similarTimers[key];
+                    }
+
+                    const cleanName = (row.requested_name || '').trim();
+                    const p = (row.length_mm || '').trim();
+                    const l = (row.width_or_diameter_mm || '').trim();
+                    const t = (row.thickness_or_height_mm || '').trim();
+                    const hasName = cleanName.length >= 2;
+                    const hasFullDim = p !== '' && l !== '' && t !== '';
+
+                    if (!hasName && !hasFullDim) {
+                        this.clearRowSimilarityState(key);
+                        row.similarLoading = false;
+                        row.similarMaster = [];
+                        row.similarPending = [];
+                        return;
+                    }
+
+                    this.similarTimers[key] = setTimeout(() => {
+                        this.runSimilarityCheck(row);
+                    }, 400);
+                },
+
+                async runSimilarityCheck(row) {
+                    if (!row || !row._key || !this.checkSimilarUrl) return;
+                    const key = row._key;
+
+                    if (this.similarControllers[key]) {
+                        try {
+                            this.similarControllers[key].abort();
+                        } catch (e) {}
+                    }
+
+                    const controller = new AbortController();
+                    this.similarControllers[key] = controller;
+                    row.similarLoading = true;
+
+                    try {
+                        const params = new URLSearchParams();
+                        if ((row.requested_name || '').trim() !== '') {
+                            params.set('name', row.requested_name.trim());
+                        }
+                        if ((row.length_mm || '').trim() !== '') {
+                            params.set('length_mm', row.length_mm.trim());
+                        }
+                        if ((row.width_or_diameter_mm || '').trim() !== '') {
+                            params.set('width_or_diameter_mm', row.width_or_diameter_mm.trim());
+                        }
+                        if ((row.thickness_or_height_mm || '').trim() !== '') {
+                            params.set('thickness_or_height_mm', row.thickness_or_height_mm.trim());
+                        }
+
+                        const response = await fetch(this.checkSimilarUrl + '?' + params.toString(), {
+                            signal: controller.signal,
+                            headers: {
+                                'Accept': 'application/json',
+                                'X-Requested-With': 'XMLHttpRequest',
+                            },
+                        });
+
+                        if (!response.ok) {
+                            throw new Error('HTTP ' + response.status);
+                        }
+
+                        const data = await response.json();
+                        if (this.similarControllers[key] !== controller) return;
+
+                        row.similarMaster = Array.isArray(data.master_matches) ? data.master_matches : [];
+                        row.similarPending = Array.isArray(data.pending_matches) ? data.pending_matches : [];
+                    } catch (err) {
+                        if (err && err.name === 'AbortError') return;
+                    } finally {
+                        if (this.similarControllers[key] === controller) {
+                            row.similarLoading = false;
+                            delete this.similarControllers[key];
+                        }
+                    }
+                },
+
                 resetCreateForm() {
-                    this.createTitle = '';
-                    this.createNotes = '';
+                    Object.keys(this.similarTimers).forEach((k) => this.clearRowSimilarityState(k));
+                    Object.keys(this.similarControllers).forEach((k) => this.clearRowSimilarityState(k));
                     this.createRows = [makeEmptyRow()];
                     this.createErrors = [];
                     this.compressedInputFiles = new WeakMap();

@@ -29,6 +29,9 @@
                             <span class="font-mono text-[11px] font-bold text-purple-900 bg-purple-100 border border-purple-200 px-2 py-0.5 rounded">{{ $componentItem->current_revision }}</span>
                         @endif
                         <span class="text-xs px-2 py-0.5 rounded font-medium bg-slate-100 text-slate-700">{{ $componentItem->category_label }}</span>
+                        @if (!empty($componentItem->sub_assembly_type))
+                            <span class="text-xs px-2 py-0.5 rounded font-semibold bg-violet-100 text-violet-800 border border-violet-200">Sub Assembly: {{ $componentItem->sub_assembly_type }}</span>
+                        @endif
                     </div>
                     <h2 class="font-bold text-xl text-slate-900 leading-tight mt-1">
                         {{ $componentItem->name }}
@@ -322,6 +325,14 @@
                                 {{ $componentItem->minimum_stock > 0 ? $componentItem->minimum_stock . ' ' . $componentItem->uom : 'Tidak dibatasi' }}
                             </span>
                         </div>
+                        @if (!empty($componentItem->sub_assembly_type))
+                        <div class="col-span-2 sm:col-span-4 pt-2 border-t border-slate-100">
+                            <span class="text-slate-400 text-[11px] block uppercase font-semibold">Tipe Sub Assembly</span>
+                            <span class="inline-flex items-center px-2.5 py-0.5 rounded-lg text-xs font-bold bg-violet-50 text-violet-800 border border-violet-200 mt-1">
+                                {{ $componentItem->sub_assembly_type }}
+                            </span>
+                        </div>
+                        @endif
                     </div>
 
                     <div class="pt-3 border-t border-slate-100">
@@ -375,7 +386,7 @@
                             <p class="text-[11px] text-slate-400">Riwayat mutasi stok dari Work Request (WR) maupun Transaksi Komponen reguler</p>
                         </div>
                         <div class="flex flex-wrap items-center gap-2">
-                            <select x-model="txLimit" class="px-2 py-1 text-[11px] font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer" title="Jumlah baris ditampilkan">
+                            <select x-model="txLimit" data-smart-search="false" class="px-2 py-1 text-[11px] font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer" title="Jumlah baris ditampilkan">
                                 <option value="10">10 Baris</option>
                                 <option value="25">25 Baris</option>
                                 <option value="50">50 Baris</option>
@@ -471,7 +482,7 @@
                             <p class="text-[11px] text-slate-400">Catatan lengkap tanggal, lokasi asal/tujuan, dan user yang memindahkan rak</p>
                         </div>
                         <div class="flex items-center gap-2">
-                            <select x-model="moveLimit" class="px-2 py-1 text-[11px] font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer" title="Jumlah baris ditampilkan">
+                            <select x-model="moveLimit" data-smart-search="false" class="px-2 py-1 text-[11px] font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer" title="Jumlah baris ditampilkan">
                                 <option value="10">10 Baris</option>
                                 <option value="25">25 Baris</option>
                                 <option value="50">50 Baris</option>

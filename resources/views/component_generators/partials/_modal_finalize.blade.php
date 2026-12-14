@@ -72,7 +72,15 @@
                             <div class="min-w-0">
                                 <span class="font-mono font-bold text-xs text-blue-900">{{ $aItem->effective_code }}</span>
                                 <p class="font-bold text-xs text-slate-900">{{ $aItem->effective_name }}</p>
-                                <p class="text-[11px] text-slate-500">Bahan: <strong>{{ $aItem->material_type }}</strong> &bull; Ukuran: <span class="font-mono">{{ $aItem->dimensions_summary }}</span></p>
+                                <div class="flex flex-wrap items-center gap-1 mt-0.5">
+                                    @if ($aItem->category)
+                                        <span class="px-1.5 py-0.2 rounded bg-teal-50 text-teal-800 border border-teal-200 text-[10px] font-semibold">Kat: {{ $aItem->category_label }}</span>
+                                    @endif
+                                    @if ($aItem->sub_assembly_type)
+                                        <span class="px-1.5 py-0.2 rounded bg-violet-50 text-violet-800 border border-violet-200 text-[10px] font-semibold">Sub: {{ $aItem->sub_assembly_type }}</span>
+                                    @endif
+                                </div>
+                                <p class="text-[11px] text-slate-500 mt-0.5">Bahan: <strong>{{ $aItem->material_type }}</strong> &bull; Ukuran: <span class="font-mono">{{ $aItem->dimensions_summary }}</span></p>
                             </div>
                         </div>
                         <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200">Siap Lengkapi Data Gudang</span>
@@ -91,8 +99,23 @@
                                 <select name="category" class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white">
                                     <option value="">-- Pilih Kategori --</option>
                                     @foreach ($categories as $catKey => $catLabel)
-                                        <option value="{{ $catKey }}">{{ $catLabel }}</option>
+                                        <option value="{{ $catKey }}" @selected($aItem->category === $catKey)>{{ $catLabel }}</option>
                                     @endforeach
+                                    @if ($aItem->category && !array_key_exists($aItem->category, $categories))
+                                        <option value="{{ $aItem->category }}" selected>{{ $aItem->category_label }}</option>
+                                    @endif
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-[10px] font-semibold text-slate-600 mb-0.5">Tipe Sub Assembly</label>
+                                <select name="sub_assembly_type" class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white">
+                                    <option value="">-- Pilih Tipe Sub Assembly --</option>
+                                    @foreach ($subAssemblyTypes as $saName)
+                                        <option value="{{ $saName }}" @selected($aItem->sub_assembly_type === $saName)>{{ $saName }}</option>
+                                    @endforeach
+                                    @if ($aItem->sub_assembly_type && !in_array($aItem->sub_assembly_type, $subAssemblyTypes, true))
+                                        <option value="{{ $aItem->sub_assembly_type }}" selected>{{ $aItem->sub_assembly_type }}</option>
+                                    @endif
                                 </select>
                             </div>
                             <div>
@@ -107,7 +130,7 @@
                                 <label class="block text-[10px] font-semibold text-slate-600 mb-0.5">Safety Stock (Min)</label>
                                 <input type="number" name="minimum_stock" min="0" value="0" class="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg">
                             </div>
-                            <div>
+                            <div class="sm:col-span-2">
                                 <label class="block text-[10px] font-semibold text-slate-600 mb-0.5">Lokasi Rak Default</label>
                                 <select name="default_location_id" class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white">
                                     <option value="">-- HOLDING (Belum Ditempatkan) --</option>

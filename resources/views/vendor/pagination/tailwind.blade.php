@@ -97,6 +97,7 @@
                     <label class="sr-only" for="per-page-mobile-{{ spl_object_id($paginator) }}">Data per halaman</label>
                     <select id="per-page-mobile-{{ spl_object_id($paginator) }}"
                             data-per-page-select
+                            data-smart-search="false"
                             onchange="if (this.closest('[data-live-pagination=&quot;true&quot;]')) return; const u = new URL(window.location.href); u.searchParams.set('per_page', this.value); u.searchParams.delete('page'); window.location.href = u.toString();"
                             class="{{ $perPageSelectClass }}">
                         @foreach ($perPageChoices as $choice)
@@ -114,6 +115,7 @@
                     <label class="sr-only" for="per-page-desktop-{{ spl_object_id($paginator) }}">Data per halaman</label>
                     <select id="per-page-desktop-{{ spl_object_id($paginator) }}"
                             data-per-page-select
+                            data-smart-search="false"
                             onchange="if (this.closest('[data-live-pagination=&quot;true&quot;]')) return; const u = new URL(window.location.href); u.searchParams.set('per_page', this.value); u.searchParams.delete('page'); window.location.href = u.toString();"
                             class="{{ $perPageSelectClass }}">
                         @foreach ($perPageChoices as $choice)

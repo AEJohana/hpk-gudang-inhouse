@@ -397,6 +397,15 @@
                             <p class="text-[11px] text-slate-500 mt-0.5">Kontrol alur scan QR Work Request & MH</p>
                         </a>
 
+                        <!-- Generator Komponen (Tipe Sub Assembly) -->
+                        <a href="{{ route('admin.generator-settings.index') }}" class="p-4 bg-slate-50 hover:bg-violet-50/80 border border-slate-200/80 hover:border-violet-300 rounded-xl transition group">
+                            <div class="w-8 h-8 rounded-lg bg-violet-100 text-violet-700 flex items-center justify-center font-bold text-xs mb-2">
+                                <i class="fa-solid fa-wand-magic-sparkles"></i>
+                            </div>
+                            <h4 class="text-sm font-bold text-slate-900 group-hover:text-violet-700 transition">Generator Komponen</h4>
+                            <p class="text-[11px] text-slate-500 mt-0.5">{{ \Illuminate\Support\Facades\Schema::hasTable('sub_assembly_types') ? \App\Models\SubAssemblyType::where('is_active', true)->count() : 0 }} tipe Sub Assembly aktif</p>
+                        </a>
+
                         <!-- Kontrol Aktivitas (Super-Admin) -->
                         <a href="{{ route('admin.activity-control.index') }}" class="p-4 bg-slate-50 hover:bg-rose-50/70 border border-slate-200/80 hover:border-rose-300 rounded-xl transition group">
                             <div class="w-8 h-8 rounded-lg bg-rose-100 text-rose-700 flex items-center justify-center font-bold text-xs mb-2">

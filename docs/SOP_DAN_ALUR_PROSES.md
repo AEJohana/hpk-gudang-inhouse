@@ -292,7 +292,7 @@ Untuk menjamin kelancaran navigasi operator dan mencegah kebingungan pengguna di
 1. **Tombol Kembali Prominen pada Seluruh Menu Utama (Index Views) Menuju Beranda:**
    - Seluruh halaman menu utama (*Index Views*: Work Request, Material Handling Center, Master Komponen, Transaksi Gudang, Gudang & Lokasi Rak, ECR, Disposal, Stok Opname, dan Cetak Label QR) dilengkapi tombol navigasi `[ < Kembali ]` di sisi kiri judul menu yang langsung mengarahkan pengguna kembali ke **Beranda Utama (`/dashboard`)** dalam 1-klik, mengeliminasi kebutuhan mencari tombol logo atau menu sidebar samping.
 2. **Navigasi Hierarkis Dua Tingkat Panel Admin (Pusat Kendali Administrator):**
-   - Seluruh submenu di dalam area Administrator (`admin/users`, `admin/roles`, `admin/component-categories`, `admin/uoms`, `admin/locations-master`, `admin/settings`, dan `admin/audit-logs`) mengarahkan tombol `[ < Kembali ]` secara hierarkis ke **Pusat Kendali Administrator (`/admin/dashboard`)**, bukan langsung melompat keluar ke beranda gudang.
+   - Seluruh submenu di dalam area Administrator (`admin/users`, `admin/roles`, `admin/component-categories`, `admin/uoms`, `admin/locations-master`, `admin/departments`, `admin/generator-komponen`, `admin/settings`, `admin/operational-settings`, dan `admin/audit-logs`) mengarahkan tombol `[ < Kembali ]` secara hierarkis ke **Pusat Kendali Administrator (`/admin/dashboard`)**, bukan langsung melompat keluar ke beranda gudang.
    - Halaman **Pusat Kendali Administrator (`/admin/dashboard`)** menyematkan tombol khusus `[ < Kembali ke WMS ]` menuju `route('dashboard')` untuk kembali ke sistem logistik pergudangan utama.
    - Halaman Audit Log (`audit_logs/index.blade.php`) beroperasi secara adaptif: mengarahkan kembali ke `route('admin.dashboard')` bila diakses dari admin panel, atau ke `route('dashboard')` bila diakses dari navbar atas `/activities`.
 3. **Tombol Kembali Prominen pada Seluruh Sub-View Jendela:**
@@ -786,6 +786,40 @@ Menggantikan Peta Gudang 2D (`/warehouse-map` yang telah dihapus permanen), peng
    - Menampilkan riwayat transaksi masuk, keluar, dan transfer komponen beserta sumber asalnya (dari **Work Request / WRI** atau **Transaksi Komponen** reguler), jumlah, dan petugas pencatat, dilengkapi filter jumlah baris (`10/25/50/Semua`), area *scroll* di tempat, dan tautan **Riwayat Lengkap** ke menu Transaksi Komponen.
 2. **History Perpindahan Rak:**
    - Setiap perpindahan rak (baik melalui **Transaksi Transfer Rak** maupun **Edit Komponen**) tercatat otomatis lengkap dengan **Tanggal & Waktu**, **Lokasi Asal → Lokasi Tujuan**, **Sumber Aksi**, dan **Nama User Pelaku**. Jika perpindahan via Edit Komponen disertai stok fisik (`> 0`) antar rak berbeda, sistem juga mencatatnya sebagai transaksi `Transfer Lokasi` (`EDIT-KOMPONEN`).
+
+---
+
+## 32. SOP Penyempurnaan Generator Komponen, Master Tipe Sub Assembly & Deteksi Duplikat Real-Time (`P×L×T`)
+
+1. **Penghapusan Seksi `1. Informasi Batch Pengajuan` & Auto-Title Batch:**
+   - Form pop-up pengajuan Tahap 1 (`/generator-komponen`) langsung menampilkan **Daftar Komponen yang Diajukan** tanpa keharusan mengisi judul batch ataupun catatan umum secara manual.
+   - Backend membangkitkan judul batch (`title`) secara otomatis dari nama komponen yang diajukan (misal `"Bracket Silinder"` atau `"Bracket Silinder (+2 komponen lainnya)"`) sehingga kompatibilitas tabel, timeline 4 tahap, dan data histori tetap 100% terjaga.
+2. **Aturan Kelengkapan Wajib Tahap 1 (Semua Wajib Kecuali Catatan Pengaju):**
+   - Setiap baris komponen pada Tahap 1 wajib mengisi: **Nama Komponen**, **Kategori Komponen** (dropdown dinamis dari Master `component_categories` aktif), **Tipe Sub Assembly** (dropdown dinamis dari Master `sub_assembly_types` aktif), **Jenis Bahan**, **Panjang (mm)**, **Diameter / Lebar (mm)**, **Tebal / Tinggi (mm)**, serta melampirkan **Foto / Sketsa / PDF Awal**.
+   - Hanya kolom **Catatan Pengaju** yang bersifat opsional.
+   - Data `Kategori Komponen` dan `Tipe Sub Assembly` otomatis diteruskan lintas Tahap 2 (Verifikasi Engineering), Tahap 3 (Approval Kepala Engineering), otomatis ter-prefill di Tahap 4 (Finalisasi Gudang), dan tersimpan ke tabel `components` (`category`, `component_category_id`, `sub_assembly_type`) hingga tampil di halaman detail **Master Komponen**.
+3. **Pengaturan Generator Komponen di Admin Panel (`/admin/generator-komponen`):**
+   - Administrator dan Supervisor (`role:admin_gudang|supervisor`) dapat mengelola daftar dropdown **Tipe Sub Assembly** secara mandiri (Tambah opsi baru, Edit nama/keterangan/urutan yang menyinkronkan pengajuan aktif tanpa merusak histori Master, Toggle Aktif/Nonaktif 1-klik, dan Hapus Aman yang menolak penghapusan jika opsi sudah pernah dipakai).
+4. **Deteksi Otomatis Kemiripan Real-Time Nama + Dimensi Gabungan (`P×L×T`) (*Soft Warning*):**
+   - Saat petugas mengetik **Nama Komponen** atau mengisi 3 dimensi **`P`**, **`L/D`**, **`T`** pada form Tahap 1, sistem secara otomatis memanggil endpoint `GET /generator-komponen/check-similar` (debounce 400ms + `AbortController` per baris) yang membandingkan:
+     - **Master Komponen Resmi (`Component::masterCatalog()`):** 100% mengisolasi komponen non-master `wr_adhoc` (Guardrail #7), menormalkan format dimensi (`600` = `600.0` = `600mm`, `⌀ 32` = `32`, termasuk pertukaran P/L), dan mengelompokkan hasil berdasarkan prioritas (*Nama & Dimensi P×L×T Sama*, *Dimensi P×L×T Sama*, *Nama Mirip*).
+     - **Pengajuan Aktif di Batch Generator Lain:** Mencegah pengajuan ganda lintas staf gudang sebelum Engineering selesai memverifikasi.
+   - Panel *Soft Warning* menampilkan Kode Part, Nama, Dimensi gabungan `P × L × T`, Kategori, Lokasi Rak, Stok Fisik, dan thumbnail foto yang dapat diklik untuk diperbesar (*lightbox*) tanpa memblokir pengiriman apabila komponen secara fisik memang berbeda.
+
+---
+
+## 33. Standar Antarmuka Global Smart Searchable Dropdown (`smart-select.js`)
+
+1. **Penyeragaman Seluruh Dropdown Lintas Modul (74 Elemen `<select>`):**
+   - Melalui *Global Progressive Enhancer* (`resources/js/components/smart-select.js` + `resources/css/app.css` yang terhubung otomatis pada siklus Turbo `turbo:load` / `turbo:render` serta `MutationObserver`), seluruh dropdown pada form maupun filter (Generator Komponen, Master Komponen, Work Request, Material Handling, Disposal, ECR, Cycle Count, Label QR, Transaksi, hingga Admin Panel) otomatis tampil seragam bergaya modern (*rounded-xl* putih, ikon panah animasi, sorotan indigo + centang).
+2. **Pencarian Mengerucut Multi-Kata & Navigasi Keyboard:**
+   - Saat dropdown diklik, **seluruh opsi langsung ditampilkan** bersama kotak pencarian *auto-focus* (`Ketik untuk mencari...`). Mengetik 1 atau beberapa kata langsung mengerucutkan daftar secara *real-time* lengkap dengan sorotan teks cocok (`<mark>`), navigasi keyboard (`↑` / `↓` / `Enter` / `Esc`), serta tampilan *empty state* (`Tidak ditemukan hasil untuk "..."` + tombol `Reset Pencarian`) bila tidak ada opsi cocok.
+   - Panel dropdown di-*portal* ke `document.body` (`position: fixed`, `z-index: 90`, *auto-flip* atas/bawah) sehingga kebal terpotong oleh `overflow-hidden` modal/tabel dan membatasi render DOM maksimal `80` baris sekaligus demi kecepatan instan pada daftar > 1.000 part.
+3. **Aturan Dropdown Mikro & Sinkronisasi Penuh:**
+   - Dropdown mikro paginasi & batas baris (`data-per-page-select`, `name="per_page"`, serta filter jumlah baris pada detail komponen) memakai atribut `data-smart-search="false"` agar tetap tampil modern seragam tanpa kotak cari.
+   - Elemen `<select>` asli dipertahankan tersembunyi (`.hpk-ss-native`) dengan proxy sinkronisasi 2 arah penuh terhadap Alpine `x-model` / `@change` / `x-show` / `:disabled`, `live-filter.js` (termasuk tombol Reset), `FormData`, dan validasi HTML5 `required`.
+
+
 
 
 
