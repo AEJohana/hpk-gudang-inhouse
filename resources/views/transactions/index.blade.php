@@ -146,13 +146,27 @@
                     </div>
                     @endif
 
+                    @php
+                        $uniqueCompIdsMobile = $tx->items->pluck('component_id')->unique();
+                        $isSingleCompMultiSlotMobile = $uniqueCompIdsMobile->count() === 1 && $tx->items->count() > 1;
+                    @endphp
                     <div class="text-xs">
-                        <span class="text-[10px] text-slate-400 uppercase font-bold block mb-1">Komponen ({{ $tx->items->count() }} item):</span>
+                        <span class="text-[10px] text-slate-400 uppercase font-bold block mb-1">
+                            @if ($isSingleCompMultiSlotMobile)
+                                Komponen (1 Komponen &bull; {{ $tx->items->count() }} Slot):
+                            @else
+                                Komponen ({{ $tx->items->count() }} item):
+                            @endif
+                        </span>
                         <p class="font-semibold text-slate-800 truncate">
                             {{ $tx->items->first()?->component?->name }}
-                            <span class="text-slate-500 font-normal">({{ number_format($tx->items->first()?->quantity ?? 0, 0) }} {{ $tx->items->first()?->component?->uom }})</span>
+                            @if ($isSingleCompMultiSlotMobile)
+                                <span class="text-slate-500 font-normal">(Total {{ number_format($tx->items->sum('quantity'), 0) }} {{ $tx->items->first()?->component?->uom }})</span>
+                            @else
+                                <span class="text-slate-500 font-normal">({{ number_format($tx->items->first()?->quantity ?? 0, 0) }} {{ $tx->items->first()?->component?->uom }})</span>
+                            @endif
                         </p>
-                        @if ($tx->items->count() > 1)
+                        @if (!$isSingleCompMultiSlotMobile && $tx->items->count() > 1)
                             <span class="text-[10px] text-amber-600 font-bold block mt-0.5">+{{ $tx->items->count() - 1 }} komponen lainnya</span>
                         @endif
                     </div>
@@ -243,15 +257,27 @@
                             </td>
 
                             <!-- Items summary -->
+                            @php
+                                $uniqueCompIds = $tx->items->pluck('component_id')->unique();
+                                $isSingleCompMultiSlot = $uniqueCompIds->count() === 1 && $tx->items->count() > 1;
+                            @endphp
                             <td class="py-4 px-4">
-                                <span class="font-bold text-slate-800">{{ $tx->items->count() }} Komponen</span>
-                                <p class="text-[11px] text-slate-500 truncate max-w-xs mt-0.5">
-                                    {{ $tx->items->first()?->component?->name }} 
-                                    ({{ number_format($tx->items->first()?->quantity ?? 0, 0) }} {{ $tx->items->first()?->component?->uom }})
-                                    @if ($tx->items->count() > 1)
-                                        <span class="text-amber-600 font-bold">+{{ $tx->items->count() - 1 }} lainnya</span>
-                                    @endif
-                                </p>
+                                @if ($isSingleCompMultiSlot)
+                                    <span class="font-bold text-slate-800">1 Komponen ({{ $tx->items->count() }} Slot)</span>
+                                    <p class="text-[11px] text-slate-500 truncate max-w-xs mt-0.5">
+                                        {{ $tx->items->first()?->component?->name }}
+                                        (Total {{ number_format($tx->items->sum('quantity'), 0) }} {{ $tx->items->first()?->component?->uom }})
+                                    </p>
+                                @else
+                                    <span class="font-bold text-slate-800">{{ $tx->items->count() }} Komponen</span>
+                                    <p class="text-[11px] text-slate-500 truncate max-w-xs mt-0.5">
+                                        {{ $tx->items->first()?->component?->name }} 
+                                        ({{ number_format($tx->items->first()?->quantity ?? 0, 0) }} {{ $tx->items->first()?->component?->uom }})
+                                        @if ($tx->items->count() > 1)
+                                            <span class="text-amber-600 font-bold">+{{ $tx->items->count() - 1 }} lainnya</span>
+                                        @endif
+                                    </p>
+                                @endif
                             </td>
 
                             <!-- User -->

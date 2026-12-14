@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Component;
 use App\Models\Location;
 use App\Models\StockBalance;
+use App\Models\Transaction;
 use App\Models\TransactionItem;
 use App\Models\User;
 use App\Models\Warehouse;
@@ -187,7 +188,13 @@ class TransactionStockLimitTest extends TestCase
             $table->date('transaction_date');
             $table->text('notes')->nullable();
             $table->unsignedBigInteger('user_id')->nullable();
+            $table->unsignedBigInteger('work_request_id')->nullable();
             $table->string('status')->default('completed');
+            $table->timestamps();
+        });
+        Schema::create('work_requests', function (Blueprint $table) {
+            $table->bigIncrements('id');
+            $table->string('wri_number')->nullable();
             $table->timestamps();
         });
         Schema::create('transaction_items', function (Blueprint $table) {
@@ -829,5 +836,175 @@ class TransactionStockLimitTest extends TestCase
             ->assertJsonPath('success', true)
             ->assertJsonPath('data.part_number', 'NEW-202612-ADHOC2')
             ->assertJsonPath('data.is_wr_adhoc', true);
+    }
+
+    public function test_multi_slot_outbound_groups_into_single_transaction_and_empties_reserve_slot(): void
+    {
+        $multi = Component::create([
+            'part_number' => 'PN-MULTI-01',
+            'name' => 'Engsel Multi Rak',
+            'uom' => 'PCS',
+            'default_location_id' => $this->rack1->id,
+            'default_shelf_level' => 'L1',
+            'default_slot_number' => '04',
+            'is_active' => true,
+            'source' => 'master',
+        ]);
+
+        // Utama: R1-L1-04 (20), Cadangan 1: R2-L1-02 (15), Cadangan 2: R2-L2-01 (20)
+        StockBalance::create([
+            'component_id' => $multi->id,
+            'location_id' => $this->rack1->id,
+            'quantity' => 20,
+            'shelf_level' => 'L1',
+            'slot_number' => '04',
+            'specific_location_code' => 'R1-L1-04',
+        ]);
+        StockBalance::create([
+            'component_id' => $multi->id,
+            'location_id' => $this->rack2->id,
+            'quantity' => 15,
+            'shelf_level' => 'L1',
+            'slot_number' => '02',
+            'specific_location_code' => 'R2-L1-02',
+        ]);
+        StockBalance::create([
+            'component_id' => $multi->id,
+            'location_id' => $this->rack2->id,
+            'quantity' => 20,
+            'shelf_level' => 'L2',
+            'slot_number' => '01',
+            'specific_location_code' => 'R2-L2-01',
+        ]);
+
+        // Halaman create memuat helper lintas rak & bagi rak masuk
+        $createRes = $this->actingAs($this->staff)->get(route('transactions.create', ['type' => 'outbound']));
+        $createRes->assertStatus(200)
+            ->assertSee('enableOutboundSplitMode', false)
+            ->assertSee('autoAllocateOutbound', false)
+            ->assertSee('enableInboundSplitMode', false)
+            ->assertSee('distributeInboundEvenly', false);
+
+        // Outbound 25 pcs (kuras cadangan terkecil R2-L1-02: 15 + R2-L2-01: 10)
+        $res = $this->actingAs($this->staff)->post(route('transactions.store'), [
+            'type' => 'outbound',
+            'items' => [
+                [
+                    'component_id' => $multi->id,
+                    'from_location_id' => $this->rack2->id,
+                    'from_specific_code' => 'R2-L1-02',
+                    'quantity' => 15,
+                ],
+                [
+                    'component_id' => $multi->id,
+                    'from_location_id' => $this->rack2->id,
+                    'from_specific_code' => 'R2-L2-01',
+                    'quantity' => 10,
+                ],
+            ],
+        ]);
+
+        $this->assertEquals(1, Transaction::count(), '1 komponen lintas rak harus tetap menjadi 1 kode transaksi tunggal.');
+        $tx = Transaction::with('items')->first();
+        $res->assertRedirect(route('transactions.show', $tx));
+
+        $this->assertCount(2, $tx->items);
+        $this->assertSame(['R2-L1-02', 'R2-L2-01'], $tx->items->pluck('from_specific_code')->all());
+        $this->assertEquals(25.0, (float) $tx->items->sum('quantity'));
+
+        // Saldo slot akurat: R2-L1-02 habis (0), R2-L2-01 sisa 10, R1-L1-04 utama tetap utuh 20
+        $this->assertEquals(0.0, (float) StockBalance::where('component_id', $multi->id)->where('specific_location_code', 'R2-L1-02')->value('quantity'));
+        $this->assertEquals(10.0, (float) StockBalance::where('component_id', $multi->id)->where('specific_location_code', 'R2-L2-01')->value('quantity'));
+        $this->assertEquals(20.0, (float) StockBalance::where('component_id', $multi->id)->where('specific_location_code', 'R1-L1-04')->value('quantity'));
+
+        // Halaman daftar & detail transaksi menampilkan ringkasan multi-slot secara akurat
+        $this->actingAs($this->staff)->get(route('transactions.index'))
+            ->assertStatus(200)
+            ->assertSee('1 Komponen (2 Slot)')
+            ->assertSee('Total 25');
+
+        $this->actingAs($this->staff)->get(route('transactions.show', $tx))
+            ->assertStatus(200)
+            ->assertSee('R2-L1-02')
+            ->assertSee('R2-L2-01');
+
+        // Karena slot cadangan R2-L1-02 sudah 0 (dan bukan alamat default), komponen lain bebas pindah ke R2-L1-02 tanpa allow_merge_slot
+        $this->actingAs($this->staff)->post(route('transactions.store'), [
+            'type' => 'transfer',
+            'items' => [[
+                'component_id' => $this->component->id,
+                'from_location_id' => $this->rack1->id,
+                'from_specific_code' => 'R1-L1-01',
+                'to_location_id' => $this->rack2->id,
+                'to_specific_code' => 'R2-L1-02',
+                'quantity' => 5,
+                'full_relocation' => 0,
+            ]],
+        ])->assertRedirect();
+    }
+
+    public function test_multi_slot_outbound_rolls_back_completely_if_any_slot_exceeds_stock(): void
+    {
+        StockBalance::create([
+            'component_id' => $this->component->id,
+            'location_id' => $this->rack2->id,
+            'quantity' => 5,
+            'shelf_level' => 'L1',
+            'slot_number' => '01',
+            'specific_location_code' => 'R2-L1-01',
+        ]);
+
+        // Baris 1 valid (10 <= 10), Baris 2 over-quota (8 > 5) -> seluruh transaksi wajib rollback penuh
+        $this->actingAs($this->staff)->post(route('transactions.store'), [
+            'type' => 'outbound',
+            'items' => [
+                [
+                    'component_id' => $this->component->id,
+                    'from_location_id' => $this->rack1->id,
+                    'from_specific_code' => 'R1-L1-01',
+                    'quantity' => 10,
+                ],
+                [
+                    'component_id' => $this->component->id,
+                    'from_location_id' => $this->rack2->id,
+                    'from_specific_code' => 'R2-L1-01',
+                    'quantity' => 8,
+                ],
+            ],
+        ])->assertSessionHasErrors('items');
+
+        $this->assertEquals(0, Transaction::count());
+        $this->assertEquals(10.0, (float) StockBalance::where('component_id', $this->component->id)->where('specific_location_code', 'R1-L1-01')->value('quantity'));
+        $this->assertEquals(5.0, (float) StockBalance::where('component_id', $this->component->id)->where('specific_location_code', 'R2-L1-01')->value('quantity'));
+    }
+
+    public function test_multi_slot_inbound_splits_into_multiple_slots_under_single_transaction(): void
+    {
+        $res = $this->actingAs($this->staff)->post(route('transactions.store'), [
+            'type' => 'inbound',
+            'items' => [
+                [
+                    'component_id' => $this->component->id,
+                    'to_location_id' => $this->rack1->id,
+                    'to_specific_code' => 'R1-L1-01',
+                    'quantity' => 20,
+                ],
+                [
+                    'component_id' => $this->component->id,
+                    'to_location_id' => $this->rack2->id,
+                    'to_specific_code' => 'R2-L1-02',
+                    'quantity' => 10,
+                ],
+            ],
+        ]);
+
+        $this->assertEquals(1, Transaction::count());
+        $tx = Transaction::with('items')->first();
+        $res->assertRedirect(route('transactions.show', $tx));
+
+        $this->assertCount(2, $tx->items);
+        $this->assertSame(['R1-L1-01', 'R2-L1-02'], $tx->items->pluck('to_specific_code')->all());
+        $this->assertEquals(30.0, (float) StockBalance::where('component_id', $this->component->id)->where('specific_location_code', 'R1-L1-01')->value('quantity'));
+        $this->assertEquals(10.0, (float) StockBalance::where('component_id', $this->component->id)->where('specific_location_code', 'R2-L1-02')->value('quantity'));
     }
 }

@@ -197,11 +197,11 @@
                     </div>
                 </div>
 
-                <!-- 6. RAK / SLOT PENYIMPANAN (SEARCHABLE COMBOBOX KODE MURNI) -->
+                <!-- 6. RAK / SLOT PENYIMPANAN (SEARCHABLE COMBOBOX KODE MURNI + MULTI-SLOT) -->
                 <div class="space-y-2.5">
-                    <template x-if="txType === 'outbound' || txType === 'transfer'">
+                    <template x-if="(txType === 'outbound' && !outboundSplitMode) || txType === 'transfer'">
                         <div class="relative" @click.away="closeFromSlotDropdown()">
-                            <div class="flex items-center justify-between mb-1">
+                            <div class="flex items-center justify-between mb-1 gap-2">
                                 <label class="block text-xs font-medium text-slate-700">Ambil dari Rak</label>
                                 <template x-if="selectedComp">
                                     <span class="text-[11px] font-bold px-2 py-0.5 rounded-md border"
@@ -254,12 +254,113 @@
                                     Kode rak/slot tidak ditemukan
                                 </div>
                             </div>
+
+                            <!-- Info Multi-Slot Outbound (muncul jika komponen tersebar di > 1 rak) -->
+                            <template x-if="txType === 'outbound' && selectedComp && stockedSlotsForSelected().length > 1">
+                                <div class="mt-1.5 px-2.5 py-2 rounded-xl bg-indigo-50/70 border border-indigo-200/80 flex items-center justify-between gap-2 text-[11px]">
+                                    <span class="text-indigo-900">
+                                        <i class="fa-solid fa-layer-group text-indigo-600 mr-1"></i>
+                                        Tersebar di <strong x-text="stockedSlotsForSelected().length"></strong> rak &bull; Total: <strong x-text="totalAvailableStockForSelected() + ' ' + (selectedComp.uom || 'PCS')"></strong>
+                                    </span>
+                                    <button type="button"
+                                            @click="enableOutboundSplitMode()"
+                                            class="px-2 py-1 rounded-lg bg-white hover:bg-indigo-100 text-indigo-800 border border-indigo-300 font-bold text-[10px] transition shrink-0 cursor-pointer">
+                                        Atur Lintas Rak
+                                    </button>
+                                </div>
+                            </template>
                         </div>
                     </template>
 
-                    <template x-if="txType === 'inbound' || txType === 'transfer' || txType === 'return'">
+                    <!-- PANEL PENGAMBILAN LINTAS RAK (KHUSUS BARANG KELUAR: KURAS CADANGAN DULU + EDIT MANUAL) -->
+                    <template x-if="txType === 'outbound' && outboundSplitMode && selectedComp">
+                        <div class="p-3 rounded-xl bg-rose-50/50 border border-rose-200 space-y-2.5 text-xs">
+                            <div class="flex items-center justify-between gap-2">
+                                <div>
+                                    <span class="font-bold text-slate-900 flex items-center gap-1.5">
+                                        <i class="fa-solid fa-layer-group text-rose-600 text-[11px]"></i>
+                                        <span>Pengambilan Lintas Rak</span>
+                                    </span>
+                                    <p class="text-[10px] text-slate-600 mt-0.5">
+                                        Otomatis kuras rak cadangan (stok paling sedikit dulu) agar slot cepat kosong; angka tetap bisa diedit manual.
+                                    </p>
+                                </div>
+                                <button type="button"
+                                        @click="disableOutboundSplitMode()"
+                                        class="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-[10px] font-bold transition shrink-0 cursor-pointer">
+                                    1 Rak Saja
+                                </button>
+                            </div>
+
+                            <div class="space-y-1.5">
+                                <template x-for="(row, rIdx) in outboundAllocations" :key="'out-alloc-' + row.code">
+                                    <div class="p-2 rounded-lg bg-white border border-slate-200 flex items-center justify-between gap-2">
+                                        <div class="min-w-0 flex-1">
+                                            <div class="flex items-center gap-1.5 flex-wrap">
+                                                <span class="font-mono font-bold text-slate-900 text-xs" x-text="row.code"></span>
+                                                <span class="text-[9px] font-bold px-1.5 py-0.5 rounded border"
+                                                      :class="row.is_default ? 'bg-blue-50 text-blue-800 border-blue-200' : 'bg-slate-100 text-slate-600 border-slate-200'"
+                                                      x-text="row.is_default ? 'Utama' : 'Cadangan'"></span>
+                                            </div>
+                                            <div class="text-[10px] text-slate-500 mt-0.5 flex items-center gap-1.5">
+                                                <span>Sedia: <strong class="text-slate-700" x-text="row.available + ' ' + (selectedComp.uom || 'PCS')"></strong></span>
+                                                <template x-if="(parseInt(row.qty, 10) || 0) >= row.available && row.available > 0">
+                                                    <span class="text-[9px] font-bold px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">Habis</span>
+                                                </template>
+                                                <template x-if="(parseInt(row.qty, 10) || 0) > 0 && (parseInt(row.qty, 10) || 0) < row.available">
+                                                    <span class="text-[9px] font-medium text-slate-500" x-text="'Sisa ' + (row.available - (parseInt(row.qty, 10) || 0))"></span>
+                                                </template>
+                                            </div>
+                                        </div>
+                                        <div class="flex items-center gap-1.5 shrink-0">
+                                            <input type="number"
+                                                   step="1"
+                                                   min="0"
+                                                   :max="row.available"
+                                                   x-model="row.qty"
+                                                   @input="onOutboundAllocInput(row)"
+                                                   inputmode="numeric"
+                                                   class="w-20 px-2 py-1.5 text-xs font-mono font-bold text-center border border-slate-300 rounded-lg focus:ring-1 focus:ring-rose-500 focus:outline-none text-slate-900 bg-white">
+                                            <span class="text-[10px] text-slate-500 w-7" x-text="selectedComp.uom || 'PCS'"></span>
+                                        </div>
+                                    </div>
+                                </template>
+                            </div>
+
+                            <div class="pt-2 border-t border-rose-200/80 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                <div class="font-bold"
+                                     :class="isOutboundAllocMatched() ? 'text-emerald-700' : 'text-amber-800'">
+                                    <span x-text="'Total Rincian: ' + outboundAllocatedTotal() + ' / ' + (parseInt(itemQty, 10) || 0) + ' ' + (selectedComp.uom || 'PCS')"></span>
+                                    <span x-show="isOutboundAllocMatched()" class="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">Pas</span>
+                                </div>
+                                <div class="flex items-center gap-1.5">
+                                    <button type="button"
+                                            x-show="outboundAllocatedTotal() > 0 && outboundAllocatedTotal() !== (parseInt(itemQty, 10) || 0)"
+                                            @click="syncItemQtyFromOutboundAlloc()"
+                                            class="px-2 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-[10px] font-bold transition cursor-pointer"
+                                            x-text="'Sesuaikan Qty -> ' + outboundAllocatedTotal()"></button>
+                                    <button type="button"
+                                            @click="autoAllocateOutbound(parseInt(itemQty, 10) || 0, true)"
+                                            class="px-2 py-1 rounded-lg bg-white hover:bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-bold transition cursor-pointer">
+                                        Hitung Ulang Otomatis
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </template>
+
+                    <template x-if="(txType === 'inbound' && !inboundSplitMode) || txType === 'transfer' || txType === 'return'">
                         <div class="relative" @click.away="closeToSlotDropdown()">
-                            <label class="block text-xs font-medium text-slate-700 mb-1">Simpan ke Rak</label>
+                            <div class="flex items-center justify-between mb-1 gap-2">
+                                <label class="block text-xs font-medium text-slate-700">Simpan ke Rak</label>
+                                <template x-if="txType === 'inbound' && selectedComp">
+                                    <button type="button"
+                                            @click="enableInboundSplitMode()"
+                                            class="px-2 py-0.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-bold transition cursor-pointer">
+                                        <i class="fa-solid fa-code-branch mr-1 text-[9px]"></i>Bagi ke Beberapa Rak
+                                    </button>
+                                </template>
+                            </div>
                             <div class="relative">
                                 <input type="text"
                                        x-model="toSlotQuery"
@@ -309,6 +410,122 @@
                                 </template>
                                 <div x-show="filteredToSlots.length === 0" class="p-3 text-center text-xs text-slate-400">
                                     Kode rak/slot tidak ditemukan
+                                </div>
+                            </div>
+                        </div>
+                    </template>
+
+                    <!-- PANEL DISTRIBUSI BARANG MASUK MULTI-RAK (OPSIONAL + TOMBOL BANTU BAGI RATA) -->
+                    <template x-if="txType === 'inbound' && inboundSplitMode && selectedComp">
+                        <div class="p-3 rounded-xl bg-emerald-50/50 border border-emerald-200 space-y-2.5 text-xs">
+                            <div class="flex items-center justify-between gap-2">
+                                <div>
+                                    <span class="font-bold text-slate-900 flex items-center gap-1.5">
+                                        <i class="fa-solid fa-code-branch text-emerald-600 text-[11px]"></i>
+                                        <span>Simpan ke Beberapa Rak</span>
+                                    </span>
+                                    <p class="text-[10px] text-slate-600 mt-0.5">
+                                        Bagi jumlah barang masuk ke 2 atau lebih slot rak dalam 1 transaksi; gunakan "Bagi Rata" atau isi manual.
+                                    </p>
+                                </div>
+                                <button type="button"
+                                        @click="disableInboundSplitMode()"
+                                        class="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-[10px] font-bold transition shrink-0 cursor-pointer">
+                                    1 Rak Saja
+                                </button>
+                            </div>
+
+                            <div class="space-y-2">
+                                <template x-for="(row, sIdx) in inboundSplits" :key="row.uid">
+                                    <div class="p-2 rounded-lg bg-white border border-slate-200 flex items-start gap-2">
+                                        <div class="relative flex-1 min-w-0" @click.away="closeInboundSplitDropdown(row)">
+                                            <input type="text"
+                                                   x-model="row.query"
+                                                   @focus="row.open = true; $el.select()"
+                                                   @input="row.open = true"
+                                                   @keydown.enter.prevent="onInboundSplitSlotEnter(row)"
+                                                   placeholder="Ketik kode slot (mis. R1-L1-04)..."
+                                                   autocomplete="off"
+                                                   class="w-full px-2.5 py-1.5 text-xs font-mono font-semibold border border-slate-300 rounded-lg focus:ring-1 focus:ring-emerald-600 focus:outline-none text-slate-800 bg-white">
+                                            <div x-show="row.open"
+                                                 style="display: none;"
+                                                 class="absolute z-30 left-0 right-0 mt-1 max-h-48 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-lg divide-y divide-slate-100">
+                                                <template x-for="slot in filteredInboundSplitSlots(row)" :key="row.uid + '-' + slot.code">
+                                                    <div @click="selectInboundSplitSlot(row, slot)"
+                                                         class="px-2.5 py-1.5 hover:bg-slate-50 cursor-pointer flex items-center justify-between gap-2 text-xs transition"
+                                                         :class="row.code === slot.code ? 'bg-emerald-50/70' : ''">
+                                                        <span class="font-mono font-semibold text-slate-900" x-text="slot.code"></span>
+                                                        <div class="flex items-center gap-1 shrink-0">
+                                                            <template x-if="selectedComp && selectedComp.default_slot_code === slot.code">
+                                                                <span class="text-[9px] font-bold px-1.5 py-0.2 rounded bg-blue-50 text-blue-800 border border-blue-200">Utama</span>
+                                                            </template>
+                                                            <template x-if="slotStockQty(slot.code) > 0">
+                                                                <span class="text-[9px] font-bold px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-800 border border-emerald-200"
+                                                                      x-text="'Stok: ' + slotStockQty(slot.code)"></span>
+                                                            </template>
+                                                            <template x-if="slot.is_holding">
+                                                                <span class="text-[9px] font-semibold px-1.5 py-0.2 rounded bg-slate-100 text-slate-500 border border-slate-200">Transit</span>
+                                                            </template>
+                                                        </div>
+                                                    </div>
+                                                </template>
+                                                <div x-show="filteredInboundSplitSlots(row).length === 0" class="p-2.5 text-center text-[11px] text-slate-400">
+                                                    Kode rak/slot tidak ditemukan
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <div class="flex items-center gap-1 shrink-0">
+                                            <input type="number"
+                                                   step="1"
+                                                   min="1"
+                                                   x-model="row.qty"
+                                                   @input="onInboundSplitQtyInput(row)"
+                                                   placeholder="Qty"
+                                                   inputmode="numeric"
+                                                   class="w-20 px-2 py-1.5 text-xs font-mono font-bold text-center border border-slate-300 rounded-lg focus:ring-1 focus:ring-emerald-600 focus:outline-none text-slate-900 bg-white">
+                                            <button type="button"
+                                                    x-show="inboundSplits.length > 1"
+                                                    @click="removeInboundSplitRow(sIdx)"
+                                                    title="Hapus baris rak"
+                                                    class="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg cursor-pointer">
+                                                <i class="fa-solid fa-trash-can text-[11px]"></i>
+                                            </button>
+                                        </div>
+                                    </div>
+                                </template>
+                            </div>
+
+                            <p x-show="hasDuplicateInboundSplitSlots()"
+                               style="display: none;"
+                               class="text-[11px] font-semibold text-rose-600">
+                                <i class="fa-solid fa-circle-exclamation mr-1"></i>
+                                Terdapat kode slot tujuan yang sama pada lebih dari 1 baris. Pilih slot berbeda atau gabungkan jumlahnya.
+                            </p>
+
+                            <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                                <div class="flex items-center gap-1.5">
+                                    <button type="button"
+                                            @click="addInboundSplitRow()"
+                                            class="px-2.5 py-1 rounded-lg bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-[10px] font-bold transition cursor-pointer">
+                                        <i class="fa-solid fa-plus mr-1 text-[9px]"></i>Tambah Rak
+                                    </button>
+                                    <button type="button"
+                                            @click="distributeInboundEvenly()"
+                                            :disabled="!(parseInt(itemQty, 10) > 0) || validInboundSplitSlotCount() === 0"
+                                            class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
+                                        <i class="fa-solid fa-scale-balanced mr-1 text-[9px]"></i>Bagi Rata
+                                    </button>
+                                </div>
+                                <div class="flex items-center gap-1.5 text-[11px]">
+                                    <span class="font-bold"
+                                          :class="isInboundSplitMatched() ? 'text-emerald-700' : 'text-amber-800'"
+                                          x-text="'Terbagi: ' + inboundSplitTotal() + ' / ' + (parseInt(itemQty, 10) || 0) + ' ' + (selectedComp.uom || 'PCS')"></span>
+                                    <button type="button"
+                                            x-show="inboundSplitTotal() > 0 && inboundSplitTotal() !== (parseInt(itemQty, 10) || 0)"
+                                            @click="syncItemQtyFromInboundSplit()"
+                                            class="px-2 py-0.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-[10px] font-bold transition cursor-pointer"
+                                            x-text="'Samakan Qty -> ' + inboundSplitTotal()"></button>
                                 </div>
                             </div>
                         </div>
@@ -387,7 +604,7 @@
                         <input type="number" 
                                step="1" 
                                :min="isZeroStockRelocation() ? 0 : 1"
-                               :max="isStockLimited() && selectedComp ? availableStockAtOrigin() : null"
+                               :max="isStockLimited() && selectedComp ? maxQtyForInput() : null"
                                :readonly="txType === 'transfer' && fullRelocation"
                                placeholder="0"
                                x-model="itemQty" 
@@ -396,15 +613,15 @@
                                class="w-full px-3 py-2 text-sm font-semibold text-center border border-slate-300 rounded-xl focus:ring-1 focus:ring-slate-900 focus:outline-none text-slate-900 read-only:bg-blue-50/70 read-only:text-blue-950">
                         <button type="button" 
                                 @click="stepQty(1)"
-                                :disabled="(txType === 'transfer' && fullRelocation) || (isStockLimited() && selectedComp && (parseInt(itemQty, 10) || 0) >= availableStockAtOrigin())"
+                                :disabled="(txType === 'transfer' && fullRelocation) || (isStockLimited() && selectedComp && (parseInt(itemQty, 10) || 0) >= maxQtyForInput())"
                                 class="w-10 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm flex items-center justify-center border border-slate-200 transition active:scale-95 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
                             +
                         </button>
                         <button type="button"
                                 x-show="isStockLimited() && selectedComp"
                                 @click="setMaxQty()"
-                                :disabled="!selectedComp || availableStockAtOrigin() <= 0"
-                                title="Isi otomatis sesuai stok maksimal yang tersedia di rak asal"
+                                :disabled="!selectedComp || maxQtyForInput() <= 0"
+                                :title="(txType === 'outbound' && outboundSplitMode) ? 'Isi otomatis sesuai total stok seluruh rak' : 'Isi otomatis sesuai stok maksimal yang tersedia di rak asal'"
                                 class="px-3 h-9 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 font-extrabold text-xs transition shrink-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
                             Max
                         </button>
@@ -415,7 +632,7 @@
                         <i class="fa-solid fa-circle-info mr-1 text-blue-600"></i>
                         <strong>Mode Relokasi Alamat Rak (Stok 0):</strong> Alamat penyimpanan komponen akan dipindahkan ke slot tujuan tanpa mengubah saldo stok.
                     </p>
-                    <p x-show="isStockLimited() && selectedComp && availableStockAtOrigin() <= 0 && !isZeroStockRelocation()"
+                    <p x-show="isStockLimited() && selectedComp && maxQtyForInput() <= 0 && !isZeroStockRelocation()"
                        style="display: none;"
                        class="mt-1.5 text-[11px] font-semibold text-rose-600">
                         Stok di rak asal kosong (0). Pilih rak lain yang memiliki stok, centang "Pindah Rak Sepenuhnya" (khusus Transfer) untuk relokasi alamat, atau lakukan Barang Masuk terlebih dahulu.
@@ -490,21 +707,25 @@
                 </div>
 
                 <!-- HIDDEN INPUTS FOR FORM SUBMISSION -->
-                <!-- Scenario A: Single Item Instant Mode -->
+                <!-- Scenario A: Single Component Mode (1 slot atau Multi-Slot Lintas Rak) -->
                 <template x-if="items.length === 0 && selectedComp">
                     <div>
-                        <input type="hidden" name="items[0][component_id]" :value="selectedComp.id">
-                        <input type="hidden" name="items[0][quantity]" :value="itemQty">
-                        <input type="hidden" name="items[0][from_location_id]" :value="(txType === 'inbound') ? '' : (fromLocId || '')">
-                        <input type="hidden" name="items[0][from_shelf_level]" :value="(txType === 'inbound') ? '' : (fromShelfLevel || '')">
-                        <input type="hidden" name="items[0][from_slot_number]" :value="(txType === 'inbound') ? '' : (fromSlotNumber || '')">
-                        <input type="hidden" name="items[0][from_specific_code]" :value="(txType === 'inbound') ? '' : (fromSpecificCode || '')">
-                        <input type="hidden" name="items[0][to_location_id]" :value="(txType === 'outbound') ? '' : (toLocId || '')">
-                        <input type="hidden" name="items[0][to_shelf_level]" :value="(txType === 'outbound') ? '' : (toShelfLevel || '')">
-                        <input type="hidden" name="items[0][to_slot_number]" :value="(txType === 'outbound') ? '' : (toSlotNumber || '')">
-                        <input type="hidden" name="items[0][to_specific_code]" :value="(txType === 'outbound') ? '' : (toSpecificCode || '')">
-                        <input type="hidden" name="items[0][full_relocation]" :value="(txType === 'transfer' && fullRelocation) ? 1 : 0">
-                        <input type="hidden" name="items[0][allow_merge_slot]" :value="(txType === 'transfer' && allowMergeSlot) ? 1 : 0">
+                        <template x-for="(row, rIdx) in singleComponentSubmissionRows()" :key="'single-' + rIdx">
+                            <div>
+                                <input type="hidden" :name="'items[' + rIdx + '][component_id]'" :value="row.component_id">
+                                <input type="hidden" :name="'items[' + rIdx + '][quantity]'" :value="row.quantity">
+                                <input type="hidden" :name="'items[' + rIdx + '][from_location_id]'" :value="row.from_location_id || ''">
+                                <input type="hidden" :name="'items[' + rIdx + '][from_shelf_level]'" :value="row.from_shelf_level || ''">
+                                <input type="hidden" :name="'items[' + rIdx + '][from_slot_number]'" :value="row.from_slot_number || ''">
+                                <input type="hidden" :name="'items[' + rIdx + '][from_specific_code]'" :value="row.from_specific_code || ''">
+                                <input type="hidden" :name="'items[' + rIdx + '][to_location_id]'" :value="row.to_location_id || ''">
+                                <input type="hidden" :name="'items[' + rIdx + '][to_shelf_level]'" :value="row.to_shelf_level || ''">
+                                <input type="hidden" :name="'items[' + rIdx + '][to_slot_number]'" :value="row.to_slot_number || ''">
+                                <input type="hidden" :name="'items[' + rIdx + '][to_specific_code]'" :value="row.to_specific_code || ''">
+                                <input type="hidden" :name="'items[' + rIdx + '][full_relocation]'" :value="row.full_relocation ? 1 : 0">
+                                <input type="hidden" :name="'items[' + rIdx + '][allow_merge_slot]'" :value="row.allow_merge_slot ? 1 : 0">
+                            </div>
+                        </template>
                     </div>
                 </template>
 
@@ -578,12 +799,27 @@
                                     <span class="text-slate-500">Komponen</span>
                                     <span class="font-bold text-slate-900 text-right" x-text="selectedComp.part_number + ' — ' + selectedComp.name"></span>
                                 </div>
-                                <div class="flex items-center justify-between gap-2">
-                                    <span class="text-slate-500">Lokasi Rak</span>
-                                    <span class="font-mono font-bold text-slate-900 text-right" x-text="currentRouteLabel()"></span>
-                                </div>
+                                <template x-if="singleComponentSubmissionRows().length <= 1">
+                                    <div class="flex items-center justify-between gap-2">
+                                        <span class="text-slate-500">Lokasi Rak</span>
+                                        <span class="font-mono font-bold text-slate-900 text-right" x-text="currentRouteLabel()"></span>
+                                    </div>
+                                </template>
+                                <template x-if="singleComponentSubmissionRows().length > 1">
+                                    <div class="space-y-1">
+                                        <span class="text-slate-500 block" x-text="'Rincian Multi-Rak (' + singleComponentSubmissionRows().length + ' Slot):'"></span>
+                                        <div class="space-y-1 pl-1">
+                                            <template x-for="(sRow, sIdx) in singleComponentSubmissionRows()" :key="'cfm-slot-' + sIdx">
+                                                <div class="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-white border border-slate-200 text-[11px]">
+                                                    <span class="font-mono font-bold text-slate-800" x-text="sRow.route_label"></span>
+                                                    <span class="font-mono font-bold text-slate-900" x-text="sRow.quantity + ' ' + (selectedComp.uom || 'PCS')"></span>
+                                                </div>
+                                            </template>
+                                        </div>
+                                    </div>
+                                </template>
                                 <div class="flex items-center justify-between">
-                                    <span class="text-slate-500">Jumlah</span>
+                                    <span class="text-slate-500">Total Jumlah</span>
                                     <span class="font-mono font-bold text-slate-900" x-text="itemQty + ' ' + (selectedComp.uom || 'PCS')"></span>
                                 </div>
                                 <template x-if="txType === 'transfer'">
@@ -649,6 +885,12 @@
                 toSlotOpen: false,
                 fullRelocation: '{{ $defaultType }}' === 'transfer',
                 allowMergeSlot: false,
+                outboundSplitMode: false,
+                outboundAllocations: [],
+                outboundAllocManual: false,
+                inboundSplitMode: false,
+                inboundSplits: [],
+                inboundSplitSeq: 1,
                 items: [],
                 errorMessage: null,
                 scannerActive: false,
@@ -928,7 +1170,390 @@
                     return Math.max(0, base - stagedQty);
                 },
 
+                stagedQtyForSlot(compId, slotCode) {
+                    return this.items
+                        .filter(it => Number(it.component_id) === Number(compId)
+                            && String(it.from_specific_code || '').toLowerCase() === String(slotCode || '').toLowerCase())
+                        .reduce((sum, it) => sum + (Number(it.quantity) || 0), 0);
+                },
+
+                stockedSlotsForSelected() {
+                    if (!this.selectedComp || !this.selectedComp.slot_stocks) return [];
+                    const defCode = (this.selectedComp.default_slot_code || '').toLowerCase();
+                    const entries = Object.entries(this.selectedComp.slot_stocks || {});
+                    const result = [];
+
+                    for (const [code, rawQty] of entries) {
+                        const base = Math.max(0, Math.floor(Number(rawQty || 0)));
+                        const staged = this.stagedQtyForSlot(this.selectedComp.id, code);
+                        const available = Math.max(0, base - staged);
+                        if (available <= 0) continue;
+
+                        const slotObj = this.findSlotByCode(code);
+                        result.push({
+                            code,
+                            location_id: slotObj ? String(slotObj.location_id) : '',
+                            shelf_level: slotObj ? (slotObj.shelf_level || '') : '',
+                            slot_number: slotObj ? (slotObj.slot_number || '') : '',
+                            available,
+                            is_default: defCode !== '' && code.toLowerCase() === defCode,
+                        });
+                    }
+
+                    // Prioritas kuras: slot cadangan (!is_default) dari stok paling sedikit dulu -> slot utama paling akhir
+                    result.sort((a, b) => {
+                        if (a.is_default !== b.is_default) return a.is_default ? 1 : -1;
+                        if (a.available !== b.available) return a.available - b.available;
+                        return a.code.localeCompare(b.code, undefined, { numeric: true, sensitivity: 'base' });
+                    });
+
+                    return result;
+                },
+
+                totalAvailableStockForSelected() {
+                    if (!this.selectedComp) return 0;
+                    const slots = this.stockedSlotsForSelected();
+                    if (slots.length > 0) {
+                        return slots.reduce((sum, s) => sum + s.available, 0);
+                    }
+                    const stagedTotal = this.items
+                        .filter(it => Number(it.component_id) === Number(this.selectedComp.id))
+                        .reduce((sum, it) => sum + (Number(it.quantity) || 0), 0);
+                    return Math.max(0, Math.floor(Number(this.selectedComp.total_stock || 0)) - stagedTotal);
+                },
+
+                maxQtyForInput() {
+                    if (!this.selectedComp) return 0;
+                    if (this.txType === 'outbound') {
+                        return this.totalAvailableStockForSelected();
+                    }
+                    if (this.txType === 'transfer') {
+                        return this.availableStockAtOrigin();
+                    }
+                    return null;
+                },
+
+                resetMultiSlotState() {
+                    this.outboundSplitMode = false;
+                    this.outboundAllocations = [];
+                    this.outboundAllocManual = false;
+                    this.inboundSplitMode = false;
+                    this.inboundSplits = [];
+                },
+
+                enableOutboundSplitMode(targetQty = null) {
+                    if (!this.selectedComp || this.txType !== 'outbound') return;
+                    const slots = this.stockedSlotsForSelected();
+                    if (slots.length <= 1) return;
+                    this.outboundSplitMode = true;
+                    this.outboundAllocManual = false;
+                    this.outboundAllocations = slots.map(s => ({ ...s, qty: 0 }));
+                    const qtyToAlloc = targetQty !== null ? targetQty : (parseInt(this.itemQty, 10) || 0);
+                    this.autoAllocateOutbound(qtyToAlloc, true);
+                },
+
+                disableOutboundSplitMode() {
+                    this.outboundSplitMode = false;
+                    this.outboundAllocations = [];
+                    this.outboundAllocManual = false;
+                    const originMax = this.availableStockAtOrigin();
+                    if (this.itemQty && originMax !== null && Number(this.itemQty) > originMax) {
+                        this.itemQty = originMax > 0 ? originMax : '';
+                    }
+                },
+
+                autoAllocateOutbound(targetQty, force = false) {
+                    if (!this.outboundSplitMode) return;
+                    if (this.outboundAllocManual && !force) return;
+
+                    const freshSlots = this.stockedSlotsForSelected();
+                    let remaining = Math.max(0, Math.floor(Number(targetQty) || 0));
+                    this.outboundAllocations = freshSlots.map(s => {
+                        const take = Math.min(s.available, remaining);
+                        remaining -= take;
+                        return { ...s, qty: take };
+                    });
+                    this.outboundAllocManual = false;
+                },
+
+                onOutboundAllocInput(row) {
+                    let n = Math.floor(Number(row.qty));
+                    if (isNaN(n) || n < 0) n = 0;
+                    if (n > row.available) n = row.available;
+                    row.qty = n;
+                    this.outboundAllocManual = true;
+                },
+
+                outboundAllocatedTotal() {
+                    return this.outboundAllocations.reduce((sum, r) => sum + Math.max(0, parseInt(r.qty, 10) || 0), 0);
+                },
+
+                isOutboundAllocMatched() {
+                    const target = parseInt(this.itemQty, 10) || 0;
+                    return target > 0 && this.outboundAllocatedTotal() === target;
+                },
+
+                syncItemQtyFromOutboundAlloc() {
+                    const tot = this.outboundAllocatedTotal();
+                    if (tot > 0) {
+                        this.itemQty = tot;
+                    }
+                },
+
+                createInboundSplitRow(slot = null, qty = '') {
+                    return {
+                        uid: 'in-split-' + (this.inboundSplitSeq++),
+                        code: slot ? slot.code : '',
+                        location_id: slot ? String(slot.location_id) : '',
+                        shelf_level: slot ? (slot.shelf_level || '') : '',
+                        slot_number: slot ? (slot.slot_number || '') : '',
+                        query: slot ? slot.code : '',
+                        open: false,
+                        qty: qty,
+                    };
+                },
+
+                enableInboundSplitMode() {
+                    if (!this.selectedComp || this.txType !== 'inbound') return;
+                    this.inboundSplitMode = true;
+                    const rows = [];
+                    const seenCodes = new Set();
+
+                    const primarySlot = this.findSlotByCode(this.toSpecificCode)
+                        || this.resolveComponentSlot(this.selectedComp, 'destination');
+                    if (primarySlot) {
+                        const initialQty = (parseInt(this.itemQty, 10) > 0) ? parseInt(this.itemQty, 10) : '';
+                        rows.push(this.createInboundSplitRow(primarySlot, initialQty));
+                        seenCodes.add(primarySlot.code.toLowerCase());
+                    }
+
+                    // Sertakan slot lain tempat komponen ini sudah memiliki stok > 0
+                    for (const s of this.stockedSlotsForSelected()) {
+                        if (rows.length >= 4) break;
+                        if (seenCodes.has(s.code.toLowerCase())) continue;
+                        const slotObj = this.findSlotByCode(s.code);
+                        if (slotObj) {
+                            rows.push(this.createInboundSplitRow(slotObj, ''));
+                            seenCodes.add(slotObj.code.toLowerCase());
+                        }
+                    }
+
+                    while (rows.length < 2) {
+                        rows.push(this.createInboundSplitRow(null, ''));
+                    }
+
+                    this.inboundSplits = rows;
+                },
+
+                disableInboundSplitMode() {
+                    const firstValid = this.inboundSplits.find(r => r.code);
+                    if (firstValid) {
+                        const slot = this.findSlotByCode(firstValid.code);
+                        if (slot) this.selectToSlot(slot);
+                    }
+                    this.inboundSplitMode = false;
+                    this.inboundSplits = [];
+                },
+
+                addInboundSplitRow() {
+                    this.inboundSplits.push(this.createInboundSplitRow(null, ''));
+                },
+
+                removeInboundSplitRow(idx) {
+                    if (this.inboundSplits.length <= 1) return;
+                    this.inboundSplits.splice(idx, 1);
+                },
+
+                filteredInboundSplitSlots(row) {
+                    const rawQ = (row.query || '').trim();
+                    const isUnchanged = rawQ !== '' && row.code && rawQ.toLowerCase() === row.code.toLowerCase();
+                    const effectiveQ = isUnchanged ? '' : rawQ;
+                    const list = effectiveQ
+                        ? this.allSlots.filter(s => this.matchesSlotQuery(s.code, effectiveQ))
+                        : this.allSlots;
+                    return list.slice(0, 50);
+                },
+
+                selectInboundSplitSlot(row, slot) {
+                    row.code = slot.code;
+                    row.location_id = String(slot.location_id);
+                    row.shelf_level = slot.shelf_level || '';
+                    row.slot_number = slot.slot_number || '';
+                    row.query = slot.code;
+                    row.open = false;
+                },
+
+                closeInboundSplitDropdown(row) {
+                    row.open = false;
+                    row.query = row.code || '';
+                },
+
+                onInboundSplitSlotEnter(row) {
+                    const q = (row.query || '').trim();
+                    if (!q) {
+                        row.code = '';
+                        row.location_id = '';
+                        row.shelf_level = '';
+                        row.slot_number = '';
+                        row.open = false;
+                        return;
+                    }
+                    const exact = this.findSlotByCode(q);
+                    if (exact) {
+                        this.selectInboundSplitSlot(row, exact);
+                        return;
+                    }
+                    const matches = this.filteredInboundSplitSlots(row);
+                    if (matches.length > 0) {
+                        this.selectInboundSplitSlot(row, matches[0]);
+                    }
+                },
+
+                onInboundSplitQtyInput(row) {
+                    if (row.qty === '' || row.qty === null) return;
+                    let n = Math.floor(Number(row.qty));
+                    if (isNaN(n) || n < 1) {
+                        row.qty = '';
+                        return;
+                    }
+                    row.qty = n;
+                },
+
+                validInboundSplitSlotCount() {
+                    return this.inboundSplits.filter(r => r.location_id).length;
+                },
+
+                hasDuplicateInboundSplitSlots() {
+                    const seen = new Set();
+                    for (const r of this.inboundSplits) {
+                        if (!r.code) continue;
+                        const key = r.code.toLowerCase();
+                        if (seen.has(key)) return true;
+                        seen.add(key);
+                    }
+                    return false;
+                },
+
+                inboundSplitTotal() {
+                    return this.inboundSplits.reduce((sum, r) => sum + Math.max(0, parseInt(r.qty, 10) || 0), 0);
+                },
+
+                isInboundSplitMatched() {
+                    const target = parseInt(this.itemQty, 10) || 0;
+                    return target > 0 && this.inboundSplitTotal() === target;
+                },
+
+                syncItemQtyFromInboundSplit() {
+                    const tot = this.inboundSplitTotal();
+                    if (tot > 0) {
+                        this.itemQty = tot;
+                    }
+                },
+
+                distributeInboundEvenly() {
+                    const target = parseInt(this.itemQty, 10) || 0;
+                    const validRows = this.inboundSplits.filter(r => r.location_id);
+                    if (target <= 0 || validRows.length === 0) return;
+
+                    const base = Math.floor(target / validRows.length);
+                    let remainder = target % validRows.length;
+                    let idx = 0;
+                    for (const r of this.inboundSplits) {
+                        if (!r.location_id) {
+                            r.qty = '';
+                            continue;
+                        }
+                        const share = base + (idx < remainder ? 1 : 0);
+                        r.qty = share > 0 ? share : '';
+                        idx++;
+                    }
+                },
+
+                singleComponentSubmissionRows() {
+                    if (!this.selectedComp) return [];
+
+                    if (this.txType === 'outbound' && this.outboundSplitMode) {
+                        return this.outboundAllocations
+                            .filter(r => (parseInt(r.qty, 10) || 0) > 0)
+                            .map(r => ({
+                                component_id: this.selectedComp.id,
+                                part_number: this.selectedComp.part_number,
+                                name: this.selectedComp.name,
+                                uom: this.selectedComp.uom,
+                                image_url: this.selectedComp.image_url,
+                                quantity: Math.floor(Number(r.qty)),
+                                from_location_id: r.location_id || '',
+                                from_shelf_level: r.shelf_level || '',
+                                from_slot_number: r.slot_number || '',
+                                from_specific_code: r.code || '',
+                                to_location_id: '',
+                                to_shelf_level: '',
+                                to_slot_number: '',
+                                to_specific_code: '',
+                                route_label: (r.code || 'Otomatis') + ' -> Keluar',
+                                full_relocation: false,
+                                allow_merge_slot: false,
+                                is_wr_adhoc: !!this.selectedComp.is_wr_adhoc,
+                            }));
+                    }
+
+                    if (this.txType === 'inbound' && this.inboundSplitMode) {
+                        return this.inboundSplits
+                            .filter(r => r.location_id && (parseInt(r.qty, 10) || 0) > 0)
+                            .map(r => ({
+                                component_id: this.selectedComp.id,
+                                part_number: this.selectedComp.part_number,
+                                name: this.selectedComp.name,
+                                uom: this.selectedComp.uom,
+                                image_url: this.selectedComp.image_url,
+                                quantity: Math.floor(Number(r.qty)),
+                                from_location_id: '',
+                                from_shelf_level: '',
+                                from_slot_number: '',
+                                from_specific_code: '',
+                                to_location_id: r.location_id || '',
+                                to_shelf_level: r.shelf_level || '',
+                                to_slot_number: r.slot_number || '',
+                                to_specific_code: r.code || '',
+                                route_label: 'Masuk -> ' + (r.code || 'Otomatis'),
+                                full_relocation: false,
+                                allow_merge_slot: false,
+                                is_wr_adhoc: !!this.selectedComp.is_wr_adhoc,
+                            }));
+                    }
+
+                    const zeroReloc = this.isZeroStockRelocation();
+                    return [{
+                        component_id: this.selectedComp.id,
+                        part_number: this.selectedComp.part_number,
+                        name: this.selectedComp.name,
+                        uom: this.selectedComp.uom,
+                        image_url: this.selectedComp.image_url,
+                        quantity: zeroReloc ? 0 : Math.floor(Number(this.itemQty || 0)),
+                        from_location_id: (this.txType === 'inbound') ? '' : (this.fromLocId || ''),
+                        from_shelf_level: (this.txType === 'inbound') ? '' : (this.fromShelfLevel || ''),
+                        from_slot_number: (this.txType === 'inbound') ? '' : (this.fromSlotNumber || ''),
+                        from_specific_code: (this.txType === 'inbound') ? '' : (this.fromSpecificCode || ''),
+                        to_location_id: (this.txType === 'outbound') ? '' : (this.toLocId || ''),
+                        to_shelf_level: (this.txType === 'outbound') ? '' : (this.toShelfLevel || ''),
+                        to_slot_number: (this.txType === 'outbound') ? '' : (this.toSlotNumber || ''),
+                        to_specific_code: (this.txType === 'outbound') ? '' : (this.toSpecificCode || ''),
+                        route_label: this.currentRouteLabel(),
+                        full_relocation: (this.txType === 'transfer' && this.fullRelocation),
+                        allow_merge_slot: (this.txType === 'transfer' && this.allowMergeSlot),
+                        is_wr_adhoc: !!this.selectedComp.is_wr_adhoc,
+                    }];
+                },
+
                 setMaxQty() {
+                    if (this.txType === 'outbound' && this.outboundSplitMode) {
+                        const totalMax = this.totalAvailableStockForSelected();
+                        if (totalMax > 0) {
+                            this.itemQty = totalMax;
+                            this.autoAllocateOutbound(totalMax, true);
+                        }
+                        return;
+                    }
                     const max = this.availableStockAtOrigin();
                     if (max !== null && max > 0) {
                         this.itemQty = max;
@@ -948,8 +1573,8 @@
                 onFromLocationChange() {
                     if (this.txType === 'transfer' && this.fullRelocation) {
                         this.setMaxQty();
-                    } else if (this.isStockLimited() && this.itemQty) {
-                        const max = this.availableStockAtOrigin();
+                    } else if (this.isStockLimited() && !this.outboundSplitMode && this.itemQty) {
+                        const max = this.maxQtyForInput();
                         if (max !== null && Number(this.itemQty) > max) {
                             this.itemQty = max > 0 ? max : '';
                         }
@@ -961,15 +1586,29 @@
                         let n = Math.floor(Number(this.itemQty));
                         if (isNaN(n) || n < 1) {
                             this.itemQty = '';
+                            if (this.outboundSplitMode) {
+                                this.autoAllocateOutbound(0, true);
+                            }
                             return;
                         }
                         if (this.isStockLimited() && this.selectedComp) {
-                            const max = this.availableStockAtOrigin();
+                            const max = this.maxQtyForInput();
                             if (max !== null && n > max) {
                                 n = max > 0 ? max : '';
                             }
                         }
                         this.itemQty = n;
+
+                        if (this.txType === 'outbound' && this.selectedComp && n > 0) {
+                            const originAvail = this.availableStockAtOrigin();
+                            if (!this.outboundSplitMode && this.stockedSlotsForSelected().length > 1 && n > originAvail) {
+                                this.enableOutboundSplitMode(n);
+                            } else if (this.outboundSplitMode) {
+                                this.autoAllocateOutbound(n, true);
+                            }
+                        }
+                    } else if (this.outboundSplitMode) {
+                        this.autoAllocateOutbound(0, true);
                     }
                 },
 
@@ -978,12 +1617,20 @@
                     const current = parseInt(this.itemQty, 10) || 0;
                     let next = Math.max(1, current + delta);
                     if (this.isStockLimited() && this.selectedComp) {
-                        const max = this.availableStockAtOrigin();
+                        const max = this.maxQtyForInput();
                         if (max !== null) {
                             next = max > 0 ? Math.min(max, next) : '';
                         }
                     }
                     this.itemQty = next;
+                    if (this.txType === 'outbound' && this.selectedComp && next > 0) {
+                        const originAvail = this.availableStockAtOrigin();
+                        if (!this.outboundSplitMode && this.stockedSlotsForSelected().length > 1 && next > originAvail) {
+                            this.enableOutboundSplitMode(next);
+                        } else if (this.outboundSplitMode) {
+                            this.autoAllocateOutbound(next, true);
+                        }
+                    }
                 },
 
                 setTxType(type) {
@@ -991,6 +1638,7 @@
                     this.fullRelocation = (type === 'transfer');
                     this.allowMergeSlot = false;
                     this.errorMessage = null;
+                    this.resetMultiSlotState();
 
                     if (this.isAdhocBlockedForCurrentTab()) {
                         const notices = [];
@@ -1039,6 +1687,7 @@
                     this.itemQty = '';
                     this.fullRelocation = (this.txType === 'transfer');
                     this.allowMergeSlot = false;
+                    this.resetMultiSlotState();
 
                     if (this.txType === 'inbound') {
                         this.clearFromSlot();
@@ -1068,6 +1717,7 @@
                     this.selectedComp = null;
                     this.searchQuery = '';
                     this.dropdownOpen = false;
+                    this.resetMultiSlotState();
                     this.clearFromSlot();
                     this.clearToSlot();
                 },
@@ -1241,62 +1891,89 @@
                         });
                 },
 
-                addItemToTable() {
-                    if (!this.selectedComp) return;
+                validateSingleComponentSelection() {
+                    if (!this.selectedComp) {
+                        return 'Silakan scan atau pilih komponen terlebih dahulu!';
+                    }
                     if (this.isAdhocBlockedForCurrentTab() && this.selectedComp.is_wr_adhoc) {
-                        alert(`Komponen "${this.selectedComp.part_number}" adalah komponen sementara dari Work Request (Non-Master) dan tidak dapat diproses pada ${this.txTypeLabel()}.`);
-                        return;
+                        return `Komponen "${this.selectedComp.part_number}" adalah komponen sementara dari Work Request (Non-Master) dan tidak dapat diproses pada ${this.txTypeLabel()}.`;
                     }
                     const zeroReloc = this.isZeroStockRelocation();
                     if (!zeroReloc && (!this.itemQty || Number(this.itemQty) <= 0)) {
-                        alert('Jumlah quantity harus lebih besar dari 0');
-                        return;
+                        return 'Jumlah quantity harus minimal 1';
                     }
+
+                    if (this.txType === 'outbound' && this.outboundSplitMode) {
+                        const rows = this.singleComponentSubmissionRows();
+                        if (rows.length === 0) {
+                            return 'Isi minimal 1 rak pada rincian pengambilan lintas rak.';
+                        }
+                        for (const r of this.outboundAllocations) {
+                            const q = parseInt(r.qty, 10) || 0;
+                            if (q > r.available) {
+                                return `Jumlah ambil dari slot ${r.code} (${q}) melebihi stok tersedia (${r.available}).`;
+                            }
+                        }
+                        if (!this.isOutboundAllocMatched()) {
+                            return `Total rincian lintas rak (${this.outboundAllocatedTotal()}) belum sama dengan Qty diminta (${parseInt(this.itemQty, 10) || 0}). Sesuaikan angka atau klik "Hitung Ulang Otomatis".`;
+                        }
+                        return null;
+                    }
+
+                    if (this.txType === 'inbound' && this.inboundSplitMode) {
+                        if (this.hasDuplicateInboundSplitSlots()) {
+                            return 'Terdapat kode slot tujuan yang sama pada lebih dari 1 baris. Pilih slot berbeda atau gabungkan jumlahnya.';
+                        }
+                        for (const r of this.inboundSplits) {
+                            const q = parseInt(r.qty, 10) || 0;
+                            if (q > 0 && !r.location_id) {
+                                return 'Ada baris distribusi yang sudah diisi Qty namun slot rak tujuannya belum dipilih.';
+                            }
+                        }
+                        const rows = this.singleComponentSubmissionRows();
+                        if (rows.length === 0) {
+                            return 'Pilih minimal 1 rak tujuan dan isi jumlah barang masuknya.';
+                        }
+                        if (!this.isInboundSplitMatched()) {
+                            return `Total terbagi (${this.inboundSplitTotal()}) belum sama dengan Jumlah Barang Masuk (${parseInt(this.itemQty, 10) || 0}). Gunakan tombol "Bagi Rata" atau "Samakan Qty".`;
+                        }
+                        return null;
+                    }
+
                     if (this.isStockLimited() && !zeroReloc) {
                         const max = this.availableStockAtOrigin();
                         if (max <= 0 || Number(this.itemQty) > max) {
-                            alert('Jumlah melebihi stok tersedia di rak asal (' + max + ').');
-                            return;
+                            return 'Jumlah melebihi stok tersedia di rak asal (' + max + ').';
                         }
                     }
+
                     if (this.txType === 'transfer') {
                         if (!this.toLocId) {
-                            alert('Silakan pilih rak/slot tujuan untuk Transfer Rak.');
-                            return;
+                            return 'Silakan pilih rak/slot tujuan untuk Transfer Rak.';
                         }
                         if (this.isSameTransferSpot()) {
-                            alert('Rak/slot asal dan rak/slot tujuan tidak boleh sama.');
-                            return;
+                            return 'Rak/slot asal dan rak/slot tujuan tidak boleh sama.';
                         }
                         if (this.destinationOtherOccupants().length > 0 && !this.allowMergeSlot) {
-                            alert('Slot tujuan ' + this.toSpecificCode + ' sudah ditempati komponen lain. Centang "Gabungkan ke slot yang sama" atau pindahkan dulu penghuni slot tersebut ke HOLDING.');
-                            return;
+                            return 'Slot tujuan ' + this.toSpecificCode + ' sudah ditempati komponen lain. Centang "Gabungkan ke slot yang sama" atau pindahkan dulu penghuni slot tersebut ke HOLDING.';
                         }
                     }
 
-                    const fromLocIdVal = (this.txType === 'inbound') ? null : (this.fromLocId || null);
-                    const toLocIdVal = (this.txType === 'outbound') ? null : (this.toLocId || null);
+                    return null;
+                },
 
-                    this.items.push({
-                        component_id: this.selectedComp.id,
-                        part_number: this.selectedComp.part_number,
-                        name: this.selectedComp.name,
-                        uom: this.selectedComp.uom,
-                        image_url: this.selectedComp.image_url,
-                        quantity: zeroReloc ? 0 : Math.floor(this.itemQty),
-                        from_location_id: fromLocIdVal,
-                        from_shelf_level: (this.txType === 'inbound') ? '' : (this.fromShelfLevel || ''),
-                        from_slot_number: (this.txType === 'inbound') ? '' : (this.fromSlotNumber || ''),
-                        from_specific_code: (this.txType === 'inbound') ? '' : (this.fromSpecificCode || ''),
-                        to_location_id: toLocIdVal,
-                        to_shelf_level: (this.txType === 'outbound') ? '' : (this.toShelfLevel || ''),
-                        to_slot_number: (this.txType === 'outbound') ? '' : (this.toSlotNumber || ''),
-                        to_specific_code: (this.txType === 'outbound') ? '' : (this.toSpecificCode || ''),
-                        route_label: this.currentRouteLabel(),
-                        full_relocation: (this.txType === 'transfer' && this.fullRelocation),
-                        allow_merge_slot: (this.txType === 'transfer' && this.allowMergeSlot),
-                        is_wr_adhoc: !!this.selectedComp.is_wr_adhoc,
-                    });
+                addItemToTable() {
+                    if (!this.selectedComp) return;
+                    const err = this.validateSingleComponentSelection();
+                    if (err) {
+                        alert(err);
+                        return;
+                    }
+
+                    const rowsToStage = this.singleComponentSubmissionRows();
+                    for (const row of rowsToStage) {
+                        this.items.push(row);
+                    }
 
                     // Reset staging box for next item (pertahankan default centang khusus Transfer Rak)
                     this.clearSelection();
@@ -1321,43 +1998,13 @@
                             alert(`Terdapat komponen sementara Work Request (Non-Master) di daftar yang tidak dapat diproses pada ${this.txTypeLabel()}.`);
                             return false;
                         }
-                        if (this.items.length === 0 && this.selectedComp && this.selectedComp.is_wr_adhoc) {
-                            e.preventDefault();
-                            alert(`Komponen "${this.selectedComp.part_number}" adalah komponen sementara dari Work Request (Non-Master) dan tidak dapat diproses pada ${this.txTypeLabel()}.`);
-                            return false;
-                        }
                     }
                     if (this.items.length === 0 && this.selectedComp) {
-                        const zeroReloc = this.isZeroStockRelocation();
-                        if (!zeroReloc && (!this.itemQty || Number(this.itemQty) <= 0)) {
+                        const err = this.validateSingleComponentSelection();
+                        if (err) {
                             e.preventDefault();
-                            alert('Jumlah quantity harus minimal 1');
+                            alert(err);
                             return false;
-                        }
-                        if (this.isStockLimited() && !zeroReloc) {
-                            const max = this.availableStockAtOrigin();
-                            if (max <= 0 || Number(this.itemQty) > max) {
-                                e.preventDefault();
-                                alert('Jumlah melebihi stok tersedia di rak asal (' + max + ').');
-                                return false;
-                            }
-                        }
-                        if (this.txType === 'transfer') {
-                            if (!this.toLocId) {
-                                e.preventDefault();
-                                alert('Silakan pilih rak/slot tujuan untuk Transfer Rak.');
-                                return false;
-                            }
-                            if (this.isSameTransferSpot()) {
-                                e.preventDefault();
-                                alert('Rak/slot asal dan rak/slot tujuan tidak boleh sama.');
-                                return false;
-                            }
-                            if (this.destinationOtherOccupants().length > 0 && !this.allowMergeSlot) {
-                                e.preventDefault();
-                                alert('Slot tujuan ' + this.toSpecificCode + ' sudah ditempati komponen lain. Centang "Gabungkan ke slot yang sama" atau pindahkan dulu penghuni slot tersebut ke HOLDING.');
-                                return false;
-                            }
                         }
                     }
                     if (!this.confirmedSubmit) {

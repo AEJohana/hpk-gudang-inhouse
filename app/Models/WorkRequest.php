@@ -163,39 +163,216 @@ class WorkRequest extends Model
     }
 
     /**
-     * Check if user is authorized to approve as Ka. Pengaju
+     * Check if user holds departmental or global authority to decide Pengaju approval.
+     */
+    public function hasPengajuApprovalAuthority(?User $user = null): bool
+    {
+        $user = $user ?? auth()->user();
+        if (!$user) {
+            return false;
+        }
+
+        $isGlobal = $user->canAccessAllDepartments() || $user->hasRole('admin_gudang');
+        $userDept = strtolower(trim((string) $user->effective_department_name));
+        $pengajuDept = strtolower(trim((string) ($this->dept_pengaju ?? '')));
+        $cleanUser = preg_replace('/[^a-z0-9]/', '', $userDept);
+        $cleanPengaju = preg_replace('/[^a-z0-9]/', '', $pengajuDept);
+
+        $isMatchingDept = $isGlobal
+            || ($cleanUser !== '' && $cleanPengaju !== '' && (str_contains($cleanUser, $cleanPengaju) || str_contains($cleanPengaju, $cleanUser)));
+
+        $hasApprovalRight = $user->isSupervisor()
+            || $user->hasRole('admin_gudang')
+            || $user->hasRole('kepala')
+            || $user->can('work-request.approve')
+            || $user->hasRole('staff')
+            || $user->canAccessAllDepartments();
+
+        return $isMatchingDept && $hasApprovalRight;
+    }
+
+    /**
+     * Check if user holds departmental or global authority to decide Penerima approval.
+     */
+    public function hasPenerimaApprovalAuthority(?User $user = null): bool
+    {
+        $user = $user ?? auth()->user();
+        if (!$user) {
+            return false;
+        }
+
+        $isGlobal = $user->canAccessAllDepartments() || $user->hasRole('admin_gudang');
+        $userDept = strtolower(trim((string) $user->effective_department_name));
+        $penerimaDept = strtolower(trim((string) ($this->dept_penerima ?? '')));
+        $cleanUser = preg_replace('/[^a-z0-9]/', '', $userDept);
+        $cleanPenerima = preg_replace('/[^a-z0-9]/', '', $penerimaDept);
+
+        $isMatchingDept = $isGlobal
+            || ($cleanUser !== '' && $cleanPenerima !== '' && (str_contains($cleanUser, $cleanPenerima) || str_contains($cleanPenerima, $cleanUser)));
+
+        $hasApprovalRight = $user->isSupervisor()
+            || $user->hasRole('admin_gudang')
+            || $user->hasRole('kepala')
+            || $user->can('work-request.approve')
+            || $user->hasRole('staff')
+            || $user->canAccessAllDepartments();
+
+        return $isMatchingDept && $hasApprovalRight;
+    }
+
+    /**
+     * Single source of truth: cek apakah Ka. Penerima sudah memverifikasi (setuju / tolak)
+     * atau tiket sudah melewati fase pra-verifikasi (operator ditugaskan, produksi, cetak).
+     * Begitu bernilai true, akses perubahan approval Ka. Pengaju ditutup permanen.
+     */
+    public function hasPenerimaVerified(): bool
+    {
+        // 1. Ka. Penerima sudah menyetujui
+        if ($this->approval_penerima === 'Diterima') {
+            return true;
+        }
+
+        // 2. Ditolak oleh Ka. Penerima (bukan ditolak oleh Ka. Pengaju)
+        if ($this->approval_pengaju !== 'Ditolak' && $this->approval_penerima === 'Ditolak') {
+            return true;
+        }
+
+        // 3. Operator mesin pelaksana sudah ditugaskan
+        if (!empty(trim((string) ($this->assigned_operator_name ?? '')))) {
+            return true;
+        }
+
+        // 4. Sudah ada realisasi produksi atau penerimaan fisik (defense-in-depth data legacy)
+        if ((float) $this->quantity_produced > 0 || (float) $this->quantity_received > 0) {
+            return true;
+        }
+
+        // 5. Status tiket sudah di luar status pra-verifikasi
+        $cleanStatus = strtolower(trim(preg_replace('/^Parsial\s*>\s*/i', '', (string) ($this->status ?: ''))));
+        $allowedPreVerifyStatuses = ['', 'dalam antrian', 'submitted', 'draft', 'belum verifikasi', 'menunggu verifikasi'];
+        if ($this->approval_pengaju === 'Ditolak') {
+            $allowedPreVerifyStatuses = array_merge($allowedPreVerifyStatuses, ['cancelled', 'ditolak', 'rejected']);
+        }
+        if (!in_array($cleanStatus, $allowedPreVerifyStatuses, true)) {
+            return true;
+        }
+
+        // 6. Sudah ada log verifikasi Penerima, pengerjaan produksi/MH, defect, atau cetak
+        $blockingActionTypes = ['process', 'partial', 'pickup', 'drop', 'final_pickup', 'final_receive', 'printed', 'defect'];
+        if ($this->relationLoaded('logs')) {
+            $hasBlockingLog = $this->logs->contains(function ($log) use ($blockingActionTypes) {
+                if (in_array($log->action_type, $blockingActionTypes, true)) {
+                    return true;
+                }
+                $label = strtolower((string) ($log->status_label ?? ''));
+                return in_array($log->action_type, ['approval', 'reject'], true) && str_contains($label, 'penerima');
+            });
+            if ($hasBlockingLog) {
+                return true;
+            }
+        } elseif ($this->exists) {
+            $hasBlockingLog = $this->logs()
+                ->where(function ($q) use ($blockingActionTypes) {
+                    $q->whereIn('action_type', $blockingActionTypes)
+                      ->orWhere(function ($q2) {
+                          $q2->whereIn('action_type', ['approval', 'reject'])
+                             ->whereRaw('LOWER(status_label) LIKE ?', ['%penerima%']);
+                      });
+                })
+                ->exists();
+            if ($hasBlockingLog) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Check if user is authorized to approve as Ka. Pengaju (initial approval from Menunggu).
      */
     public function canUserApprovePengaju(?User $user = null): bool
     {
         $user = $user ?? auth()->user();
-        if (!$user) return false;
-        if ($this->approval_pengaju !== 'Menunggu') return false;
+        if (!$user || $this->is_final) {
+            return false;
+        }
+        if ($this->approval_pengaju !== 'Menunggu') {
+            return false;
+        }
 
-        $userDept = strtolower(trim($user->effective_department_name));
-        $pengajuDept = strtolower(trim($this->dept_pengaju ?? ''));
-        $cleanUser = preg_replace('/[^a-z0-9]/', '', $userDept);
-        $cleanPengaju = preg_replace('/[^a-z0-9]/', '', $pengajuDept);
-
-        $isMatchingDept = $user->canAccessAllDepartments() || $user->hasRole('admin_gudang') || str_contains($cleanUser, $cleanPengaju) || str_contains($cleanPengaju, $cleanUser);
-        return $isMatchingDept && ($user->isSupervisor() || $user->hasRole('admin_gudang') || $user->can('work-request.approve') || $user->hasRole('staff') || $user->canAccessAllDepartments());
+        return $this->hasPengajuApprovalAuthority($user);
     }
 
     /**
-     * Check if user is authorized to approve & assign operator as Ka. Penerima
+     * Check if user is authorized to set or toggle Ka. Pengaju approval (Diterima <-> Ditolak / Menunggu).
+     * Terbuka selama Ka. Penerima belum memverifikasi tiket; ditutup permanen setelah diverifikasi Penerima.
+     */
+    public function canUserChangePengajuApproval(?User $user = null): bool
+    {
+        $user = $user ?? auth()->user();
+        if (!$user) {
+            return false;
+        }
+        if ($this->hasPenerimaVerified()) {
+            return false;
+        }
+
+        return $this->hasPengajuApprovalAuthority($user);
+    }
+
+    /**
+     * Check if user is authorized to approve & assign operator as Ka. Penerima.
      */
     public function canUserApprovePenerima(?User $user = null): bool
     {
         $user = $user ?? auth()->user();
-        if (!$user) return false;
-        if ($this->approval_pengaju !== 'Diterima' || $this->approval_penerima !== 'Menunggu') return false;
+        if (!$user || $this->is_final) {
+            return false;
+        }
+        if ($this->approval_pengaju !== 'Diterima' || $this->approval_penerima !== 'Menunggu') {
+            return false;
+        }
+        if ($this->hasPenerimaVerified()) {
+            return false;
+        }
 
-        $userDept = strtolower(trim($user->effective_department_name));
-        $penerimaDept = strtolower(trim($this->dept_penerima ?? ''));
-        $cleanUser = preg_replace('/[^a-z0-9]/', '', $userDept);
-        $cleanPenerima = preg_replace('/[^a-z0-9]/', '', $penerimaDept);
+        return $this->hasPenerimaApprovalAuthority($user);
+    }
 
-        $isMatchingDept = $user->canAccessAllDepartments() || $user->hasRole('admin_gudang') || str_contains($cleanUser, $cleanPenerima) || str_contains($cleanPenerima, $cleanUser);
-        return $isMatchingDept && ($user->isSupervisor() || $user->hasRole('admin_gudang') || $user->can('work-request.approve') || $user->hasRole('staff') || $user->canAccessAllDepartments());
+    /**
+     * Check if user is authorized to reject as Ka. Pengaju (before Penerima verifies).
+     */
+    public function canUserRejectAsPengaju(?User $user = null): bool
+    {
+        $user = $user ?? auth()->user();
+        if (!$user || $this->hasPenerimaVerified()) {
+            return false;
+        }
+        if ($this->approval_pengaju === 'Ditolak') {
+            return false;
+        }
+
+        return $this->hasPengajuApprovalAuthority($user);
+    }
+
+    /**
+     * Check if user is authorized to reject as Ka. Penerima.
+     */
+    public function canUserRejectAsPenerima(?User $user = null): bool
+    {
+        $user = $user ?? auth()->user();
+        if (!$user || $this->is_final) {
+            return false;
+        }
+        if ($this->approval_pengaju !== 'Diterima' || $this->approval_penerima !== 'Menunggu') {
+            return false;
+        }
+        if ($this->hasPenerimaVerified()) {
+            return false;
+        }
+
+        return $this->hasPenerimaApprovalAuthority($user);
     }
 
     /**
@@ -307,17 +484,48 @@ class WorkRequest extends Model
 
     public function getApprovalPengajuLogAttribute(): ?WorkRequestLog
     {
-        return $this->logs->first(function ($l) {
-            return $l->status_label === 'Disetujui Ka. Pengaju' || 
-                   ($l->action_type === 'approval' && stripos($l->status_label, 'Pengaju') !== false);
+        if ($this->approval_pengaju === 'Menunggu') {
+            return null;
+        }
+
+        $logs = $this->logs->sortByDesc('id');
+
+        if ($this->approval_pengaju === 'Ditolak') {
+            return $logs->first(function ($l) {
+                $label = (string) ($l->status_label ?? '');
+                return $label === 'Ditolak Ka. Pengaju'
+                    || ($l->action_type === 'reject' && (stripos($label, 'Pengaju') !== false || $label === 'Ditolak / Batal'))
+                    || ($l->action_type === 'approval' && stripos($label, 'Pengaju') !== false && stripos($label, 'Ditolak') !== false);
+            });
+        }
+
+        return $logs->first(function ($l) {
+            $label = (string) ($l->status_label ?? '');
+            return $label === 'Disetujui Ka. Pengaju'
+                || ($l->action_type === 'approval' && stripos($label, 'Pengaju') !== false && stripos($label, 'Ditarik') === false && stripos($label, 'Ditolak') === false);
         });
     }
 
     public function getApprovalPenerimaLogAttribute(): ?WorkRequestLog
     {
-        return $this->logs->first(function ($l) {
-            return $l->status_label === 'Disetujui Ka. Penerima' || 
-                   ($l->action_type === 'approval' && stripos($l->status_label, 'Penerima') !== false);
+        if ($this->approval_penerima === 'Menunggu') {
+            return null;
+        }
+
+        $logs = $this->logs->sortByDesc('id');
+
+        if ($this->approval_penerima === 'Ditolak' && $this->approval_pengaju !== 'Ditolak') {
+            return $logs->first(function ($l) {
+                $label = (string) ($l->status_label ?? '');
+                return $label === 'Ditolak Ka. Penerima'
+                    || ($l->action_type === 'reject' && (stripos($label, 'Penerima') !== false || $label === 'Ditolak / Batal'));
+            });
+        }
+
+        return $logs->first(function ($l) {
+            $label = (string) ($l->status_label ?? '');
+            return $label === 'Disetujui Ka. Penerima'
+                || ($l->action_type === 'approval' && stripos($label, 'Penerima') !== false);
         });
     }
 
@@ -966,16 +1174,16 @@ class WorkRequest extends Model
         $isPartial = (stripos($st, 'Parsial') !== false);
         $clean = trim(preg_replace('/^Parsial\s*>\s*/i', '', $st));
 
+        if ($this->approval_pengaju === 'Ditolak' || $this->approval_penerima === 'Ditolak' || $clean === 'cancelled') {
+            return ['label' => 'Ditolak / Batal', 'class' => 'bg-rose-100 text-rose-800 border-slate-200/80 font-bold'];
+        }
+
         if ($this->approval_pengaju === 'Menunggu') {
             return ['label' => 'Menunggu Ka. Pengaju', 'class' => 'bg-amber-100 text-amber-900 border-slate-200/80 font-bold'];
         }
 
         if ($this->approval_penerima === 'Menunggu') {
             return ['label' => 'Menunggu Ka. Penerima', 'class' => 'bg-amber-100 text-amber-900 border-slate-200/80 font-bold'];
-        }
-
-        if ($this->approval_pengaju === 'Ditolak' || $this->approval_penerima === 'Ditolak' || $clean === 'cancelled') {
-            return ['label' => 'Ditolak / Batal', 'class' => 'bg-rose-100 text-rose-800 border-slate-200/80 font-bold'];
         }
 
         if (in_array(strtolower($clean), ['dalam antrian', 'submitted', 'belum verifikasi'])) {

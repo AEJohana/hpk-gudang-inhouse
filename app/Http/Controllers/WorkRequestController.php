@@ -18,6 +18,7 @@ use App\Services\ActivityLogger;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 class WorkRequestController extends Controller
@@ -33,6 +34,15 @@ class WorkRequestController extends Controller
         $partSegment = $isNewPart ? 'Baru' : preg_replace('/[^a-zA-Z0-9_-]/', '', $partNumber);
 
         return "WR/{$deptLabel}/{$datePrefix}/{$dailySeq}/{$partSegment}/{$componentDailySeq}";
+    }
+
+    /**
+     * Menaikkan versi cache statistik KPI WRI secara instan tanpa menghapus cache modul lain.
+     */
+    public static function bumpStatsCacheVersion(): void
+    {
+        $current = (int) Cache::get('wr_stats_version', 1);
+        Cache::put('wr_stats_version', $current + 1, 86400);
     }
 
     /**
@@ -177,7 +187,8 @@ class WorkRequestController extends Controller
             $baseStatQuery->forUser($user);
         }
 
-        $statsCacheKey = 'wr_stats_' . ($user->canAccessAllDepartments() ? 'all' : 'dept_' . ($user->department_id ?? 'user_' . $user->id));
+        $statsVersion = (int) Cache::get('wr_stats_version', 1);
+        $statsCacheKey = "wr_stats_v{$statsVersion}_" . ($user->canAccessAllDepartments() ? 'all' : 'dept_' . ($user->department_id ?? 'user_' . $user->id));
         $statsRow = Cache::remember($statsCacheKey, 15, function () use ($baseStatQuery) {
             return (clone $baseStatQuery)->selectRaw("
                 COUNT(*) as total_count,
@@ -267,15 +278,23 @@ class WorkRequestController extends Controller
                 $appPengajuLog = $targetWr->approval_pengaju_log;
                 $appPenerimaLog = $targetWr->approval_penerima_log;
                 $approvalPengajuStatus = $targetWr->approval_pengaju ?: 'Menunggu';
-                $approvalPengajuBy = $appPengajuLog?->operator_name ?? ($targetWr->approval_pengaju === 'Diterima' ? ($targetWr->requestedBy?->name ?? 'Ka. ' . ($targetWr->dept_pengaju ?: 'Pengaju')) : 'Menunggu');
-                $approvalPengajuAt = $appPengajuLog?->created_at?->format('d/m/Y H:i') ?? ($targetWr->approval_pengaju === 'Diterima' ? $targetWr->created_at->format('d/m/Y H:i') : '-');
+                if ($approvalPengajuStatus === 'Menunggu') {
+                    $approvalPengajuBy = 'Menunggu';
+                    $approvalPengajuAt = '-';
+                } elseif ($approvalPengajuStatus === 'Ditolak') {
+                    $approvalPengajuBy = $appPengajuLog?->operator_name ?? ('Ka. ' . ($targetWr->dept_pengaju ?: 'Pengaju'));
+                    $approvalPengajuAt = $appPengajuLog?->created_at?->format('d/m/Y H:i') ?? '-';
+                } else {
+                    $approvalPengajuBy = $appPengajuLog?->operator_name ?? ($targetWr->requestedBy?->name ?? 'Ka. ' . ($targetWr->dept_pengaju ?: 'Pengaju'));
+                    $approvalPengajuAt = $appPengajuLog?->created_at?->format('d/m/Y H:i') ?? $targetWr->created_at->format('d/m/Y H:i');
+                }
                 if ($targetWr->approval_pengaju === 'Ditolak') {
                     $approvalPenerimaStatus = 'Ditolak';
                     $approvalPenerimaBy = '-';
                     $approvalPenerimaAt = '-';
                 } else {
                     $approvalPenerimaStatus = $targetWr->approval_penerima ?: 'Menunggu';
-                    $approvalPenerimaBy = $appPenerimaLog?->operator_name ?? ($targetWr->approval_penerima === 'Diterima' ? 'Ka. ' . ($targetWr->dept_penerima ?: 'Mesin') : 'Menunggu');
+                    $approvalPenerimaBy = $appPenerimaLog?->operator_name ?? ($targetWr->approval_penerima === 'Diterima' ? 'Ka. ' . ($targetWr->dept_penerima ?: 'Mesin') : ($targetWr->approval_penerima === 'Ditolak' ? 'Ka. ' . ($targetWr->dept_penerima ?: 'Mesin') : 'Menunggu'));
                     $approvalPenerimaAt = $appPenerimaLog?->created_at?->format('d/m/Y H:i') ?? '-';
                 }
 
@@ -689,6 +708,8 @@ class WorkRequestController extends Controller
                 ['wri_number' => $workRequest->wri_number, 'part_number' => $component->part_number, 'quantity' => $validated['quantity_requested']]
             );
 
+            self::bumpStatsCacheVersion();
+
             return redirect()->route('work-requests.index', ['open_detail' => $workRequest->id])
                 ->with('success', "Work Request {$workRequest->wri_number} berhasil diterbitkan!")
                 ->with('milestone', [
@@ -732,12 +753,24 @@ class WorkRequestController extends Controller
         $user = auth()->user();
         $nextStatus = $workRequest->getNextStatusLabel($user);
         $canApprovePengaju = $workRequest->canUserApprovePengaju($user);
+        $canChangePengajuApproval = $workRequest->canUserChangePengajuApproval($user);
+        $hasPenerimaVerified = $workRequest->hasPenerimaVerified();
         $canApprovePenerima = $workRequest->canUserApprovePenerima($user);
         $canProcess = $workRequest->canUserProcessAction($user, $nextStatus);
         $locations = Location::orderBy('zone_code')->orderBy('rack_number')->get();
         $isWrScanRequired = \App\Models\Setting::isWrScanRequired();
 
-        return view('work_requests.show', compact('workRequest', 'locations', 'nextStatus', 'canApprovePengaju', 'canApprovePenerima', 'canProcess', 'isWrScanRequired'));
+        return view('work_requests.show', compact(
+            'workRequest',
+            'locations',
+            'nextStatus',
+            'canApprovePengaju',
+            'canChangePengajuApproval',
+            'hasPenerimaVerified',
+            'canApprovePenerima',
+            'canProcess',
+            'isWrScanRequired'
+        ));
     }
 
     /**
@@ -746,30 +779,220 @@ class WorkRequestController extends Controller
     public function approvePengaju(WorkRequest $workRequest)
     {
         $user = auth()->user();
-        if (!$workRequest->canUserApprovePengaju($user)) {
-            return back()->with('error', 'Anda tidak memiliki hak otorisasi untuk menyetujui tiket pengaju ini.');
+
+        $result = DB::transaction(function () use ($workRequest, $user) {
+            $lockedWr = WorkRequest::with('component')->whereKey($workRequest->id)->lockForUpdate()->firstOrFail();
+
+            if (!$lockedWr->canUserApprovePengaju($user)) {
+                return [
+                    'ok' => false,
+                    'message' => 'Anda tidak memiliki hak otorisasi untuk menyetujui tiket pengaju ini.',
+                ];
+            }
+
+            $lockedWr->update(['approval_pengaju' => 'Diterima']);
+
+            WorkRequestLog::create([
+                'work_request_id' => $lockedWr->id,
+                'action_type' => 'approval',
+                'status_label' => 'Disetujui Ka. Pengaju',
+                'quantity' => $lockedWr->quantity_requested,
+                'quantity_accumulated' => 0,
+                'operator_name' => $user->name,
+                'notes' => 'Otorisasi disetujui oleh Ka. Pengaju: ' . $user->name . ' (' . $user->effective_department_name . '). Tiket diteruskan ke antrian ' . $lockedWr->dept_penerima . '.',
+            ]);
+
+            ActivityLogger::workRequest(
+                'approved',
+                "Menyetujui otorisasi pengaju tiket {$lockedWr->wri_number} ({$lockedWr->component?->part_number}). Diteruskan ke {$lockedWr->dept_penerima}.",
+                $lockedWr,
+                ['dept_pengaju' => $lockedWr->dept_pengaju, 'dept_penerima' => $lockedWr->dept_penerima]
+            );
+
+            return [
+                'ok' => true,
+                'message' => "Tiket {$lockedWr->wri_number} telah disetujui oleh Ka. Pengaju dan diteruskan ke {$lockedWr->dept_penerima}!",
+            ];
+        });
+
+        if (!$result['ok']) {
+            return back()->with('error', $result['message']);
         }
 
-        $workRequest->update(['approval_pengaju' => 'Diterima']);
+        self::bumpStatsCacheVersion();
 
-        WorkRequestLog::create([
-            'work_request_id' => $workRequest->id,
-            'action_type' => 'approval',
-            'status_label' => 'Disetujui Ka. Pengaju',
-            'quantity' => $workRequest->quantity_requested,
-            'quantity_accumulated' => 0,
-            'operator_name' => $user->name,
-            'notes' => 'Otorisasi disetujui oleh Ka. Pengaju: ' . $user->name . ' (' . $user->effective_department_name . '). Tiket diteruskan ke antrian ' . $workRequest->dept_penerima . '.',
+        return back()->with('success', $result['message']);
+    }
+
+    /**
+     * Update / toggle approval decision of Head of Requesting Department (Ka. Pengaju)
+     * freely while Ka. Penerima has not yet verified the ticket.
+     */
+    public function updateApprovalPengaju(Request $request, WorkRequest $workRequest)
+    {
+        $user = auth()->user();
+
+        $validated = $request->validate([
+            'approval_pengaju' => 'required|in:Menunggu,Diterima,Ditolak',
+            'reason' => 'nullable|string|max:500',
+        ], [
+            'approval_pengaju.required' => 'Pilih status approval Ka. Pengaju terlebih dahulu.',
+            'approval_pengaju.in' => 'Status approval Ka. Pengaju tidak valid.',
         ]);
 
-        ActivityLogger::workRequest(
-            'approved',
-            "Menyetujui otorisasi pengaju tiket {$workRequest->wri_number} ({$workRequest->component?->part_number}). Diteruskan ke {$workRequest->dept_penerima}.",
-            $workRequest,
-            ['dept_pengaju' => $workRequest->dept_pengaju, 'dept_penerima' => $workRequest->dept_penerima]
-        );
+        $newDecision = $validated['approval_pengaju'];
+        $reason = trim((string) ($validated['reason'] ?? ''));
 
-        return back()->with('success', "Tiket {$workRequest->wri_number} telah disetujui oleh Ka. Pengaju dan diteruskan ke {$workRequest->dept_penerima}!");
+        $result = DB::transaction(function () use ($workRequest, $user, $newDecision, $reason) {
+            $lockedWr = WorkRequest::with('component')->whereKey($workRequest->id)->lockForUpdate()->firstOrFail();
+
+            if (!$lockedWr->canUserChangePengajuApproval($user)) {
+                $denyMessage = $lockedWr->hasPenerimaVerified()
+                    ? 'Perubahan ditolak: Tiket ini sudah diverifikasi oleh Kepala Bagian Penerima atau telah masuk proses pengerjaan sehingga akses perubahan approval Ka. Pengaju telah ditutup.'
+                    : 'Akses Ditolak: Anda tidak memiliki hak otorisasi untuk mengubah approval Ka. Pengaju pada tiket ini.';
+
+                return [
+                    'ok' => false,
+                    'status_code' => 403,
+                    'flash_type' => 'error',
+                    'message' => $denyMessage,
+                ];
+            }
+
+            $oldDecision = $lockedWr->approval_pengaju ?: 'Menunggu';
+            if ($oldDecision === $newDecision) {
+                return [
+                    'ok' => false,
+                    'status_code' => 422,
+                    'flash_type' => 'warning',
+                    'message' => "Status approval Ka. Pengaju tiket {$lockedWr->wri_number} sudah berstatus {$newDecision}.",
+                ];
+            }
+
+            $reasonSuffix = $reason !== '' ? " Alasan: {$reason}" : '';
+
+            if ($newDecision === 'Ditolak') {
+                $lockedWr->update([
+                    'approval_pengaju' => 'Ditolak',
+                    'approval_penerima' => 'Ditolak',
+                    'status' => 'cancelled',
+                    'current_process_status' => 'Ditolak Pengaju',
+                    'is_final' => true,
+                ]);
+
+                if (Schema::hasTable('work_request_steps')) {
+                    $lockedWr->steps()->where('status', 'pending')->update(['status' => 'skipped']);
+                }
+
+                WorkRequestLog::create([
+                    'work_request_id' => $lockedWr->id,
+                    'action_type' => 'reject',
+                    'status_label' => 'Ditolak Ka. Pengaju',
+                    'quantity' => 0,
+                    'quantity_accumulated' => 0,
+                    'operator_name' => $user->name,
+                    'notes' => "Approval Ka. Pengaju diubah dari [{$oldDecision}] menjadi [Ditolak] oleh {$user->name} ({$user->effective_department_name}).{$reasonSuffix}",
+                ]);
+            } elseif ($newDecision === 'Diterima') {
+                $lockedWr->update([
+                    'approval_pengaju' => 'Diterima',
+                    'approval_penerima' => 'Menunggu',
+                    'status' => 'Dalam antrian',
+                    'current_process_status' => 'Dalam antrian',
+                    'is_final' => false,
+                ]);
+
+                if (Schema::hasTable('work_request_steps')) {
+                    $lockedWr->steps()->where('status', 'skipped')->update(['status' => 'pending']);
+                }
+
+                WorkRequestLog::create([
+                    'work_request_id' => $lockedWr->id,
+                    'action_type' => 'approval',
+                    'status_label' => 'Disetujui Ka. Pengaju',
+                    'quantity' => $lockedWr->quantity_requested,
+                    'quantity_accumulated' => 0,
+                    'operator_name' => $user->name,
+                    'notes' => "Approval Ka. Pengaju diubah dari [{$oldDecision}] menjadi [Diterima] oleh {$user->name} ({$user->effective_department_name}). Tiket diteruskan ke antrian {$lockedWr->dept_penerima}.{$reasonSuffix}",
+                ]);
+            } else {
+                // Tarik kembali ke Menunggu
+                $lockedWr->update([
+                    'approval_pengaju' => 'Menunggu',
+                    'approval_penerima' => 'Menunggu',
+                    'status' => 'Dalam antrian',
+                    'current_process_status' => 'Dalam antrian',
+                    'is_final' => false,
+                ]);
+
+                if (Schema::hasTable('work_request_steps')) {
+                    $lockedWr->steps()->where('status', 'skipped')->update(['status' => 'pending']);
+                }
+
+                WorkRequestLog::create([
+                    'work_request_id' => $lockedWr->id,
+                    'action_type' => 'approval',
+                    'status_label' => 'Approval Ka. Pengaju Ditarik (Menunggu)',
+                    'quantity' => $lockedWr->quantity_requested,
+                    'quantity_accumulated' => 0,
+                    'operator_name' => $user->name,
+                    'notes' => "Approval Ka. Pengaju diubah dari [{$oldDecision}] menjadi [Menunggu] oleh {$user->name} ({$user->effective_department_name}).{$reasonSuffix}",
+                ]);
+            }
+
+            ActivityLogger::workRequest(
+                'approval_updated',
+                "Mengubah status approval Ka. Pengaju tiket {$lockedWr->wri_number} ({$lockedWr->component?->part_number}) dari [{$oldDecision}] menjadi [{$newDecision}].{$reasonSuffix}",
+                $lockedWr,
+                [
+                    'before' => $oldDecision,
+                    'after' => $newDecision,
+                    'reason' => $reason !== '' ? $reason : null,
+                    'dept_pengaju' => $lockedWr->dept_pengaju,
+                    'dept_penerima' => $lockedWr->dept_penerima,
+                ]
+            );
+
+            $successMessage = match ($newDecision) {
+                'Diterima' => "Approval Ka. Pengaju tiket {$lockedWr->wri_number} diubah menjadi Diterima dan diteruskan ke {$lockedWr->dept_penerima}.",
+                'Ditolak' => "Approval Ka. Pengaju tiket {$lockedWr->wri_number} diubah menjadi Ditolak.",
+                default => "Approval Ka. Pengaju tiket {$lockedWr->wri_number} dikembalikan ke status Menunggu.",
+            };
+
+            return [
+                'ok' => true,
+                'status_code' => 200,
+                'flash_type' => 'success',
+                'message' => $successMessage,
+                'wri_number' => $lockedWr->wri_number,
+                'approval_pengaju' => $lockedWr->approval_pengaju,
+                'approval_penerima' => $lockedWr->approval_penerima,
+            ];
+        });
+
+        if (!$result['ok']) {
+            if ($request->ajax() || $request->wantsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => $result['message'],
+                ], $result['status_code']);
+            }
+            return back()->with($result['flash_type'], $result['message']);
+        }
+
+        self::bumpStatsCacheVersion();
+
+        if ($request->ajax() || $request->wantsJson()) {
+            return response()->json([
+                'success' => true,
+                'message' => $result['message'],
+                'wri_number' => $result['wri_number'],
+                'approval_pengaju' => $result['approval_pengaju'],
+                'approval_penerima' => $result['approval_penerima'],
+            ]);
+        }
+
+        return back()->with('success', $result['message']);
     }
 
     /**
@@ -778,9 +1001,6 @@ class WorkRequestController extends Controller
     public function approvePenerima(Request $request, WorkRequest $workRequest)
     {
         $user = auth()->user();
-        if (!$workRequest->canUserApprovePenerima($user)) {
-            return back()->with('error', 'Anda tidak memiliki hak otorisasi untuk memverifikasi departemen penerima ini.');
-        }
 
         $validated = $request->validate([
             'operator_name' => 'nullable|string|max:100',
@@ -790,78 +1010,159 @@ class WorkRequestController extends Controller
         $operatorName = !empty($validated['operator_name']) ? trim($validated['operator_name']) : $user->name;
         $notes = !empty($validated['notes']) ? trim($validated['notes']) : ('Otorisasi kesanggupan mesin disetujui oleh Ka. Mesin: ' . $user->name);
 
-        $workRequest->update([
-            'approval_penerima' => 'Diterima',
-            'assigned_operator_name' => $operatorName,
-            'status' => 'Dalam antrian',
-            'current_process_status' => 'Dalam antrian',
-        ]);
+        $result = DB::transaction(function () use ($workRequest, $user, $operatorName, $notes) {
+            $lockedWr = WorkRequest::with('component')->whereKey($workRequest->id)->lockForUpdate()->firstOrFail();
 
-        // Update step 1 operator name if steps exist
-        $workRequest->steps()->where('step_number', 1)->update([
-            'operator_name' => $operatorName,
-        ]);
+            if (!$lockedWr->canUserApprovePenerima($user)) {
+                $denyMsg = ($lockedWr->approval_pengaju !== 'Diterima')
+                    ? 'Verifikasi ditolak: Persetujuan tiket ini baru saja diubah atau dibatalkan oleh Kepala Bagian Pengaju.'
+                    : 'Anda tidak memiliki hak otorisasi untuk memverifikasi departemen penerima ini atau tiket sudah diverifikasi sebelumnya.';
 
-        WorkRequestLog::create([
-            'work_request_id' => $workRequest->id,
-            'action_type' => 'approval',
-            'status_label' => 'Disetujui Ka. Penerima',
-            'quantity' => $workRequest->quantity_requested,
-            'quantity_accumulated' => 0,
-            'operator_name' => $user->name,
-            'notes' => $notes . " (Ditugaskan ke Operator: {$operatorName})",
-        ]);
+                return [
+                    'ok' => false,
+                    'message' => $denyMsg,
+                ];
+            }
 
-        ActivityLogger::workRequest(
-            'approved',
-            "Menyetujui kesanggupan mesin tiket {$workRequest->wri_number} ({$workRequest->component?->part_number}) dan menugaskan Operator: {$operatorName}.",
-            $workRequest,
-            ['operator_name' => $operatorName, 'notes' => $notes]
-        );
+            $lockedWr->update([
+                'approval_penerima' => 'Diterima',
+                'assigned_operator_name' => $operatorName,
+                'status' => 'Dalam antrian',
+                'current_process_status' => 'Dalam antrian',
+            ]);
 
-        return back()->with('success', "Tiket {$workRequest->wri_number} telah disetujui untuk pengerjaan mesin! Ditugaskan ke Operator: {$operatorName}.");
+            // Update step 1 operator name if steps exist
+            if (Schema::hasTable('work_request_steps')) {
+                $lockedWr->steps()->where('step_number', 1)->update([
+                    'operator_name' => $operatorName,
+                ]);
+            }
+
+            WorkRequestLog::create([
+                'work_request_id' => $lockedWr->id,
+                'action_type' => 'approval',
+                'status_label' => 'Disetujui Ka. Penerima',
+                'quantity' => $lockedWr->quantity_requested,
+                'quantity_accumulated' => 0,
+                'operator_name' => $user->name,
+                'notes' => $notes . " (Ditugaskan ke Operator: {$operatorName})",
+            ]);
+
+            ActivityLogger::workRequest(
+                'approved',
+                "Menyetujui kesanggupan mesin tiket {$lockedWr->wri_number} ({$lockedWr->component?->part_number}) dan menugaskan Operator: {$operatorName}.",
+                $lockedWr,
+                ['operator_name' => $operatorName, 'notes' => $notes]
+            );
+
+            return [
+                'ok' => true,
+                'message' => "Tiket {$lockedWr->wri_number} telah disetujui untuk pengerjaan mesin! Ditugaskan ke Operator: {$operatorName}.",
+            ];
+        });
+
+        if (!$result['ok']) {
+            return back()->with('error', $result['message']);
+        }
+
+        self::bumpStatsCacheVersion();
+
+        return back()->with('success', $result['message']);
     }
 
     /**
-     * Reject Work Request (Ka. Bagian / Admin).
+     * Reject Work Request (Ka. Bagian Pengaju / Ka. Bagian Penerima / Admin).
      */
     public function reject(Request $request, WorkRequest $workRequest)
     {
         $user = auth()->user();
-        if (!$user->canApproveWri($workRequest)) {
-            return back()->with('error', 'Anda tidak memiliki hak otorisasi untuk membatalkan tiket ini.');
+
+        $validated = $request->validate([
+            'reason' => 'nullable|string|max:500',
+            'reject_side' => 'nullable|in:pengaju,penerima',
+        ]);
+
+        $reason = trim((string) ($validated['reason'] ?? '')) ?: 'Dibatalkan oleh Kepala Bagian.';
+        $requestedSide = $validated['reject_side'] ?? null;
+
+        $result = DB::transaction(function () use ($workRequest, $user, $reason, $requestedSide) {
+            $lockedWr = WorkRequest::with('component')->whereKey($workRequest->id)->lockForUpdate()->firstOrFail();
+
+            $resolvedSide = null;
+            if ($requestedSide === 'pengaju') {
+                if ($lockedWr->canUserRejectAsPengaju($user)) {
+                    $resolvedSide = 'pengaju';
+                }
+            } elseif ($requestedSide === 'penerima') {
+                if ($lockedWr->canUserRejectAsPenerima($user)) {
+                    $resolvedSide = 'penerima';
+                }
+            } else {
+                // Backward-compatible auto resolution when reject_side is omitted
+                if ($lockedWr->approval_pengaju === 'Menunggu' && $lockedWr->canUserRejectAsPengaju($user)) {
+                    $resolvedSide = 'pengaju';
+                } elseif ($lockedWr->canUserRejectAsPenerima($user)) {
+                    $resolvedSide = 'penerima';
+                } elseif ($lockedWr->canUserRejectAsPengaju($user)) {
+                    $resolvedSide = 'pengaju';
+                }
+            }
+
+            if ($resolvedSide === null) {
+                $denyMsg = $lockedWr->hasPenerimaVerified()
+                    ? 'Penolakan ditolak: Tiket ini sudah diverifikasi oleh Kepala Bagian Penerima atau telah masuk proses pengerjaan.'
+                    : 'Anda tidak memiliki hak otorisasi untuk membatalkan tiket ini.';
+
+                return [
+                    'ok' => false,
+                    'message' => $denyMsg,
+                ];
+            }
+
+            $isPengajuReject = ($resolvedSide === 'pengaju');
+
+            $lockedWr->update([
+                'approval_pengaju' => $isPengajuReject ? 'Ditolak' : $lockedWr->approval_pengaju,
+                'approval_penerima' => 'Ditolak',
+                'status' => 'cancelled',
+                'current_process_status' => $isPengajuReject ? 'Ditolak Pengaju' : 'Ditolak Penerima',
+                'is_final' => true,
+            ]);
+
+            if (Schema::hasTable('work_request_steps')) {
+                $lockedWr->steps()->where('status', 'pending')->update(['status' => 'skipped']);
+            }
+
+            WorkRequestLog::create([
+                'work_request_id' => $lockedWr->id,
+                'action_type' => 'reject',
+                'status_label' => $isPengajuReject ? 'Ditolak Ka. Pengaju' : 'Ditolak Ka. Penerima',
+                'quantity' => 0,
+                'quantity_accumulated' => 0,
+                'operator_name' => $user->name,
+                'notes' => ($isPengajuReject ? 'Ditolak Ka. Pengaju' : 'Ditolak Ka. Penerima') . " oleh {$user->name} ({$user->effective_department_name}): {$reason}",
+            ]);
+
+            ActivityLogger::workRequest(
+                'rejected',
+                "Menolak/membatalkan tiket {$lockedWr->wri_number} ({$lockedWr->component?->part_number}) sebagai " . ($isPengajuReject ? 'Ka. Pengaju' : 'Ka. Penerima') . ". Alasan: {$reason}",
+                $lockedWr,
+                ['reason' => $reason, 'reject_side' => $resolvedSide]
+            );
+
+            return [
+                'ok' => true,
+                'message' => "Tiket {$lockedWr->wri_number} berhasil ditolak.",
+            ];
+        });
+
+        if (!$result['ok']) {
+            return back()->with('error', $result['message']);
         }
 
-        $reason = $request->input('reason', 'Dibatalkan oleh Kepala Bagian.');
+        self::bumpStatsCacheVersion();
 
-        $isPengajuReject = ($workRequest->approval_pengaju === 'Menunggu');
-
-        $workRequest->update([
-            'approval_pengaju' => $isPengajuReject ? 'Ditolak' : $workRequest->approval_pengaju,
-            'approval_penerima' => 'Ditolak',
-            'status' => 'cancelled',
-            'current_process_status' => $isPengajuReject ? 'Ditolak Pengaju' : 'Ditolak Penerima',
-            'is_final' => true,
-        ]);
-
-        WorkRequestLog::create([
-            'work_request_id' => $workRequest->id,
-            'action_type' => 'reject',
-            'status_label' => 'Ditolak / Batal',
-            'quantity' => 0,
-            'quantity_accumulated' => 0,
-            'operator_name' => $user->name,
-            'notes' => "Ditolak oleh {$user->name} ({$user->effective_department_name}): {$reason}",
-        ]);
-
-        ActivityLogger::workRequest(
-            'rejected',
-            "Menolak/membatalkan tiket {$workRequest->wri_number} ({$workRequest->component?->part_number}). Alasan: {$reason}",
-            $workRequest,
-            ['reason' => $reason]
-        );
-
-        return back()->with('error', "Tiket {$workRequest->wri_number} berhasil ditolak.");
+        return back()->with('error', $result['message']);
     }
 
     /**
@@ -1280,6 +1581,8 @@ class WorkRequestController extends Controller
                 $createdWris[] = $workRequest->wri_number;
             }
         });
+
+        self::bumpStatsCacheVersion();
 
         $count = count($createdWris);
         return redirect()->route('work-requests.index')
@@ -1774,22 +2077,19 @@ class WorkRequestController extends Controller
                     $workRequest->update(['target_location_id' => $targetLocationId]);
                 }
 
-                $shelfLevel = $shelfLevel ?: 'L1';
-                $slotNumber = $slotNumber ?: '01';
+                $targetLocation = Location::find($targetLocationId);
+                $isPalletOrHolding = !$targetLocation || $targetLocation->is_pallet || strtoupper((string) $targetLocation->rack_code) === 'HOLDING';
+                $shelfLevel = $isPalletOrHolding ? null : ($shelfLevel ?: 'L1');
+                $slotNumber = $isPalletOrHolding ? null : ($slotNumber ?: '01');
 
-                $stockBalance = StockBalance::firstOrCreate([
-                    'component_id' => $workRequest->component_id,
-                    'location_id' => $targetLocationId,
-                ], [
-                    'quantity' => 0,
-                    'shelf_level' => $shelfLevel,
-                    'slot_number' => $slotNumber,
-                ]);
-
-                $stockBalance->quantity += $processQty;
-                $stockBalance->shelf_level = $shelfLevel;
-                $stockBalance->slot_number = $slotNumber;
-                $stockBalance->save();
+                $resolvedSpecificCode = $this->addStockToWorkRequestSlot(
+                    (int) $workRequest->component_id,
+                    (int) $targetLocationId,
+                    $targetLocation,
+                    (float) $processQty,
+                    $shelfLevel,
+                    $slotNumber
+                );
 
                 $component = $workRequest->component;
 
@@ -1803,17 +2103,21 @@ class WorkRequestController extends Controller
                     'user_id' => auth()->id(),
                     'transaction_date' => now()->toDateString(),
                     'status' => 'completed',
-                    'notes' => "Serah terima WRI #{$workRequest->wri_number} ({$processQty} {$component->uom}) ke rak gudang {$workRequest->target_specific_location_code}",
+                    'notes' => "Serah terima WRI #{$workRequest->wri_number} ({$processQty} {$component->uom}) ke rak gudang " . ($resolvedSpecificCode ?: $workRequest->target_specific_location_code),
                 ]);
 
-                TransactionItem::create([
+                $txItemData = [
                     'transaction_id' => $trx->id,
                     'component_id' => $workRequest->component_id,
                     'quantity' => $processQty,
                     'to_location_id' => $targetLocationId,
                     'unit_price' => $component->price ?? 0,
-                    'notes' => "Inbound WRI #{$workRequest->wri_number} ke slot rak {$workRequest->target_specific_location_code}",
-                ]);
+                    'notes' => "Inbound WRI #{$workRequest->wri_number} ke slot rak " . ($resolvedSpecificCode ?: $workRequest->target_specific_location_code),
+                ];
+                if ($resolvedSpecificCode && Schema::hasColumn('transaction_items', 'to_specific_code')) {
+                    $txItemData['to_specific_code'] = $resolvedSpecificCode;
+                }
+                TransactionItem::create($txItemData);
             }
 
             ActivityLogger::workRequest(
@@ -1848,28 +2152,28 @@ class WorkRequestController extends Controller
             $locationId = (int) $validated['target_location_id'];
             $location = Location::findOrFail($locationId);
 
-            $shelfLevel = $validated['target_shelf_level'] ?: ($workRequest->target_shelf_level ?: 'L1');
-            $slotNumber = $validated['target_slot_number'] 
-                ? str_pad(preg_replace('/[^0-9]/', '', $validated['target_slot_number']), 2, '0', STR_PAD_LEFT)
-                : ($workRequest->target_slot_number ?: '01');
+            $isPalletOrHolding = $location->is_pallet || strtoupper((string) $location->rack_code) === 'HOLDING';
+            $shelfLevel = $isPalletOrHolding ? null : ($validated['target_shelf_level'] ?: ($workRequest->target_shelf_level ?: 'L1'));
+            $slotNumber = $isPalletOrHolding
+                ? null
+                : ($validated['target_slot_number']
+                    ? str_pad(preg_replace('/[^0-9]/', '', $validated['target_slot_number']), 2, '0', STR_PAD_LEFT)
+                    : ($workRequest->target_slot_number ?: '01'));
 
-            $specificCode = $location->formatSpecificCode($shelfLevel, $slotNumber);
             $batchLot = !empty($validated['batch_lot_number']) 
                 ? $validated['batch_lot_number'] 
                 : 'LOT-' . date('Ym') . '-WRI' . $workRequest->id;
 
-            // 1. Add Stock to StockBalance
-            $balance = StockBalance::firstOrCreate(
-                ['component_id' => $workRequest->component_id, 'location_id' => $locationId],
-                ['quantity' => 0]
-            );
-
-            $balance->quantity += $qty;
-            $balance->shelf_level = $shelfLevel;
-            $balance->slot_number = $slotNumber;
-            $balance->specific_location_code = $specificCode;
-            $balance->batch_lot_number = $batchLot;
-            $balance->save();
+            // 1. Add Stock to StockBalance (slot-safe: tidak menimpa slot pecahan lain pada rak yang sama)
+            $specificCode = $this->addStockToWorkRequestSlot(
+                (int) $workRequest->component_id,
+                $locationId,
+                $location,
+                $qty,
+                $shelfLevel,
+                $slotNumber,
+                $batchLot
+            ) ?: $location->formatSpecificCode($shelfLevel ?: 'L1', $slotNumber ?: '01');
 
             // 2. Create Inbound Transaction
             $txNumber = 'TRX-IN-WRI-' . date('Ym') . '-' . strtoupper(Str::random(4));
@@ -1885,13 +2189,17 @@ class WorkRequestController extends Controller
                 'status' => 'completed',
             ]);
 
-            TransactionItem::create([
+            $txItemData = [
                 'transaction_id' => $transaction->id,
                 'component_id' => $workRequest->component_id,
                 'to_location_id' => $locationId,
                 'quantity' => $qty,
                 'notes' => "Batch: {$batchLot} | Slot: {$specificCode}",
-            ]);
+            ];
+            if (Schema::hasColumn('transaction_items', 'to_specific_code')) {
+                $txItemData['to_specific_code'] = $specificCode;
+            }
+            TransactionItem::create($txItemData);
 
             // 3. Mark Work Request as Received
             $workRequest->update([
@@ -1937,5 +2245,84 @@ class WorkRequestController extends Controller
                     ]
                 ]);
         });
+    }
+
+    /**
+     * Tambah stok barang masuk WR secara presisi ke slot target utama tanpa menimpa slot pecahan lain pada rak yang sama.
+     */
+    protected function addStockToWorkRequestSlot(
+        int $componentId,
+        int $locationId,
+        ?Location $location,
+        float $qty,
+        ?string $shelfLevel = null,
+        ?string $slotNumber = null,
+        ?string $batchLot = null
+    ): ?string {
+        $isHolding = $location && strtoupper((string) $location->rack_code) === 'HOLDING';
+        $isPallet = $location && $location->is_pallet;
+
+        if ($isHolding || $isPallet) {
+            $normalizedLevel = null;
+            $normalizedSlot = null;
+            $specificCode = $isHolding ? 'HOLDING' : ($location->clean_rack_code ?: null);
+        } else {
+            $normalizedLevel = $shelfLevel ?: 'L1';
+            $slotDigits = preg_replace('/[^0-9]/', '', (string) ($slotNumber ?: '01')) ?: '01';
+            $normalizedSlot = str_pad($slotDigits, 2, '0', STR_PAD_LEFT);
+            $specificCode = $location ? $location->formatSpecificCode($normalizedLevel, $normalizedSlot) : null;
+        }
+
+        $hasSbSlotCols = Schema::hasColumn('stock_balances', 'shelf_level')
+            && Schema::hasColumn('stock_balances', 'slot_number')
+            && Schema::hasColumn('stock_balances', 'specific_location_code');
+
+        $query = StockBalance::where('component_id', $componentId)
+            ->where('location_id', $locationId);
+
+        if ($hasSbSlotCols && $specificCode !== null) {
+            $query->where(function ($q) use ($specificCode, $normalizedLevel, $normalizedSlot) {
+                $q->where('specific_location_code', $specificCode);
+                if ($normalizedLevel !== null && $normalizedSlot !== null) {
+                    $q->orWhere(function ($q2) use ($normalizedLevel, $normalizedSlot) {
+                        $q2->where('shelf_level', $normalizedLevel)
+                           ->where('slot_number', $normalizedSlot);
+                    });
+                }
+                $q->orWhere(function ($q3) {
+                    $q3->whereNull('specific_location_code')
+                       ->whereNull('shelf_level')
+                       ->whereNull('slot_number');
+                });
+            });
+        }
+
+        $balance = $query->orderByDesc('quantity')->first();
+
+        if (!$balance) {
+            $attrs = [
+                'component_id' => $componentId,
+                'location_id' => $locationId,
+                'quantity' => 0,
+            ];
+            if ($hasSbSlotCols) {
+                $attrs['shelf_level'] = $normalizedLevel;
+                $attrs['slot_number'] = $normalizedSlot;
+                $attrs['specific_location_code'] = $specificCode;
+            }
+            $balance = new StockBalance($attrs);
+        } elseif ($hasSbSlotCols) {
+            $balance->shelf_level = $normalizedLevel;
+            $balance->slot_number = $normalizedSlot;
+            $balance->specific_location_code = $specificCode;
+        }
+
+        $balance->quantity = (float) $balance->quantity + $qty;
+        if ($batchLot !== null && Schema::hasColumn('stock_balances', 'batch_lot_number')) {
+            $balance->batch_lot_number = $batchLot;
+        }
+        $balance->save();
+
+        return $specificCode;
     }
 }

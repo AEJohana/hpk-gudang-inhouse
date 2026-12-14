@@ -346,13 +346,13 @@
 
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <!-- Status Approval Pengaju -->
-                <div class="p-4 rounded-xl border {{ $workRequest->approval_pengaju === 'Diterima' ? 'bg-emerald-50/50 border-emerald-200' : ($workRequest->approval_pengaju === 'Ditolak' ? 'bg-rose-50/50 border-rose-200' : 'bg-amber-50/50 border-amber-200') }} flex items-center justify-between">
+                <div class="p-4 rounded-xl border {{ $workRequest->approval_pengaju === 'Diterima' ? 'bg-emerald-50/50 border-emerald-200' : ($workRequest->approval_pengaju === 'Ditolak' ? 'bg-rose-50/50 border-rose-200' : 'bg-amber-50/50 border-amber-200') }} flex flex-wrap items-center justify-between gap-3">
                     <div>
                         <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">1. Verifikasi Ka. Bagian Pengaju</span>
                         <div class="font-bold text-xs text-slate-900 mt-0.5">
                             Departemen: <span class="text-indigo-900 font-extrabold">{{ $workRequest->dept_pengaju ?: 'Gudang' }}</span>
                         </div>
-                        <div class="text-[11px] mt-1 font-semibold flex items-center space-x-1.5">
+                        <div class="text-[11px] mt-1 font-semibold flex flex-wrap items-center gap-1.5">
                             <span>Status:</span>
                             @if($workRequest->approval_pengaju === 'Diterima')
                                 <span class="text-emerald-700 font-extrabold"><i class="fa-solid fa-circle-check me-1"></i> Disetujui</span>
@@ -361,6 +361,11 @@
                             @else
                                 <span class="text-amber-800 font-extrabold"><i class="fa-solid fa-clock me-1"></i> Menunggu Approval</span>
                             @endif
+                            @if($hasPenerimaVerified ?? false)
+                                <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200" title="Ka. Penerima telah memverifikasi tiket ini sehingga keputusan approval Ka. Pengaju dikunci">
+                                    <i class="fa-solid fa-lock me-1 text-[9px] text-slate-500"></i> Terkunci
+                                </span>
+                            @endif
                         </div>
                     </div>
 
@@ -368,26 +373,48 @@
                     <div class="flex items-center space-x-2">
                         <form method="POST" action="{{ route('work-requests.approve-pengaju', $workRequest) }}">
                             @csrf
-                            <button type="submit" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition shadow-xs flex items-center space-x-1">
+                            <button type="submit" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition shadow-xs flex items-center space-x-1 cursor-pointer">
                                 <i class="fa-solid fa-check"></i>
                                 <span>Setujui</span>
                             </button>
                         </form>
-                        <form id="reject-wri-form" method="POST" action="{{ route('work-requests.reject', $workRequest) }}">
+                        <form method="POST" action="{{ route('work-requests.update-approval-pengaju', $workRequest) }}">
                             @csrf
-                            <button type="button" 
-                                    @click="$dispatch('open-confirm-modal', {
-                                        title: 'Tolak Tiket Work Request',
-                                        message: 'Apakah Anda yakin ingin menolak tiket {{ $workRequest->wri_number }}? Tiket yang ditolak akan dibatalkan secara permanen.',
-                                        confirmText: 'Ya, Tolak Tiket',
-                                        cancelText: 'Batal',
-                                        type: 'danger',
-                                        icon: 'fa-solid fa-ban',
-                                        formId: 'reject-wri-form'
-                                    })"
-                                    class="px-3 py-1.5 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-xs font-bold transition shadow-xs flex items-center space-x-1 cursor-pointer">
+                            @method('PUT')
+                            <input type="hidden" name="approval_pengaju" value="Ditolak">
+                            <button type="submit"
+                                    class="px-3 py-1.5 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-xs font-bold transition shadow-xs flex items-center space-x-1 cursor-pointer"
+                                    title="Tolak tiket ini (masih dapat diubah sebelum diverifikasi Ka. Penerima)">
                                 <i class="fa-solid fa-xmark"></i>
                                 <span>Tolak</span>
+                            </button>
+                        </form>
+                    </div>
+                    @elseif($workRequest->approval_pengaju === 'Diterima' && ($canChangePengajuApproval ?? false))
+                    <div class="flex items-center space-x-2">
+                        <form method="POST" action="{{ route('work-requests.update-approval-pengaju', $workRequest) }}">
+                            @csrf
+                            @method('PUT')
+                            <input type="hidden" name="approval_pengaju" value="Ditolak">
+                            <button type="submit"
+                                    class="px-3 py-1.5 bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 rounded-lg text-xs font-bold transition shadow-2xs flex items-center space-x-1 cursor-pointer"
+                                    title="Ubah keputusan menjadi Ditolak (tersedia selama Ka. Penerima belum memverifikasi)">
+                                <i class="fa-solid fa-ban text-[11px]"></i>
+                                <span>Ubah ke Tolak</span>
+                            </button>
+                        </form>
+                    </div>
+                    @elseif($workRequest->approval_pengaju === 'Ditolak' && ($canChangePengajuApproval ?? false))
+                    <div class="flex items-center space-x-2">
+                        <form method="POST" action="{{ route('work-requests.update-approval-pengaju', $workRequest) }}">
+                            @csrf
+                            @method('PUT')
+                            <input type="hidden" name="approval_pengaju" value="Diterima">
+                            <button type="submit"
+                                    class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition shadow-xs flex items-center space-x-1 cursor-pointer"
+                                    title="Ubah keputusan menjadi Disetujui (tersedia selama Ka. Penerima belum memverifikasi)">
+                                <i class="fa-solid fa-check text-[11px]"></i>
+                                <span>Ubah ke Setujui</span>
                             </button>
                         </form>
                     </div>

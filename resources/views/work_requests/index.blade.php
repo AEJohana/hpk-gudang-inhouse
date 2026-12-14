@@ -679,7 +679,9 @@
                     actionUrl: '',
                     wriNumber: '',
                     reason: '',
+                    side: 'penerima',
                 },
+                isSubmittingPengajuApproval: false,
                 qrZoomData: {
                     qrUrl: '',
                     wriNumber: '',
@@ -1140,11 +1142,12 @@
                 closeImageModal() {
                     this.imageModalOpen = false;
                 },
-                openRejectModal(actionUrl, wriNumber) {
+                openRejectModal(actionUrl, wriNumber, side = 'penerima') {
                     this.rejectData = {
                         actionUrl: actionUrl,
                         wriNumber: wriNumber,
                         reason: '',
+                        side: side || 'penerima',
                     };
                     this.rejectModalOpen = true;
                 },
@@ -1163,6 +1166,8 @@
                     this.qrZoomModal = false;
                 },
                 handlePengajuActionDirect(approveUrl) {
+                    if (this.isSubmittingPengajuApproval) return;
+                    this.isSubmittingPengajuApproval = true;
                     const form = document.createElement('form');
                     form.method = 'POST';
                     form.action = approveUrl;
@@ -1174,40 +1179,31 @@
                     document.body.appendChild(form);
                     form.submit();
                 },
-                handlePengajuAction(event, approveUrl, rejectUrl, wriNumber) {
-                    const select = event.target;
-                    const val = select.value;
-                    if (val === 'terima') {
-                        select.disabled = true;
-                        select.classList.add('opacity-50', 'cursor-wait');
-                        const parent = select.parentElement;
-                        if (parent) {
-                            parent.insertAdjacentHTML('beforeend', '<span class="inline-flex items-center text-[10px] font-bold text-amber-700 ms-1 animate-pulse"><i class="fa-solid fa-spinner fa-spin me-1"></i> Memproses...</span>');
-                        }
-                        const form = document.createElement('form');
-                        form.method = 'POST';
-                        form.action = approveUrl;
-                        const csrf = document.createElement('input');
-                        csrf.type = 'hidden';
-                        csrf.name = '_token';
-                        csrf.value = '{{ csrf_token() }}';
-                        form.appendChild(csrf);
-                        document.body.appendChild(form);
-                        form.submit();
-                    } else if (val === 'tolak') {
-                        select.value = '';
-                        this.openRejectModal(rejectUrl, wriNumber);
+                submitPengajuApproval(updateUrl, targetDecision, btnEl = null) {
+                    if (this.isSubmittingPengajuApproval) return;
+                    this.isSubmittingPengajuApproval = true;
+                    if (btnEl) {
+                        btnEl.disabled = true;
+                        btnEl.classList.add('opacity-50', 'cursor-wait');
                     }
-                },
-                handlePenerimaAction(event, assignPayload, rejectUrl, wriNumber) {
-                    const select = event.target;
-                    const val = select.value;
-                    select.value = '';
-                    if (val === 'terima') {
-                        this.openAssignModal(assignPayload);
-                    } else if (val === 'tolak') {
-                        this.openRejectModal(rejectUrl, wriNumber);
+                    const form = document.createElement('form');
+                    form.method = 'POST';
+                    form.action = updateUrl;
+
+                    const fields = {
+                        _token: '{{ csrf_token() }}',
+                        _method: 'PUT',
+                        approval_pengaju: targetDecision,
+                    };
+                    for (const [name, value] of Object.entries(fields)) {
+                        const input = document.createElement('input');
+                        input.type = 'hidden';
+                        input.name = name;
+                        input.value = value;
+                        form.appendChild(input);
                     }
+                    document.body.appendChild(form);
+                    form.submit();
                 },
                 getStepLogs(stepName, stepIndex) {
                     if (!this.detailData || !this.detailData.logs) return [];

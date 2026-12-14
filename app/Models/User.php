@@ -71,28 +71,10 @@ class User extends Authenticatable
 
     public function canApproveWri(WorkRequest $wri): bool
     {
-        // Must have permission
-        if (!$this->can('work-request.approve') && !$this->hasRole('admin_gudang')) {
-            return false;
-        }
-
-        // Global admin can approve anything
-        if ($this->canAccessAllDepartments()) {
-            return true;
-        }
-
-        $myDept = strtolower(trim($this->effective_department_name));
-        $cleanMyDept = preg_replace('/[^a-z0-9]/', '', $myDept);
-
-        // Check matching Pengaju or Penerima
-        $pengaju = strtolower(trim($wri->dept_pengaju ?? ''));
-        $cleanPengaju = preg_replace('/[^a-z0-9]/', '', $pengaju);
-
-        $penerima = strtolower(trim($wri->dept_penerima ?? ''));
-        $cleanPenerima = preg_replace('/[^a-z0-9]/', '', $penerima);
-
-        return (str_contains($cleanPengaju, $cleanMyDept) || str_contains($cleanMyDept, $cleanPengaju))
-            || (str_contains($cleanPenerima, $cleanMyDept) || str_contains($cleanMyDept, $cleanPenerima));
+        return $wri->canUserApprovePengaju($this)
+            || $wri->canUserApprovePenerima($this)
+            || $wri->canUserRejectAsPengaju($this)
+            || $wri->canUserRejectAsPenerima($this);
     }
 
     public function getWorkAreaLabelAttribute(): string

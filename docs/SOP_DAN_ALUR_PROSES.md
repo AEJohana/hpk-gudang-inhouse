@@ -89,11 +89,13 @@ Seluruh logika bisnis dari sistem lama telah diimplementasikan secara terstruktu
 ## 4. Siklus Hidup Status Tiket (*Ticket Status Lifecycle*)
 
 ### A. Status Persetujuan (Approval)
-1. **Menunggu:** Status awal saat operator mengajukan tiket. Verifikator disajikan dropdown aksi (*Pilih Status... &rarr; Diterima / Ditolak*).
+1. **Menunggu:** Status awal saat operator mengajukan tiket. Verifikator Ka. Pengaju disajikan 2 tombol aksi langsung (`[✓ Setujui]` dan `[⊘ Tolak]`).
 2. **Diterima:** 
-   - **Pada Sts Pengaju:** Pengajuan disahkan dan otomatis diteruskan ke antrian departemen penerima.
-   - **Pada Sts Penerima:** Memilih opsi *Diterima* langsung membuka modal penugasan operator mesin pelaksana (`assign_operator_modal`) secara instan.
-3. **Ditolak:** Verifikator diarahkan ke modal konfirmasi penolakan tiket dengan isian alasan wajib. Pengajuan dibatalkan secara permanen (`is_final = true`) dengan catatan alasan tersimpan di log audit.
+   - **Pada Sts Pengaju:** Pengajuan disahkan dan otomatis diteruskan ke antrian departemen penerima. **Selama Ka. Penerima belum melakukan verifikasi**, tombol `[⊘]` (Ubah ke Tolak) tetap tersedia di samping badge `Diterima` (maupun tombol `Ubah ke Tolak` di halaman detail) agar Ka. Pengaju bebas mengubah pilihannya dalam 1 klik tanpa form alasan.
+   - **Pada Sts Penerima:** Memilih opsi *Tugaskan* langsung membuka modal penugasan operator mesin pelaksana (`assign_operator_modal`) secara instan. Begitu Ka. Penerima menyetujui dan menugaskan operator, akses ubah approval Ka. Pengaju **otomatis ditutup permanen**.
+3. **Ditolak:**
+   - **Oleh Ka. Pengaju:** Pengajuan dibatalkan (`status = 'cancelled'`, `is_final = true`, langkah `skipped`, otomatis hilang dari antrean penerima). **Selama Ka. Penerima belum pernah memverifikasi tiket ini**, tombol `[✓]` (Ubah ke Setujui) tetap tersedia di samping badge `Ditolak` sehingga Ka. Pengaju dapat mengaktifkan kembali tiket tersebut kapan saja dalam 1 klik (seluruh transisi otomatis tercatat di `WorkRequestLog` & `ActivityLogger`).
+   - **Oleh Ka. Penerima:** Verifikator penerima diarahkan ke modal konfirmasi penolakan tiket dengan isian alasan wajib. Penolakan Ka. Penerima bersifat **permanen (`is_final = true`)** dan **langsung mengunci permanen** akses ubah approval Ka. Pengaju.
 4. **Visualisasi Tracking Modal:** Log otorisasi verifikator diletakkan transparan pada kartu *Dual Verifikator* di bagian atas modal detail. Timeline tahapan fisik stasiun mesin dimulai murni dari status **MASUK (In)** dengan urutan kronologis alami (atas ke bawah).
 5. **Pemisahan Logistik MH vs Gudang:** Log transit kurir Material Handling (*Menuju Pengaju*) ditandai dengan balok warna Biru dan ikon kurir (`fa-truck-ramp-box`), sedangkan penerimaan fisik di rak gudang (*Sudah Diambil*) ditandai dengan balok warna Hijau dan ikon gudang (`fa-warehouse`).
 6. **QR Code Interaktif:** Gambar QR Code tiket pada modal detail dapat diklik untuk membuka modal zoom resolusi tinggi guna mempermudah pemindaian via smartphone atau barcode gun. Strip kuota pesanan menggunakan teks hitam bersih dengan hanya kuota cacat (*Defect*) yang berwarna merah mencolok.
@@ -122,7 +124,9 @@ Untuk mempercepat navigasi operator dan supervisor di lapangan tanpa redundansi,
 
 > [!IMPORTANT]
 > **Aturan Baku Hierarki Approval & Penolakan Tiket (WRI Governance):**
-> Jika Kepala Bagian Pengaju menolak tiket (`approval_pengaju = 'Ditolak'`), tiket **SEKETIKA DITUTUP PERMANEN (Hard Close)** dengan `status = 'cancelled'`, `is_final = true`, dan `approval_penerima = 'Ditolak'`. Tiket tidak pernah diteruskan ke stasiun mesin penerima, tidak meminta verifikasi penerima, dan kolom status penerima menampilkan `Batal`.
+> 1. **Fleksibilitas 2 Tombol Bolak-Balik Ka. Pengaju (Pra-Verifikasi Penerima):** Selama Kepala Bagian Penerima belum melakukan verifikasi (`approval_penerima === 'Menunggu'` pada tiket aktif, atau penolakan berasal dari sisi Pengaju tanpa verifikasi/operator/produksi), Ka. Pengaju dapat mengubah pilihannya bolak-balik (`Setujui` ↔ `Tolak`) secara langsung via endpoint `PUT /work-requests/{workRequest}/approval-pengaju` dengan *pessimistic lock* (`lockForUpdate()`) dan pencatatan audit otomatis.
+> 2. **Penguncian Mutlak Pasca-Verifikasi Penerima (`hasPenerimaVerified()`):** Begitu Kepala Bagian Penerima memverifikasi tiket — baik menyetujui & menugaskan operator maupun menolak (`Ditolak Ka. Penerima`) — tombol ubah approval Ka. Pengaju otomatis dihilangkan dari UI dan diblokir secara ketat oleh backend.
+> 3. **Dampak Penolakan Ka. Pengaju:** Saat `approval_pengaju = 'Ditolak'`, tiket berstatus `cancelled`, `is_final = true`, langkah diset `skipped`, tidak diteruskan ke stasiun mesin penerima (BR-06), dan kolom status penerima menampilkan `Batal`. Apabila dibuka kembali menjadi `Diterima` oleh Ka. Pengaju sebelum verifikasi penerima, status dipulihkan ke `Dalam antrian`, `is_final = false`, langkah `skipped` dikembalikan ke `pending`, dan tiket tampil kembali di antrean penerima.
 
 ---
 

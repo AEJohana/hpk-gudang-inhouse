@@ -66,6 +66,7 @@
                 $shortLabel = $primaryAction ? $primaryAction['label'] : ($isSudah ? 'Terima di Gudang' : ($isMenuju ? 'Kirim ke Pengaju' : ($isPickup ? 'MH Pickup' : ($isLaserOut ? 'Selesai: ' . $nextStatus : 'Mulai: ' . $nextStatus))));
 
                 $canApprovePengaju = $wri->canUserApprovePengaju(auth()->user());
+                $canChangePengajuApproval = $wri->canUserChangePengajuApproval(auth()->user());
                 $canApprovePenerima = $wri->canUserApprovePenerima(auth()->user());
                 $canProcessAction = $hasUserAction ? true : (auth()->user()->isAdmin() && $wri->canUserProcessAction(auth()->user(), $nextStatus, true));
 
@@ -104,10 +105,18 @@
                 $appPenerimaLog = $wri->approval_penerima_log;
 
                 $approvalPengajuStatus = $wri->approval_pengaju ?: 'Menunggu';
-                $approvalPengajuBy = $appPengajuLog?->operator_name 
-                    ?? ($wri->approval_pengaju === 'Diterima' ? ($wri->requestedBy?->name ?? 'Ka. ' . ($wri->dept_pengaju ?: 'Pengaju')) : 'Menunggu');
-                $approvalPengajuAt = $appPengajuLog?->created_at?->format('d/m/Y H:i') 
-                    ?? ($wri->approval_pengaju === 'Diterima' ? $wri->created_at->format('d/m/Y H:i') : '-');
+                if ($approvalPengajuStatus === 'Menunggu') {
+                    $approvalPengajuBy = 'Menunggu';
+                    $approvalPengajuAt = '-';
+                } elseif ($approvalPengajuStatus === 'Ditolak') {
+                    $approvalPengajuBy = $appPengajuLog?->operator_name ?? ('Ka. ' . ($wri->dept_pengaju ?: 'Pengaju'));
+                    $approvalPengajuAt = $appPengajuLog?->created_at?->format('d/m/Y H:i') ?? '-';
+                } else {
+                    $approvalPengajuBy = $appPengajuLog?->operator_name
+                        ?? ($wri->requestedBy?->name ?? 'Ka. ' . ($wri->dept_pengaju ?: 'Pengaju'));
+                    $approvalPengajuAt = $appPengajuLog?->created_at?->format('d/m/Y H:i')
+                        ?? $wri->created_at->format('d/m/Y H:i');
+                }
 
                 if ($wri->approval_pengaju === 'Ditolak') {
                     $approvalPenerimaStatus = 'Ditolak';
@@ -115,8 +124,10 @@
                     $approvalPenerimaAt = '-';
                 } else {
                     $approvalPenerimaStatus = $wri->approval_penerima ?: 'Menunggu';
-                    $approvalPenerimaBy = $appPenerimaLog?->operator_name 
-                        ?? ($wri->approval_penerima === 'Diterima' ? 'Ka. ' . ($wri->dept_penerima ?: 'Mesin') : 'Menunggu');
+                    $approvalPenerimaBy = $appPenerimaLog?->operator_name
+                        ?? ($wri->approval_penerima === 'Diterima'
+                            ? 'Ka. ' . ($wri->dept_penerima ?: 'Mesin')
+                            : ($wri->approval_penerima === 'Ditolak' ? 'Ka. ' . ($wri->dept_penerima ?: 'Mesin') : 'Menunggu'));
                     $approvalPenerimaAt = $appPenerimaLog?->created_at?->format('d/m/Y H:i') ?? '-';
                 }
 
@@ -420,15 +431,15 @@
                             <div class="inline-flex items-center space-x-1">
                                 <button type="button" 
                                         @click="handlePengajuActionDirect('{{ route('work-requests.approve-pengaju', $wri) }}')"
-                                        class="inline-flex items-center px-2.5 py-1 text-xs font-semibold bg-[#0a2342] hover:bg-slate-800 text-white rounded-lg shadow-2xs transition space-x-1"
+                                        class="inline-flex items-center px-2.5 py-1 text-xs font-semibold bg-[#0a2342] hover:bg-slate-800 text-white rounded-lg shadow-2xs transition space-x-1 cursor-pointer"
                                         title="Setujui pengajuan tiket WRI ini">
                                     <i class="fa-solid fa-check text-[10px]"></i>
                                     <span>Setujui</span>
                                 </button>
                                 <button type="button" 
-                                        @click="openRejectModal('{{ route('work-requests.reject', $wri) }}', '{{ $wri->wri_number }}')" 
-                                        class="inline-flex items-center px-2 py-1 text-xs font-medium bg-white hover:bg-rose-50 text-rose-600 border border-slate-200/80 rounded-lg shadow-2xs transition"
-                                        title="Tolak tiket ini">
+                                        @click="submitPengajuApproval('{{ route('work-requests.update-approval-pengaju', $wri) }}', 'Ditolak', $event.currentTarget)" 
+                                        class="inline-flex items-center px-2 py-1 text-xs font-medium bg-white hover:bg-rose-50 text-rose-600 border border-slate-200/80 rounded-lg shadow-2xs transition cursor-pointer"
+                                        title="Tolak tiket ini (masih dapat diubah sebelum diverifikasi Ka. Penerima)">
                                     <i class="fa-solid fa-ban text-[10px]"></i>
                                 </button>
                             </div>
@@ -438,13 +449,41 @@
                             </span>
                         @endif
                     @elseif($wri->approval_pengaju === 'Diterima')
-                        <span class="inline-flex items-center px-2.5 py-1 text-emerald-800 bg-emerald-50 border border-slate-200/80 rounded-lg text-xs font-bold whitespace-nowrap shadow-2xs" title="Disetujui oleh: {{ $approvalPengajuBy }} ({{ $approvalPengajuAt }})">
-                            <i class="fa-solid fa-check text-[9px] me-1 text-emerald-600"></i> Diterima
-                        </span>
+                        @if($canChangePengajuApproval)
+                            <div class="inline-flex items-center space-x-1">
+                                <span class="inline-flex items-center px-2.5 py-1 text-emerald-800 bg-emerald-50 border border-slate-200/80 rounded-lg text-xs font-bold whitespace-nowrap shadow-2xs" title="Disetujui oleh: {{ $approvalPengajuBy }} ({{ $approvalPengajuAt }})">
+                                    <i class="fa-solid fa-check text-[9px] me-1 text-emerald-600"></i> Diterima
+                                </span>
+                                <button type="button"
+                                        @click="submitPengajuApproval('{{ route('work-requests.update-approval-pengaju', $wri) }}', 'Ditolak', $event.currentTarget)"
+                                        class="inline-flex items-center px-2 py-1 text-xs font-medium bg-white hover:bg-rose-50 text-rose-600 border border-slate-200/80 rounded-lg shadow-2xs transition cursor-pointer"
+                                        title="Ubah keputusan menjadi Ditolak (tersedia selama Ka. Penerima belum memverifikasi)">
+                                    <i class="fa-solid fa-ban text-[10px]"></i>
+                                </button>
+                            </div>
+                        @else
+                            <span class="inline-flex items-center px-2.5 py-1 text-emerald-800 bg-emerald-50 border border-slate-200/80 rounded-lg text-xs font-bold whitespace-nowrap shadow-2xs" title="Disetujui oleh: {{ $approvalPengajuBy }} ({{ $approvalPengajuAt }})">
+                                <i class="fa-solid fa-check text-[9px] me-1 text-emerald-600"></i> Diterima
+                            </span>
+                        @endif
                     @else
-                        <span class="inline-flex items-center px-2 py-1 text-rose-800 bg-rose-50 border border-slate-200/80 rounded-lg text-xs font-bold whitespace-nowrap">
-                            <i class="fa-solid fa-xmark text-[9px] me-1 text-rose-600"></i> Ditolak
-                        </span>
+                        @if($canChangePengajuApproval)
+                            <div class="inline-flex items-center space-x-1">
+                                <button type="button"
+                                        @click="submitPengajuApproval('{{ route('work-requests.update-approval-pengaju', $wri) }}', 'Diterima', $event.currentTarget)"
+                                        class="inline-flex items-center px-2 py-1 text-xs font-medium bg-white hover:bg-emerald-50 text-emerald-700 border border-slate-200/80 rounded-lg shadow-2xs transition cursor-pointer"
+                                        title="Ubah keputusan menjadi Diterima / Setujui (tersedia selama Ka. Penerima belum memverifikasi)">
+                                    <i class="fa-solid fa-check text-[10px]"></i>
+                                </button>
+                                <span class="inline-flex items-center px-2 py-1 text-rose-800 bg-rose-50 border border-slate-200/80 rounded-lg text-xs font-bold whitespace-nowrap shadow-2xs" title="Ditolak oleh: {{ $approvalPengajuBy }} ({{ $approvalPengajuAt }})">
+                                    <i class="fa-solid fa-xmark text-[9px] me-1 text-rose-600"></i> Ditolak
+                                </span>
+                            </div>
+                        @else
+                            <span class="inline-flex items-center px-2 py-1 text-rose-800 bg-rose-50 border border-slate-200/80 rounded-lg text-xs font-bold whitespace-nowrap" title="Ditolak oleh: {{ $approvalPengajuBy }} ({{ $approvalPengajuAt }})">
+                                <i class="fa-solid fa-xmark text-[9px] me-1 text-rose-600"></i> Ditolak
+                            </span>
+                        @endif
                     @endif
                 </td>
 
@@ -469,8 +508,8 @@
                                     <span>Tugaskan</span>
                                 </button>
                                 <button type="button" 
-                                        @click="openRejectModal('{{ route('work-requests.reject', $wri) }}', '{{ $wri->wri_number }}')" 
-                                        class="inline-flex items-center px-2 py-1 text-xs font-medium bg-white hover:bg-rose-50 text-rose-600 border border-slate-200/80 rounded-lg shadow-2xs transition"
+                                        @click="openRejectModal('{{ route('work-requests.reject', $wri) }}', '{{ $wri->wri_number }}', 'penerima')" 
+                                        class="inline-flex items-center px-2 py-1 text-xs font-medium bg-white hover:bg-rose-50 text-rose-600 border border-slate-200/80 rounded-lg shadow-2xs transition cursor-pointer"
                                         title="Tolak pengerjaan mesin">
                                     <i class="fa-solid fa-ban text-[10px]"></i>
                                 </button>

@@ -213,6 +213,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
         // Approval Workflow Ka. Bagian
         Route::post('/work-requests/{workRequest}/approve-pengaju', [\App\Http\Controllers\WorkRequestController::class, 'approvePengaju'])
             ->name('work-requests.approve-pengaju');
+        Route::put('/work-requests/{workRequest}/approval-pengaju', [\App\Http\Controllers\WorkRequestController::class, 'updateApprovalPengaju'])
+            ->name('work-requests.update-approval-pengaju');
         Route::post('/work-requests/{workRequest}/approve-penerima', [\App\Http\Controllers\WorkRequestController::class, 'approvePenerima'])
             ->name('work-requests.approve-penerima');
         Route::post('/work-requests/{workRequest}/reject', [\App\Http\Controllers\WorkRequestController::class, 'reject'])

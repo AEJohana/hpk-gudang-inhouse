@@ -54,6 +54,7 @@
             <!-- Form Body -->
             <form :action="rejectData.actionUrl" method="POST" class="p-5 space-y-4">
                 @csrf
+                <input type="hidden" name="reject_side" :value="rejectData.side || 'penerima'">
                 <div class="p-3 bg-rose-50 border border-rose-200 rounded-2xl text-xs text-rose-900 space-y-1">
                     <p class="font-bold flex items-center">
                         <i class="fa-solid fa-circle-exclamation me-1.5 text-rose-600"></i>
