@@ -1007,4 +1007,401 @@ class TransactionStockLimitTest extends TestCase
         $this->assertEquals(30.0, (float) StockBalance::where('component_id', $this->component->id)->where('specific_location_code', 'R1-L1-01')->value('quantity'));
         $this->assertEquals(10.0, (float) StockBalance::where('component_id', $this->component->id)->where('specific_location_code', 'R2-L1-02')->value('quantity'));
     }
+
+    public function test_multi_item_transfer_to_same_empty_slot_requires_merge_flag_and_succeeds_when_checked(): void
+    {
+        // Simulasikan 5 komponen (2 di antaranya berbagi slot tujuan kosong yang sama R2-L2-01)
+        $comps = [$this->component]; // PN-TEST-01 di R1-L1-01 (10 pcs)
+        $origins = [
+            ['lvl' => 'L1', 'slot' => '02', 'code' => 'R1-L1-02', 'qty' => 16],
+            ['lvl' => 'L1', 'slot' => '03', 'code' => 'R1-L1-03', 'qty' => 48],
+            ['lvl' => 'L1', 'slot' => '04', 'code' => 'R1-L1-04', 'qty' => 66],
+            ['lvl' => 'L1', 'slot' => '05', 'code' => 'R1-L1-05', 'qty' => 67],
+        ];
+        foreach ($origins as $idx => $meta) {
+            $c = Component::create([
+                'part_number' => 'PN-MULTI-TRF-' . ($idx + 2),
+                'name' => 'Komponen Transfer ' . ($idx + 2),
+                'uom' => 'PCS',
+                'default_location_id' => $this->rack1->id,
+                'default_shelf_level' => $meta['lvl'],
+                'default_slot_number' => $meta['slot'],
+                'is_active' => true,
+                'source' => 'master',
+            ]);
+            StockBalance::create([
+                'component_id' => $c->id,
+                'location_id' => $this->rack1->id,
+                'quantity' => $meta['qty'],
+                'shelf_level' => $meta['lvl'],
+                'slot_number' => $meta['slot'],
+                'specific_location_code' => $meta['code'],
+            ]);
+            $comps[] = $c;
+        }
+
+        $basePayload = [
+            'type' => 'transfer',
+            'items' => [
+                [
+                    'component_id' => $comps[0]->id,
+                    'from_location_id' => $this->rack1->id,
+                    'from_shelf_level' => 'L1',
+                    'from_slot_number' => '01',
+                    'from_specific_code' => 'R1-L1-01',
+                    'to_location_id' => $this->rack2->id,
+                    'to_shelf_level' => 'L2',
+                    'to_slot_number' => '01',
+                    'to_specific_code' => 'R2-L2-01',
+                    'quantity' => 10,
+                    'full_relocation' => 1,
+                    'allow_merge_slot' => 0,
+                ],
+                [
+                    // Item ke-2 menuju slot kosong yang sama (R2-L2-01) TANPA allow_merge_slot -> wajib ditolak
+                    'component_id' => $comps[1]->id,
+                    'from_location_id' => $this->rack1->id,
+                    'from_shelf_level' => 'L1',
+                    'from_slot_number' => '02',
+                    'from_specific_code' => 'R1-L1-02',
+                    'to_location_id' => $this->rack2->id,
+                    'to_shelf_level' => 'L2',
+                    'to_slot_number' => '01',
+                    'to_specific_code' => 'R2-L2-01',
+                    'quantity' => 16,
+                    'full_relocation' => 1,
+                    'allow_merge_slot' => 0,
+                ],
+                [
+                    'component_id' => $comps[2]->id,
+                    'from_location_id' => $this->rack1->id,
+                    'from_shelf_level' => 'L1',
+                    'from_slot_number' => '03',
+                    'from_specific_code' => 'R1-L1-03',
+                    'to_location_id' => $this->rack2->id,
+                    'to_shelf_level' => 'L2',
+                    'to_slot_number' => '02',
+                    'to_specific_code' => 'R2-L2-02',
+                    'quantity' => 48,
+                    'full_relocation' => 1,
+                    'allow_merge_slot' => 0,
+                ],
+                [
+                    'component_id' => $comps[3]->id,
+                    'from_location_id' => $this->rack1->id,
+                    'from_shelf_level' => 'L1',
+                    'from_slot_number' => '04',
+                    'from_specific_code' => 'R1-L1-04',
+                    'to_location_id' => $this->rack2->id,
+                    'to_shelf_level' => 'L2',
+                    'to_slot_number' => '03',
+                    'to_specific_code' => 'R2-L2-03',
+                    'quantity' => 66,
+                    'full_relocation' => 1,
+                    'allow_merge_slot' => 0,
+                ],
+                [
+                    'component_id' => $comps[4]->id,
+                    'from_location_id' => $this->rack1->id,
+                    'from_shelf_level' => 'L1',
+                    'from_slot_number' => '05',
+                    'from_specific_code' => 'R1-L1-05',
+                    'to_location_id' => $this->rack2->id,
+                    'to_shelf_level' => 'L2',
+                    'to_slot_number' => '04',
+                    'to_specific_code' => 'R2-L2-04',
+                    'quantity' => 67,
+                    'full_relocation' => 1,
+                    'allow_merge_slot' => 0,
+                ],
+            ],
+        ];
+
+        // 1. Tanpa allow_merge_slot pada Item #2 -> ditolak & rollback penuh (0 transaksi tersimpan)
+        $this->actingAs($this->staff)
+            ->from(route('transactions.create'))
+            ->post(route('transactions.store'), $basePayload)
+            ->assertRedirect(route('transactions.create'))
+            ->assertSessionHasErrors('items');
+
+        $this->assertEquals(0, Transaction::count());
+        $this->assertEquals(10.0, (float) StockBalance::where('component_id', $comps[0]->id)->where('specific_location_code', 'R1-L1-01')->value('quantity'));
+        $this->assertEquals(0.0, (float) StockBalance::where('location_id', $this->rack2->id)->sum('quantity'));
+
+        // 2. Dengan allow_merge_slot = 1 pada Item #2 (Item #1 tetap 0 karena slot tadinya kosong) -> SEMUA 5 item berhasil!
+        $basePayload['items'][1]['allow_merge_slot'] = 1;
+        $okRes = $this->actingAs($this->staff)
+            ->from(route('transactions.create'))
+            ->post(route('transactions.store'), $basePayload);
+
+        $okRes->assertRedirect(route('transactions.index'))
+            ->assertSessionHas('success');
+
+        $this->assertEquals(5, Transaction::count());
+        $this->assertEquals(10.0, (float) StockBalance::where('component_id', $comps[0]->id)->where('specific_location_code', 'R2-L2-01')->value('quantity'));
+        $this->assertEquals(16.0, (float) StockBalance::where('component_id', $comps[1]->id)->where('specific_location_code', 'R2-L2-01')->value('quantity'));
+        $this->assertEquals(48.0, (float) StockBalance::where('component_id', $comps[2]->id)->where('specific_location_code', 'R2-L2-02')->value('quantity'));
+        $this->assertEquals(66.0, (float) StockBalance::where('component_id', $comps[3]->id)->where('specific_location_code', 'R2-L2-03')->value('quantity'));
+        $this->assertEquals(67.0, (float) StockBalance::where('component_id', $comps[4]->id)->where('specific_location_code', 'R2-L2-04')->value('quantity'));
+
+        $comps[0]->refresh();
+        $comps[1]->refresh();
+        $this->assertSame($this->rack2->id, (int) $comps[0]->default_location_id);
+        $this->assertSame('L2', $comps[0]->default_shelf_level);
+        $this->assertSame('01', $comps[0]->default_slot_number);
+        $this->assertSame($this->rack2->id, (int) $comps[1]->default_location_id);
+        $this->assertSame('L2', $comps[1]->default_shelf_level);
+        $this->assertSame('01', $comps[1]->default_slot_number);
+    }
+
+    public function test_multi_item_transfer_chain_relocation_succeeds_regardless_of_item_order(): void
+    {
+        $compB = Component::create([
+            'part_number' => 'PN-CHAIN-B',
+            'name' => 'Bracket Chain B',
+            'uom' => 'PCS',
+            'default_location_id' => $this->rack1->id,
+            'default_shelf_level' => 'L1',
+            'default_slot_number' => '02',
+            'is_active' => true,
+            'source' => 'master',
+        ]);
+        StockBalance::create([
+            'component_id' => $compB->id,
+            'location_id' => $this->rack1->id,
+            'quantity' => 20,
+            'shelf_level' => 'L1',
+            'slot_number' => '02',
+            'specific_location_code' => 'R1-L1-02',
+        ]);
+
+        // Comp A (R1-L1-01 -> R1-L1-02) di urutan PERTAMA, Comp B (R1-L1-02 -> R1-L1-03) di urutan KEDUA (allow_merge_slot = 0)
+        $res = $this->actingAs($this->staff)->post(route('transactions.store'), [
+            'type' => 'transfer',
+            'items' => [
+                [
+                    'component_id' => $this->component->id,
+                    'from_location_id' => $this->rack1->id,
+                    'from_shelf_level' => 'L1',
+                    'from_slot_number' => '01',
+                    'from_specific_code' => 'R1-L1-01',
+                    'to_location_id' => $this->rack1->id,
+                    'to_shelf_level' => 'L1',
+                    'to_slot_number' => '02',
+                    'to_specific_code' => 'R1-L1-02',
+                    'quantity' => 10,
+                    'full_relocation' => 1,
+                    'allow_merge_slot' => 0,
+                ],
+                [
+                    'component_id' => $compB->id,
+                    'from_location_id' => $this->rack1->id,
+                    'from_shelf_level' => 'L1',
+                    'from_slot_number' => '02',
+                    'from_specific_code' => 'R1-L1-02',
+                    'to_location_id' => $this->rack1->id,
+                    'to_shelf_level' => 'L1',
+                    'to_slot_number' => '03',
+                    'to_specific_code' => 'R1-L1-03',
+                    'quantity' => 20,
+                    'full_relocation' => 1,
+                    'allow_merge_slot' => 0,
+                ],
+            ],
+        ]);
+
+        $res->assertRedirect(route('transactions.index'))
+            ->assertSessionHas('success');
+
+        $this->assertEquals(2, Transaction::count());
+        $this->assertEquals(10.0, (float) StockBalance::where('component_id', $this->component->id)->where('specific_location_code', 'R1-L1-02')->value('quantity'));
+        $this->assertEquals(20.0, (float) StockBalance::where('component_id', $compB->id)->where('specific_location_code', 'R1-L1-03')->value('quantity'));
+        $this->assertSame(0, StockBalance::where('component_id', $compB->id)->where('specific_location_code', 'R1-L1-02')->count());
+    }
+
+    public function test_multi_item_transfer_rejects_chain_when_occupant_only_leaves_partially(): void
+    {
+        $compB = Component::create([
+            'part_number' => 'PN-PARTIAL-B',
+            'name' => 'Bracket Partial B',
+            'uom' => 'PCS',
+            'default_location_id' => $this->rack1->id,
+            'default_shelf_level' => 'L1',
+            'default_slot_number' => '02',
+            'is_active' => true,
+            'source' => 'master',
+        ]);
+        StockBalance::create([
+            'component_id' => $compB->id,
+            'location_id' => $this->rack1->id,
+            'quantity' => 20,
+            'shelf_level' => 'L1',
+            'slot_number' => '02',
+            'specific_location_code' => 'R1-L1-02',
+        ]);
+
+        // Comp B hanya pindah sebagian (10 dari 20, sisa 10 di R1-L1-02) -> Comp A masuk R1-L1-02 tanpa merge wajib ditolak & rollback penuh
+        $this->actingAs($this->staff)->post(route('transactions.store'), [
+            'type' => 'transfer',
+            'items' => [
+                [
+                    'component_id' => $this->component->id,
+                    'from_location_id' => $this->rack1->id,
+                    'from_specific_code' => 'R1-L1-01',
+                    'to_location_id' => $this->rack1->id,
+                    'to_specific_code' => 'R1-L1-02',
+                    'quantity' => 10,
+                    'full_relocation' => 1,
+                    'allow_merge_slot' => 0,
+                ],
+                [
+                    'component_id' => $compB->id,
+                    'from_location_id' => $this->rack1->id,
+                    'from_specific_code' => 'R1-L1-02',
+                    'to_location_id' => $this->rack1->id,
+                    'to_specific_code' => 'R1-L1-03',
+                    'quantity' => 10,
+                    'full_relocation' => 0,
+                    'allow_merge_slot' => 0,
+                ],
+            ],
+        ])->assertSessionHasErrors('items');
+
+        $this->assertEquals(0, Transaction::count());
+        $this->assertEquals(10.0, (float) StockBalance::where('component_id', $this->component->id)->where('specific_location_code', 'R1-L1-01')->value('quantity'));
+        $this->assertEquals(20.0, (float) StockBalance::where('component_id', $compB->id)->where('specific_location_code', 'R1-L1-02')->value('quantity'));
+    }
+
+    public function test_multi_item_transfer_rejects_duplicate_full_relocation_of_same_component_origin(): void
+    {
+        $this->actingAs($this->staff)->post(route('transactions.store'), [
+            'type' => 'transfer',
+            'items' => [
+                [
+                    'component_id' => $this->component->id,
+                    'from_location_id' => $this->rack1->id,
+                    'from_specific_code' => 'R1-L1-01',
+                    'to_location_id' => $this->rack2->id,
+                    'to_specific_code' => 'R2-L1-01',
+                    'quantity' => 10,
+                    'full_relocation' => 1,
+                ],
+                [
+                    'component_id' => $this->component->id,
+                    'from_location_id' => $this->rack1->id,
+                    'from_specific_code' => 'R1-L1-01',
+                    'to_location_id' => $this->rack2->id,
+                    'to_specific_code' => 'R2-L1-02',
+                    'quantity' => 0,
+                    'full_relocation' => 1,
+                ],
+            ],
+        ])->assertSessionHasErrors('items');
+
+        $this->assertEquals(0, Transaction::count());
+        $this->component->refresh();
+        $this->assertSame($this->rack1->id, (int) $this->component->default_location_id);
+        $this->assertEquals(10.0, (float) StockBalance::where('component_id', $this->component->id)->where('specific_location_code', 'R1-L1-01')->value('quantity'));
+    }
+
+    public function test_create_page_renders_validation_error_banner_toast_and_restores_old_multi_items(): void
+    {
+        $other = Component::create([
+            'part_number' => 'PN-OCC-RESTORE',
+            'name' => 'Penghuni Slot Restore',
+            'uom' => 'PCS',
+            'default_location_id' => $this->rack2->id,
+            'default_shelf_level' => 'L1',
+            'default_slot_number' => '05',
+            'is_active' => true,
+            'source' => 'master',
+        ]);
+        StockBalance::create([
+            'component_id' => $other->id,
+            'location_id' => $this->rack2->id,
+            'quantity' => 5,
+            'shelf_level' => 'L1',
+            'slot_number' => '05',
+            'specific_location_code' => 'R2-L1-05',
+        ]);
+
+        // Submit gagal ke slot terisi -> ikuti redirect ke /transactions/create
+        $res = $this->actingAs($this->staff)
+            ->from(route('transactions.create'))
+            ->followingRedirects()
+            ->post(route('transactions.store'), [
+                'type' => 'transfer',
+                'notes' => 'Pindah rak sore',
+                'items' => [[
+                    'component_id' => $this->component->id,
+                    'from_location_id' => $this->rack1->id,
+                    'from_shelf_level' => 'L1',
+                    'from_slot_number' => '01',
+                    'from_specific_code' => 'R1-L1-01',
+                    'to_location_id' => $this->rack2->id,
+                    'to_shelf_level' => 'L1',
+                    'to_slot_number' => '05',
+                    'to_specific_code' => 'R2-L1-05',
+                    'quantity' => 10,
+                    'full_relocation' => 1,
+                    'allow_merge_slot' => 0,
+                ]],
+            ]);
+
+        $res->assertStatus(200);
+        // 1. Banner error permanen + Toast validasi gagal muncul
+        $res->assertSee('Transaksi Gagal Diproses');
+        $res->assertSee('Validasi Gagal');
+        $res->assertSee('R2-L1-05');
+        // 2. Tab tetap Transfer Rak, catatan dipulihkan, dan antrean Multi-Item tidak hilang
+        $res->assertSee("txType: 'transfer'", false);
+        $res->assertSee('Pindah rak sore');
+        $res->assertSee('Daftar 1 item Anda tetap dipertahankan di bawah');
+        $res->assertSee('"to_specific_code":"R2-L1-05"', false);
+        $res->assertSee('validateStagedItemsForSubmit', false);
+        $res->assertSee('Antrean Multi-Item', false);
+    }
+
+    public function test_transfer_handles_legacy_unpadded_slot_number_gracefully(): void
+    {
+        $legacyComp = Component::create([
+            'part_number' => 'PN-LEGACY-SLOT',
+            'name' => 'Komponen Slot Legacy',
+            'uom' => 'PCS',
+            'default_location_id' => $this->rack1->id,
+            'default_shelf_level' => 'L2',
+            'default_slot_number' => '3',
+            'is_active' => true,
+            'source' => 'master',
+        ]);
+        StockBalance::create([
+            'component_id' => $legacyComp->id,
+            'location_id' => $this->rack1->id,
+            'quantity' => 12,
+            'shelf_level' => 'L2',
+            'slot_number' => '3',
+            'specific_location_code' => null,
+        ]);
+
+        $res = $this->actingAs($this->staff)->post(route('transactions.store'), [
+            'type' => 'transfer',
+            'items' => [[
+                'component_id' => $legacyComp->id,
+                'from_location_id' => $this->rack1->id,
+                'from_shelf_level' => 'L2',
+                'from_slot_number' => '03',
+                'from_specific_code' => 'R1-L2-03',
+                'to_location_id' => $this->rack2->id,
+                'to_shelf_level' => 'L2',
+                'to_slot_number' => '06',
+                'to_specific_code' => 'R2-L2-06',
+                'quantity' => 12,
+                'full_relocation' => 1,
+            ]],
+        ]);
+
+        $res->assertRedirect();
+        $this->assertEquals(12.0, (float) StockBalance::where('component_id', $legacyComp->id)->where('specific_location_code', 'R2-L2-06')->value('quantity'));
+        $this->assertSame(0, StockBalance::where('component_id', $legacyComp->id)->where('location_id', $this->rack1->id)->count());
+    }
 }

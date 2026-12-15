@@ -1,6 +1,67 @@
 <x-app-layout>
     @php
         $slotCatalog = $slotCatalog ?? [];
+        $hasSession = request()->hasSession();
+        $initialType = $hasSession ? old('type', $defaultType) : $defaultType;
+        if (!in_array($initialType, ['inbound', 'outbound', 'transfer', 'return'], true)) {
+            $initialType = $defaultType;
+        }
+        $initialNotes = $hasSession ? (string) old('notes', '') : '';
+        $oldItemsRaw = $hasSession ? old('items', []) : [];
+        $restoredItems = [];
+        if (is_array($oldItemsRaw) && count($oldItemsRaw) > 0) {
+            $componentsById = $components->keyBy('id');
+            $locationsById = $locations->keyBy('id');
+            foreach ($oldItemsRaw as $rawItem) {
+                if (!is_array($rawItem)) {
+                    continue;
+                }
+                $cid = (int) ($rawItem['component_id'] ?? 0);
+                $comp = $componentsById->get($cid);
+                if (!$comp) {
+                    continue;
+                }
+                $fromLocId = !empty($rawItem['from_location_id']) ? (string) $rawItem['from_location_id'] : '';
+                $toLocId = !empty($rawItem['to_location_id']) ? (string) $rawItem['to_location_id'] : '';
+                $fromCode = trim((string) ($rawItem['from_specific_code'] ?? ''));
+                $toCode = trim((string) ($rawItem['to_specific_code'] ?? ''));
+                if ($fromCode === '' && $fromLocId !== '' && ($fLoc = $locationsById->get((int) $fromLocId))) {
+                    $fromCode = $fLoc->clean_rack_code;
+                }
+                if ($toCode === '' && $toLocId !== '' && ($tLoc = $locationsById->get((int) $toLocId))) {
+                    $toCode = $tLoc->clean_rack_code;
+                }
+
+                if ($initialType === 'inbound') {
+                    $routeLabel = 'Masuk -> ' . ($toCode ?: 'Otomatis');
+                } elseif ($initialType === 'outbound') {
+                    $routeLabel = ($fromCode ?: 'Otomatis') . ' -> Keluar';
+                } else {
+                    $routeLabel = ($fromCode ?: 'Otomatis') . ' -> ' . ($toCode ?: '-');
+                }
+
+                $restoredItems[] = [
+                    'component_id' => $cid,
+                    'part_number' => $comp->part_number,
+                    'name' => $comp->name,
+                    'uom' => $comp->uom ?: 'PCS',
+                    'image_url' => '/components/' . $cid . '/photo-stream',
+                    'quantity' => max(0, (int) floor((float) ($rawItem['quantity'] ?? 0))),
+                    'from_location_id' => $fromLocId,
+                    'from_shelf_level' => (string) ($rawItem['from_shelf_level'] ?? ''),
+                    'from_slot_number' => (string) ($rawItem['from_slot_number'] ?? ''),
+                    'from_specific_code' => $fromCode,
+                    'to_location_id' => $toLocId,
+                    'to_shelf_level' => (string) ($rawItem['to_shelf_level'] ?? ''),
+                    'to_slot_number' => (string) ($rawItem['to_slot_number'] ?? ''),
+                    'to_specific_code' => $toCode,
+                    'route_label' => $routeLabel,
+                    'full_relocation' => !empty($rawItem['full_relocation']) && $rawItem['full_relocation'] !== '0',
+                    'allow_merge_slot' => !empty($rawItem['allow_merge_slot']) && $rawItem['allow_merge_slot'] !== '0',
+                    'is_wr_adhoc' => (bool) ($comp->is_wr_adhoc ?? false),
+                ];
+            }
+        }
     @endphp
     <x-slot name="header">
         <div class="flex flex-col items-start gap-1 sm:gap-1.5">
@@ -21,6 +82,29 @@
     <div class="max-w-xl mx-auto px-3 sm:px-4 py-4 sm:py-6" x-data="transactionForm()">
         <form x-ref="txForm" method="POST" action="{{ route('transactions.store') }}" @submit="validateSubmit($event)" class="space-y-4">
             @csrf
+
+            @if (isset($errors) && $errors->any())
+                <div class="p-3.5 bg-rose-50 border border-rose-300 rounded-2xl flex items-start space-x-3 text-xs text-rose-900 shadow-2xs" role="alert">
+                    <i class="fa-solid fa-circle-exclamation text-rose-600 text-base mt-0.5 shrink-0"></i>
+                    <div class="flex-1 min-w-0 space-y-1">
+                        <p class="font-bold text-rose-950">Transaksi Gagal Diproses</p>
+                        @if ($errors->count() === 1)
+                            <p class="text-[11px] text-rose-800 leading-relaxed">{{ $errors->first() }}</p>
+                        @else
+                            <ul class="list-disc pl-4 space-y-0.5 text-[11px] text-rose-800 leading-relaxed">
+                                @foreach ($errors->all() as $errMsg)
+                                    <li>{{ $errMsg }}</li>
+                                @endforeach
+                            </ul>
+                        @endif
+                        @if (count($restoredItems) > 0)
+                            <p class="text-[10px] text-rose-700 font-medium pt-0.5">
+                                Daftar {{ count($restoredItems) }} item Anda tetap dipertahankan di bawah — silakan perbaiki lalu proses kembali.
+                            </p>
+                        @endif
+                    </div>
+                </div>
+            @endif
 
             @if ($components->isEmpty())
                 <div class="p-3.5 bg-slate-50 border border-slate-200 rounded-xl flex items-start space-x-3 text-xs text-slate-700">
@@ -548,8 +632,8 @@
                                                     <span class="text-slate-600" x-text="' — ' + occ.name"></span>
                                                 </div>
                                                 <span class="text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0"
-                                                      :class="Number(occ.quantity || 0) > 0 ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-slate-100 text-slate-600 border border-slate-200'"
-                                                      x-text="Number(occ.quantity || 0) > 0 ? (Math.floor(Number(occ.quantity)) + ' ' + (occ.uom || 'PCS')) : 'Alamat Terdaftar • Stok 0'"></span>
+                                                      :class="occ.from_queue ? 'bg-indigo-50 text-indigo-800 border border-indigo-200' : (Number(occ.quantity || 0) > 0 ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-slate-100 text-slate-600 border border-slate-200')"
+                                                      x-text="occ.from_queue ? ('Antrean Multi-Item • ' + (Number(occ.quantity || 0) > 0 ? (Math.floor(Number(occ.quantity)) + ' ' + (occ.uom || 'PCS')) : 'Stok 0')) : (Number(occ.quantity || 0) > 0 ? (Math.floor(Number(occ.quantity)) + ' ' + (occ.uom || 'PCS')) : 'Alamat Terdaftar • Stok 0')"></span>
                                             </div>
                                         </template>
                                     </div>
@@ -603,7 +687,7 @@
                         </button>
                         <input type="number" 
                                step="1" 
-                               :min="isZeroStockRelocation() ? 0 : 1"
+                               :min="(items.length > 0 && !selectedComp) ? null : (isZeroStockRelocation() ? 0 : 1)"
                                :max="isStockLimited() && selectedComp ? maxQtyForInput() : null"
                                :readonly="txType === 'transfer' && fullRelocation"
                                placeholder="0"
@@ -640,7 +724,7 @@
                 </div>
 
                 <!-- 8. TANGGAL REALTIME & CATATAN OPSIONAL (COLLAPSIBLE) -->
-                <div x-data="{ expanded: false }" class="pt-1 border-t border-slate-100">
+                <div x-data="{ expanded: {{ $initialNotes !== '' ? 'true' : 'false' }} }" class="pt-1 border-t border-slate-100">
                     <button type="button" @click="expanded = !expanded" class="text-[11px] font-medium text-slate-600 hover:text-slate-900 flex items-center space-x-1 cursor-pointer">
                         <i class="fa-solid fa-chevron-right text-[8px] transition-transform" :class="{ 'rotate-90': expanded }"></i>
                         <span>Tanggal & Catatan Tambahan</span>
@@ -661,6 +745,7 @@
                             <label class="block text-[11px] font-medium text-slate-600 mb-1">Catatan Transaksi</label>
                             <input type="text" 
                                    name="notes" 
+                                   value="{{ $initialNotes }}"
                                    placeholder="Keterangan transaksi (opsional)..." 
                                    class="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:ring-1 focus:ring-slate-900 focus:outline-none text-slate-800">
                         </div>
@@ -747,10 +832,21 @@
                     </div>
                 </template>
 
-                <!-- 10. TOMBOL KONFIRMASI TRANSAKSI (FORMAL NAVY HPK) -->
+                <!-- 10. PESAN VALIDASI PRA-SUBMIT & TOMBOL KONFIRMASI TRANSAKSI (FORMAL NAVY HPK) -->
+                <div x-show="submitError" style="display: none;" class="p-2.5 bg-rose-50 border border-rose-300 rounded-xl flex items-start justify-between gap-2 text-[11px] text-rose-800" role="alert">
+                    <div class="flex items-start gap-2 min-w-0">
+                        <i class="fa-solid fa-circle-exclamation text-rose-600 mt-0.5 shrink-0"></i>
+                        <span class="leading-snug font-medium" x-text="submitError"></span>
+                    </div>
+                    <button type="button" @click="submitError = null" class="text-rose-400 hover:text-rose-700 p-0.5 shrink-0 cursor-pointer" title="Tutup">
+                        <i class="fa-solid fa-xmark text-xs"></i>
+                    </button>
+                </div>
+
                 <div class="pt-2">
                     <button type="submit" 
-                            class="w-full py-2.5 px-4 bg-[#0a2342] hover:bg-slate-800 active:bg-slate-950 text-white font-medium text-xs rounded-xl shadow-2xs transition flex items-center justify-center space-x-1.5 cursor-pointer">
+                            :disabled="isSubmitting"
+                            class="w-full py-2.5 px-4 bg-[#0a2342] hover:bg-slate-800 active:bg-slate-950 text-white font-medium text-xs rounded-xl shadow-2xs transition flex items-center justify-center space-x-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-wait">
                         <span x-text="items.length > 0 ? ('Proses Transaksi (' + items.length + ' Item)') : 'Konfirmasi Transaksi'"></span>
                     </button>
                 </div>
@@ -763,7 +859,7 @@
              style="display: none;"
              class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs"
              :class="{ 'pointer-events-none': !confirmModalOpen }">
-            <div @click.away="confirmModalOpen = false"
+            <div @click.away="if (!isSubmitting) confirmModalOpen = false"
                  class="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden">
                 <div class="px-5 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
                     <div class="flex items-center gap-2.5">
@@ -775,7 +871,7 @@
                             <p class="text-[11px] text-slate-500">Pastikan data transaksi sudah benar sebelum diproses.</p>
                         </div>
                     </div>
-                    <button type="button" @click="confirmModalOpen = false" class="text-slate-400 hover:text-slate-700 p-1 rounded-lg cursor-pointer">
+                    <button type="button" :disabled="isSubmitting" @click="if (!isSubmitting) confirmModalOpen = false" class="text-slate-400 hover:text-slate-700 p-1 rounded-lg cursor-pointer disabled:opacity-40">
                         <i class="fa-solid fa-xmark"></i>
                     </button>
                 </div>
@@ -839,9 +935,27 @@
                         </template>
 
                         <template x-if="items.length > 0">
-                            <div class="pt-2 border-t border-slate-200/80 flex items-center justify-between">
-                                <span class="text-slate-500">Total Item</span>
-                                <span class="font-bold text-slate-900" x-text="items.length + ' Komponen'"></span>
+                            <div class="pt-2 border-t border-slate-200/80 space-y-2">
+                                <div class="flex items-center justify-between">
+                                    <span class="text-slate-500">Total Item</span>
+                                    <span class="font-bold text-slate-900" x-text="items.length + ' Komponen'"></span>
+                                </div>
+                                <div class="max-h-44 overflow-y-auto space-y-1.5 pr-0.5">
+                                    <template x-for="(cItem, cIdx) in items" :key="'cfm-multi-' + cIdx">
+                                        <div class="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-[11px]">
+                                            <div class="flex items-center justify-between gap-2">
+                                                <span class="font-mono font-bold text-slate-900 truncate" x-text="(cIdx + 1) + '. ' + cItem.part_number"></span>
+                                                <span class="font-mono font-bold text-slate-800 shrink-0" x-text="cItem.quantity + ' ' + (cItem.uom || 'PCS')"></span>
+                                            </div>
+                                            <div class="text-[10px] text-slate-600 truncate" x-text="cItem.name"></div>
+                                            <div class="mt-0.5 flex items-center gap-1.5 flex-wrap text-[10px]">
+                                                <span class="font-mono font-semibold text-slate-700" x-text="cItem.route_label"></span>
+                                                <span x-show="cItem.full_relocation" class="px-1.5 py-0.2 rounded bg-blue-50 text-blue-800 border border-blue-200 font-semibold text-[9px]" x-text="Number(cItem.quantity) === 0 ? 'Relokasi Stok 0' : 'Pindah Penuh'"></span>
+                                                <span x-show="cItem.allow_merge_slot" class="px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-300 font-semibold text-[9px]">Gabung Slot</span>
+                                            </div>
+                                        </div>
+                                    </template>
+                                </div>
                             </div>
                         </template>
                     </div>
@@ -849,14 +963,17 @@
 
                 <div class="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
                     <button type="button"
+                            :disabled="isSubmitting"
                             @click="confirmModalOpen = false"
-                            class="px-4 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-semibold rounded-xl cursor-pointer">
+                            class="px-4 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-semibold rounded-xl cursor-pointer disabled:opacity-50">
                         Batal
                     </button>
                     <button type="button"
+                            :disabled="isSubmitting"
                             @click="proceedSubmit()"
-                            class="px-4 py-2 bg-[#0a2342] hover:bg-slate-800 text-white text-xs font-bold rounded-xl shadow-xs cursor-pointer">
-                        Ya, Yakin &amp; Proses
+                            class="px-4 py-2 bg-[#0a2342] hover:bg-slate-800 text-white text-xs font-bold rounded-xl shadow-xs cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait">
+                        <i x-show="isSubmitting" style="display: none;" class="fa-solid fa-spinner fa-spin text-[11px]"></i>
+                        <span x-text="isSubmitting ? 'Memproses...' : 'Ya, Yakin & Proses'"></span>
                     </button>
                 </div>
             </div>
@@ -867,7 +984,7 @@
     <script>
         function transactionForm() {
             return {
-                txType: '{{ $defaultType }}',
+                txType: '{{ $initialType }}',
                 searchQuery: '',
                 selectedComp: null,
                 itemQty: '',
@@ -883,7 +1000,7 @@
                 toSpecificCode: '',
                 toSlotQuery: '',
                 toSlotOpen: false,
-                fullRelocation: '{{ $defaultType }}' === 'transfer',
+                fullRelocation: '{{ $initialType }}' === 'transfer',
                 allowMergeSlot: false,
                 outboundSplitMode: false,
                 outboundAllocations: [],
@@ -891,13 +1008,15 @@
                 inboundSplitMode: false,
                 inboundSplits: [],
                 inboundSplitSeq: 1,
-                items: [],
+                items: {!! json_encode($restoredItems) !!},
                 errorMessage: null,
+                submitError: null,
                 scannerActive: false,
                 html5QrCode: null,
                 dropdownOpen: false,
                 confirmModalOpen: false,
                 confirmedSubmit: false,
+                isSubmitting: false,
 
                 allSlots: {!! json_encode($slotCatalog) !!},
 
@@ -993,8 +1112,12 @@
 
                 init() {
                     this.fullRelocation = (this.txType === 'transfer');
+                    window.addEventListener('pageshow', () => {
+                        this.isSubmitting = false;
+                        this.confirmedSubmit = false;
+                    });
                     const presetId = '{{ request("component_id") }}';
-                    if (presetId) {
+                    if (presetId && this.items.length === 0) {
                         this.lookupById(presetId);
                     }
                 },
@@ -1091,10 +1214,88 @@
                     this.allowMergeSlot = false;
                 },
 
+                slotBaseStockForComponent(compId, slotCode) {
+                    const comp = this.allComponents.find(c => Number(c.id) === Number(compId));
+                    if (!comp || !slotCode || !comp.slot_stocks) return 0;
+                    const target = String(slotCode).toLowerCase();
+                    for (const [code, qty] of Object.entries(comp.slot_stocks)) {
+                        if (code.toLowerCase() === target) {
+                            return Math.max(0, Math.floor(Number(qty || 0)));
+                        }
+                    }
+                    return 0;
+                },
+
                 otherOccupantsForSlot(slot) {
-                    if (!slot || slot.is_holding || !Array.isArray(slot.occupants)) return [];
+                    if (!slot || slot.is_holding) return [];
                     const currentCompId = this.selectedComp ? Number(this.selectedComp.id) : null;
-                    return slot.occupants.filter(o => currentCompId === null || Number(o.component_id) !== currentCompId);
+                    const slotCodeLower = String(slot.code || '').toLowerCase();
+
+                    const map = new Map();
+                    if (Array.isArray(slot.occupants)) {
+                        for (const occ of slot.occupants) {
+                            const cid = Number(occ.component_id);
+                            if (currentCompId !== null && cid === currentCompId) continue;
+                            map.set(cid, { ...occ, from_queue: false });
+                        }
+                    }
+
+                    // Proyeksikan perubahan okupansi dari antrean Multi-Item (khusus Transfer Rak)
+                    if (this.txType === 'transfer' && this.items.length > 0 && slotCodeLower !== '') {
+                        let touched = false;
+                        for (const it of this.items) {
+                            if (String(it.from_specific_code || '').toLowerCase() === slotCodeLower
+                                || String(it.to_specific_code || '').toLowerCase() === slotCodeLower) {
+                                touched = true;
+                                break;
+                            }
+                        }
+
+                        if (touched) {
+                            // 1. Penghuni yang pindah penuh keluar dari slot ini -> kosongkan dari proyeksi
+                            for (const [cid] of Array.from(map.entries())) {
+                                const leavingFull = this.items.some(it =>
+                                    Number(it.component_id) === cid
+                                    && !!it.full_relocation
+                                    && String(it.from_specific_code || '').toLowerCase() === slotCodeLower
+                                    && String(it.to_specific_code || '').toLowerCase() !== slotCodeLower
+                                );
+                                if (leavingFull) {
+                                    const baseQty = this.slotBaseStockForComponent(cid, slot.code);
+                                    const movedOutQty = this.items
+                                        .filter(it => Number(it.component_id) === cid && String(it.from_specific_code || '').toLowerCase() === slotCodeLower)
+                                        .reduce((sum, it) => sum + (Number(it.quantity) || 0), 0);
+                                    if (baseQty - movedOutQty <= 0) {
+                                        map.delete(cid);
+                                    }
+                                }
+                            }
+
+                            // 2. Komponen lain di antrean Multi-Item yang menuju slot ini -> tandai sebagai penghuni proyeksi
+                            for (const it of this.items) {
+                                const cid = Number(it.component_id);
+                                if (currentCompId !== null && cid === currentCompId) continue;
+                                if (String(it.to_specific_code || '').toLowerCase() !== slotCodeLower) continue;
+
+                                if (map.has(cid)) {
+                                    const existing = map.get(cid);
+                                    existing.quantity = Number(existing.quantity || 0) + Number(it.quantity || 0);
+                                    existing.from_queue = true;
+                                } else {
+                                    map.set(cid, {
+                                        component_id: cid,
+                                        part_number: it.part_number || '-',
+                                        name: it.name || 'Komponen di Antrean',
+                                        uom: it.uom || 'PCS',
+                                        quantity: Number(it.quantity || 0),
+                                        from_queue: true,
+                                    });
+                                }
+                            }
+                        }
+                    }
+
+                    return Array.from(map.values());
                 },
 
                 destinationOtherOccupants() {
@@ -1638,6 +1839,7 @@
                     this.fullRelocation = (type === 'transfer');
                     this.allowMergeSlot = false;
                     this.errorMessage = null;
+                    this.submitError = null;
                     this.resetMultiSlotState();
 
                     if (this.isAdhocBlockedForCurrentTab()) {
@@ -1711,12 +1913,15 @@
 
                     this.dropdownOpen = false;
                     this.errorMessage = null;
+                    this.submitError = null;
                 },
 
                 clearSelection() {
                     this.selectedComp = null;
                     this.searchQuery = '';
+                    this.itemQty = '';
                     this.dropdownOpen = false;
+                    this.submitError = null;
                     this.resetMultiSlotState();
                     this.clearFromSlot();
                     this.clearToSlot();
@@ -1843,6 +2048,7 @@
                 searchComponent() {
                     if (!this.searchQuery || !this.searchQuery.trim()) return;
                     this.errorMessage = null;
+                    this.submitError = null;
 
                     const masterParam = this.isAdhocBlockedForCurrentTab() ? '&master_only=1' : '';
                     fetch(`/api/components/search?q=${encodeURIComponent(this.searchQuery.trim())}${masterParam}`)
@@ -1954,6 +2160,17 @@
                         if (this.isSameTransferSpot()) {
                             return 'Rak/slot asal dan rak/slot tujuan tidak boleh sama.';
                         }
+                        if (this.fullRelocation && this.items.length > 0) {
+                            const curOriginKey = String(this.fromSpecificCode || this.fromLocId || '').toLowerCase();
+                            const dupFull = this.items.some(it =>
+                                Number(it.component_id) === Number(this.selectedComp.id)
+                                && !!it.full_relocation
+                                && String(it.from_specific_code || it.from_location_id || '').toLowerCase() === curOriginKey
+                            );
+                            if (dupFull) {
+                                return `Komponen "${this.selectedComp.part_number}" dari slot ${this.fromSpecificCode || 'asal'} sudah ada di Daftar Multi-Item dengan mode Pindah Rak Sepenuhnya.`;
+                            }
+                        }
                         if (this.destinationOtherOccupants().length > 0 && !this.allowMergeSlot) {
                             return 'Slot tujuan ' + this.toSpecificCode + ' sudah ditempati komponen lain. Centang "Gabungkan ke slot yang sama" atau pindahkan dulu penghuni slot tersebut ke HOLDING.';
                         }
@@ -1962,11 +2179,113 @@
                     return null;
                 },
 
+                notifyFormError(message) {
+                    this.submitError = message;
+                    if (typeof window.showToast === 'function') {
+                        window.showToast({
+                            type: 'error',
+                            title: 'Periksa Data Transaksi',
+                            message: message,
+                            duration: 5500,
+                        });
+                    }
+                },
+
+                validateStagedItemsForSubmit() {
+                    if (this.txType !== 'transfer' || this.items.length === 0) return null;
+
+                    const slotOccupants = new Map();
+                    const slotIsHolding = new Set();
+                    for (const s of this.allSlots) {
+                        const key = String(s.code || '').toLowerCase();
+                        if (!key) continue;
+                        if (s.is_holding) {
+                            slotIsHolding.add(key);
+                            continue;
+                        }
+                        const occMap = new Map();
+                        if (Array.isArray(s.occupants)) {
+                            for (const o of s.occupants) {
+                                occMap.set(Number(o.component_id), {
+                                    component_id: Number(o.component_id),
+                                    part_number: o.part_number || '-',
+                                    name: o.name || 'Komponen',
+                                });
+                            }
+                        }
+                        slotOccupants.set(key, occMap);
+                    }
+
+                    const laterMergedBySlot = new Map();
+                    for (let idx = 0; idx < this.items.length; idx++) {
+                        const it = this.items[idx];
+                        const cid = Number(it.component_id);
+                        const fromKey = String(it.from_specific_code || '').toLowerCase();
+                        const toKey = String(it.to_specific_code || '').toLowerCase();
+
+                        if (fromKey && fromKey !== toKey && it.full_relocation && slotOccupants.has(fromKey)) {
+                            const baseQty = this.slotBaseStockForComponent(cid, it.from_specific_code);
+                            const movedOutQty = this.items
+                                .filter(x => Number(x.component_id) === cid && String(x.from_specific_code || '').toLowerCase() === fromKey)
+                                .reduce((sum, x) => sum + (Number(x.quantity) || 0), 0);
+                            if (baseQty - movedOutQty <= 0) {
+                                slotOccupants.get(fromKey).delete(cid);
+                            }
+                        }
+
+                        if (toKey && !slotIsHolding.has(toKey)) {
+                            if (!slotOccupants.has(toKey)) {
+                                slotOccupants.set(toKey, new Map());
+                            }
+                            slotOccupants.get(toKey).set(cid, {
+                                component_id: cid,
+                                part_number: it.part_number || '-',
+                                name: it.name || 'Komponen',
+                            });
+
+                            if (it.allow_merge_slot) {
+                                if (!laterMergedBySlot.has(toKey)) {
+                                    laterMergedBySlot.set(toKey, new Map());
+                                }
+                                laterMergedBySlot.get(toKey).set(cid, idx);
+                            }
+                        }
+                    }
+
+                    for (let idx = 0; idx < this.items.length; idx++) {
+                        const it = this.items[idx];
+                        if (it.allow_merge_slot) continue;
+                        const toKey = String(it.to_specific_code || '').toLowerCase();
+                        if (!toKey || slotIsHolding.has(toKey)) continue;
+
+                        const cid = Number(it.component_id);
+                        const occMap = slotOccupants.get(toKey);
+                        if (!occMap) continue;
+
+                        const mergedMap = laterMergedBySlot.get(toKey);
+                        const conflicting = [];
+                        for (const [occCid, occInfo] of occMap.entries()) {
+                            if (occCid === cid) continue;
+                            const mergedIdx = mergedMap ? mergedMap.get(occCid) : undefined;
+                            if (mergedIdx !== undefined && mergedIdx > idx) continue;
+                            conflicting.push(occInfo);
+                        }
+
+                        if (conflicting.length > 0) {
+                            const preview = conflicting.slice(0, 2).map(o => `[${o.part_number}] ${o.name}`).join(', ');
+                            return `Slot tujuan ${it.to_specific_code} untuk [${it.part_number}] bentrok dengan ${preview}. Hapus item tersebut dari daftar lalu tambahkan ulang dengan mencentang "Gabungkan ke slot yang sama", atau pindahkan penghuni ke HOLDING.`;
+                        }
+                    }
+
+                    return null;
+                },
+
                 addItemToTable() {
                     if (!this.selectedComp) return;
+                    this.submitError = null;
                     const err = this.validateSingleComponentSelection();
                     if (err) {
-                        alert(err);
+                        this.notifyFormError(err);
                         return;
                     }
 
@@ -1984,18 +2303,33 @@
 
                 removeItem(idx) {
                     this.items.splice(idx, 1);
+                    this.submitError = null;
                 },
 
                 validateSubmit(e) {
+                    this.submitError = null;
                     if (this.items.length === 0 && !this.selectedComp) {
                         e.preventDefault();
-                        alert('Silakan scan atau pilih komponen terlebih dahulu!');
+                        this.notifyFormError('Silakan scan atau pilih komponen terlebih dahulu!');
+                        return false;
+                    }
+                    if (this.items.length > 0 && this.selectedComp) {
+                        e.preventDefault();
+                        this.notifyFormError(`Komponen "${this.selectedComp.part_number}" masih terpilih di form dan belum masuk Daftar Multi-Item. Klik "+ Tambah ke Daftar Multi-Item" agar ikut diproses, atau klik tombol X untuk mengosongkannya.`);
                         return false;
                     }
                     if (this.isAdhocBlockedForCurrentTab()) {
                         if (this.items.length > 0 && this.items.some(i => i.is_wr_adhoc)) {
                             e.preventDefault();
-                            alert(`Terdapat komponen sementara Work Request (Non-Master) di daftar yang tidak dapat diproses pada ${this.txTypeLabel()}.`);
+                            this.notifyFormError(`Terdapat komponen sementara Work Request (Non-Master) di daftar yang tidak dapat diproses pada ${this.txTypeLabel()}.`);
+                            return false;
+                        }
+                    }
+                    if (this.items.length > 0) {
+                        const stagedErr = this.validateStagedItemsForSubmit();
+                        if (stagedErr) {
+                            e.preventDefault();
+                            this.notifyFormError(stagedErr);
                             return false;
                         }
                     }
@@ -2003,7 +2337,7 @@
                         const err = this.validateSingleComponentSelection();
                         if (err) {
                             e.preventDefault();
-                            alert(err);
+                            this.notifyFormError(err);
                             return false;
                         }
                     }
@@ -2028,8 +2362,9 @@
                 },
 
                 proceedSubmit() {
+                    if (this.isSubmitting) return;
+                    this.isSubmitting = true;
                     this.confirmedSubmit = true;
-                    this.confirmModalOpen = false;
                     this.$nextTick(() => {
                         this.$refs.txForm.submit();
                     });

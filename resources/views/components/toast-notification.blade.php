@@ -84,6 +84,15 @@
                     });
                 @endif
 
+                @if (!session('error') && isset($errors) && $errors->any())
+                    this.addToast({
+                        type: 'error',
+                        title: 'Validasi Gagal',
+                        message: @js($errors->first() . ($errors->count() > 1 ? ' (+' . ($errors->count() - 1) . ' pesan lainnya)' : '')),
+                        duration: 6500
+                    });
+                @endif
+
                 @if (session('warning'))
                     this.addToast({
                         type: 'warning',

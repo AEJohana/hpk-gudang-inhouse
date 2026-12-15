@@ -234,6 +234,10 @@ class TransactionController extends Controller
             };
 
             $createdTransactions = [];
+            $pendingTransferChecks = [];
+            $pendingActivityLogs = [];
+            $transferOrderSeq = 0;
+            $fullRelocatedOrigins = [];
 
             // Kelompokkan baris berdasarkan component_id agar 1 komponen = 1 kode transaksi
             // (termasuk saat 1 komponen diambil lintas rak atau dibagi masuk ke beberapa rak)
@@ -326,6 +330,15 @@ class TransactionController extends Controller
                     $isFullRelocation = $type === 'transfer' && !empty($itemData['full_relocation']);
                     $allowMergeSlot = !empty($itemData['allow_merge_slot']);
                     $availableAtOrigin = 0.0;
+                    $originSlotKey = $fromLocId !== null ? $this->buildTransferSlotKey($fromLocId, $fromSlot) : 'NONE';
+
+                    if ($isFullRelocation && isset($fullRelocatedOrigins[$componentId][$originSlotKey])) {
+                        $compName = Component::whereKey($componentId)->value('name') ?? 'Komponen';
+                        $locCode = $fromSlot['specific_code'] ?: ($fromLocId ? (Location::whereKey($fromLocId)->value('rack_code') ?? "ID {$fromLocId}") : '-');
+                        throw ValidationException::withMessages([
+                            'items' => "Komponen {$compName} dari rak {$locCode} terduplikasi dengan mode Pindah Rak Sepenuhnya dalam satu antrean. Hapus baris duplikat sebelum memproses.",
+                        ]);
+                    }
 
                     if (in_array($type, ['outbound', 'transfer'], true) && $fromLocId !== null) {
                         if ($type === 'transfer' && $toLocId !== null && $fromLocId === $toLocId) {
@@ -353,7 +366,8 @@ class TransactionController extends Controller
                     $isZeroStockRelocation = $type === 'transfer'
                         && $isFullRelocation
                         && $qty <= 0.0001
-                        && $availableAtOrigin <= 0.0001;
+                        && $availableAtOrigin <= 0.0001
+                        && empty($fullRelocatedOrigins[$componentId]);
 
                     if ($qty < 0.01) {
                         if ($type === 'transfer' && $isFullRelocation && $availableAtOrigin > 0.0001) {
@@ -378,23 +392,20 @@ class TransactionController extends Controller
                         ]);
                     }
 
-                    // Proteksi Slot Tujuan Sudah Terisi (khusus Transfer Rak non-HOLDING): wajib centang Gabung Slot atau kosongkan ke HOLDING dulu
-                    if ($type === 'transfer' && $toLocId !== null && !$allowMergeSlot) {
-                        $otherOccupants = $this->findDestinationSlotOccupants($toLocId, $toSlot, $componentId, $hasCompSlotCols, $hasSbSlotCols, $hasCompSourceCol);
-                        if (!empty($otherOccupants)) {
-                            $destCode = $toSlot['specific_code'] ?: (Location::whereKey($toLocId)->value('rack_code') ?? "ID {$toLocId}");
-                            $namesPreview = collect($otherOccupants)
-                                ->take(2)
-                                ->map(fn ($o) => "[{$o['part_number']}] {$o['name']}")
-                                ->implode(', ');
-                            if (count($otherOccupants) > 2) {
-                                $namesPreview .= ' (+' . (count($otherOccupants) - 2) . ' lainnya)';
-                            }
+                    // Catat transfer untuk validasi okupansi slot tujuan Fase-2 (pasca-mutasi batch, tetap atomik dalam DB::transaction)
+                    if ($type === 'transfer' && $toLocId !== null) {
+                        $pendingTransferChecks[] = [
+                            'order' => $transferOrderSeq++,
+                            'component_id' => $componentId,
+                            'to_location_id' => $toLocId,
+                            'to_slot' => $toSlot,
+                            'allow_merge_slot' => $allowMergeSlot,
+                            'slot_key' => $this->buildTransferSlotKey($toLocId, $toSlot),
+                        ];
+                    }
 
-                            throw ValidationException::withMessages([
-                                'items' => "Slot tujuan {$destCode} sudah ditempati oleh {$namesPreview}. Centang 'Gabungkan ke slot yang sama' jika ingin berbagi slot, atau pindahkan dulu komponen tersebut ke HOLDING.",
-                            ]);
-                        }
+                    if ($isFullRelocation) {
+                        $fullRelocatedOrigins[$componentId][$originSlotKey] = true;
                     }
 
                     $itemNote = $itemData['notes'] ?? null;
@@ -465,11 +476,11 @@ class TransactionController extends Controller
                     : ' untuk 1 komponen.';
                 $firstSummary = $slotSummaries[0] ?? ['from_specific_code' => null, 'to_specific_code' => null];
 
-                ActivityLogger::transaction(
-                    $type,
-                    "Mencatat transaksi {$type} {$transaction->transaction_number} (SPK: " . ($transaction->spk_number ?: '-') . "){$slotDesc}",
-                    $transaction,
-                    [
+                $pendingActivityLogs[] = [
+                    'type' => $type,
+                    'description' => "Mencatat transaksi {$type} {$transaction->transaction_number} (SPK: " . ($transaction->spk_number ?: '-') . "){$slotDesc}",
+                    'transaction' => $transaction,
+                    'properties' => [
                         'type' => $type,
                         'spk_number' => $transaction->spk_number,
                         'component_id' => $componentId,
@@ -481,10 +492,70 @@ class TransactionController extends Controller
                         'full_relocation' => $anyFullRelocation,
                         'zero_stock_relocation' => $anyZeroStockRelocation,
                         'allow_merge_slot' => $anyAllowMergeSlot,
-                    ]
-                );
+                    ],
+                ];
 
                 $createdTransactions[] = $transaction;
+            }
+
+            // Fase 2: Validasi okupansi slot tujuan pasca-mutasi batch (mendukung relokasi berantai & merge eksplisit intra-batch secara atomik)
+            if ($type === 'transfer' && !empty($pendingTransferChecks)) {
+                $laterMergedBySlot = [];
+                foreach ($pendingTransferChecks as $entry) {
+                    if ($entry['allow_merge_slot']) {
+                        $sk = $entry['slot_key'];
+                        $cid = $entry['component_id'];
+                        $laterMergedBySlot[$sk][$cid] = max($laterMergedBySlot[$sk][$cid] ?? -1, $entry['order']);
+                    }
+                }
+
+                foreach ($pendingTransferChecks as $entry) {
+                    if ($entry['allow_merge_slot'] || $entry['to_location_id'] === null) {
+                        continue;
+                    }
+
+                    $otherOccupants = $this->findDestinationSlotOccupants(
+                        $entry['to_location_id'],
+                        $entry['to_slot'],
+                        $entry['component_id'],
+                        $hasCompSlotCols,
+                        $hasSbSlotCols,
+                        $hasCompSourceCol
+                    );
+
+                    // Kecualikan penghuni yang baru masuk pada urutan lebih akhir di batch ini DENGAN persetujuan eksplisit 'Gabungkan ke slot yang sama'
+                    $sk = $entry['slot_key'];
+                    $otherOccupants = array_values(array_filter($otherOccupants, function (array $occ) use ($laterMergedBySlot, $sk, $entry) {
+                        $occCid = (int) $occ['component_id'];
+                        $mergedOrder = $laterMergedBySlot[$sk][$occCid] ?? null;
+                        return $mergedOrder === null || $mergedOrder <= $entry['order'];
+                    }));
+
+                    if (!empty($otherOccupants)) {
+                        $destCode = $entry['to_slot']['specific_code']
+                            ?: (Location::whereKey($entry['to_location_id'])->value('rack_code') ?? "ID {$entry['to_location_id']}");
+                        $namesPreview = collect($otherOccupants)
+                            ->take(2)
+                            ->map(fn ($o) => "[{$o['part_number']}] {$o['name']}")
+                            ->implode(', ');
+                        if (count($otherOccupants) > 2) {
+                            $namesPreview .= ' (+' . (count($otherOccupants) - 2) . ' lainnya)';
+                        }
+
+                        throw ValidationException::withMessages([
+                            'items' => "Slot tujuan {$destCode} sudah ditempati oleh {$namesPreview}. Centang 'Gabungkan ke slot yang sama' jika ingin berbagi slot, atau pindahkan dulu komponen tersebut ke HOLDING.",
+                        ]);
+                    }
+                }
+            }
+
+            foreach ($pendingActivityLogs as $logEntry) {
+                ActivityLogger::transaction(
+                    $logEntry['type'],
+                    $logEntry['description'],
+                    $logEntry['transaction'],
+                    $logEntry['properties']
+                );
             }
 
             if (count($createdTransactions) === 1) {
@@ -934,6 +1005,15 @@ class TransactionController extends Controller
         ];
     }
 
+    protected function buildTransferSlotKey(int $locationId, array $slot): string
+    {
+        if (!empty($slot['has_slot']) && !empty($slot['specific_code'])) {
+            return $locationId . ':' . strtoupper((string) $slot['specific_code']);
+        }
+
+        return $locationId . ':LOC';
+    }
+
     protected function applySlotFilter($query, array $slot, bool $hasSbSlotCols): void
     {
         if (!$hasSbSlotCols || empty($slot['has_slot']) || empty($slot['specific_code'])) {
@@ -943,13 +1023,17 @@ class TransactionController extends Controller
         $code = $slot['specific_code'];
         $lvl = $slot['shelf_level'];
         $slotNum = $slot['slot_number'];
+        $slotVariants = array_values(array_unique(array_filter([
+            $slotNum,
+            $slotNum !== null ? ltrim((string) $slotNum, '0') : null,
+        ], fn ($v) => $v !== null && $v !== '')));
 
-        $query->where(function ($q) use ($code, $lvl, $slotNum) {
+        $query->where(function ($q) use ($code, $lvl, $slotVariants) {
             $q->where('specific_location_code', $code)
               ->orWhere('specific_location_code', 'like', "%-{$code}");
-            if ($lvl && $slotNum) {
-                $q->orWhere(function ($q2) use ($lvl, $slotNum) {
-                    $q2->where('shelf_level', $lvl)->where('slot_number', $slotNum);
+            if ($lvl && !empty($slotVariants)) {
+                $q->orWhere(function ($q2) use ($lvl, $slotVariants) {
+                    $q2->where('shelf_level', $lvl)->whereIn('slot_number', $slotVariants);
                 });
             }
         });
