@@ -820,6 +820,18 @@ Menggantikan Peta Gudang 2D (`/warehouse-map` yang telah dihapus permanen), peng
    - Dropdown mikro paginasi & batas baris (`data-per-page-select`, `name="per_page"`, serta filter jumlah baris pada detail komponen) memakai atribut `data-smart-search="false"` agar tetap tampil modern seragam tanpa kotak cari.
    - Elemen `<select>` asli dipertahankan tersembunyi (`.hpk-ss-native`) dengan proxy sinkronisasi 2 arah penuh terhadap Alpine `x-model` / `@change` / `x-show` / `:disabled`, `live-filter.js` (termasuk tombol Reset), `FormData`, dan validasi HTML5 `required`.
 
+---
+
+## 34. SOP Pemindaian Global QR Scanner (Lokasi Slot Spesifik & Kamera Auto-Collapse)
+
+1. **Lokasi Rak Spesifik & Multi-Slot (`ComponentController::searchApi()`):**
+   - Hasil pemindaian Global QR Scanner menampilkan **kode slot penyimpanan spesifik** (mis. **`R6-L2-05`**, **`Floor 1A`**, atau **`HOLDING`**) dalam bentuk badge monospace tebal, bukan lagi teks rentang lantai umum (`Rak 6 - Lantai 1-4`).
+   - Apabila saldo fisik komponen tersebar di lebih dari 1 slot rak, seluruh kode slot beserta kuantitas masing-masing ditampilkan sekaligus (slot utama disorot biru, slot cadangan berwarna slate) agar operator lapangan langsung mengetahui posisi barang tanpa menebak-nebak.
+2. **Kamera Kompak & Auto-Collapse Pasca-Scan (`layouts/app.blade.php` & `layouts/admin.blade.php`):**
+   - Saat kamera aktif, tinggi viewport dibatasi kompak (`200–220px`) sehingga kamera dan input manual/Barcode Gun tampil pas di layar tablet.
+   - Begitu QR/Barcode terbaca dan komponen ditemukan, kamera **otomatis berhenti dan terlipat** sehingga kartu hasil komponen langsung tampil di bagian teratas modal tanpa perlu scroll, sekaligus menghemat baterai tablet dan mencegah spam pemanggilan API.
+   - Operator dapat menekan 1 tombol **`Scan Lagi`** untuk menyalakan kembali kamera guna memindai part berikutnya, atau langsung menembak Barcode Gun / mengetik kode pada kolom input manual di bawah kartu hasil.
+
 
 
 

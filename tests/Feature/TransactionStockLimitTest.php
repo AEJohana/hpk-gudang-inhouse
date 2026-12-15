@@ -1404,4 +1404,113 @@ class TransactionStockLimitTest extends TestCase
         $this->assertEquals(12.0, (float) StockBalance::where('component_id', $legacyComp->id)->where('specific_location_code', 'R2-L2-06')->value('quantity'));
         $this->assertSame(0, StockBalance::where('component_id', $legacyComp->id)->where('location_id', $this->rack1->id)->count());
     }
+
+    public function test_search_api_returns_specific_slot_code_and_multi_slot_breakdown(): void
+    {
+        Permission::firstOrCreate(['name' => 'master-komponen.view', 'guard_name' => 'web']);
+        $this->staff->givePermissionTo('master-komponen.view');
+
+        // 1. Komponen dengan slot default spesifik & stok tersebar di 2 slot (Utama + Cadangan)
+        $multiSlotComp = Component::create([
+            'part_number' => 'CSAP10600120030',
+            'name' => 'PALANGAN SPAKBOARD ADR 25',
+            'uom' => 'PCS',
+            'default_location_id' => $this->rack1->id,
+            'default_shelf_level' => 'L2',
+            'default_slot_number' => '05',
+            'is_active' => true,
+            'source' => 'master',
+        ]);
+        StockBalance::create([
+            'component_id' => $multiSlotComp->id,
+            'location_id' => $this->rack1->id,
+            'quantity' => 50,
+            'shelf_level' => 'L2',
+            'slot_number' => '05',
+            'specific_location_code' => 'R1-L2-05',
+        ]);
+        StockBalance::create([
+            'component_id' => $multiSlotComp->id,
+            'location_id' => $this->rack2->id,
+            'quantity' => 19,
+            'shelf_level' => 'L3',
+            'slot_number' => '04',
+            'specific_location_code' => '1-R2-L3-04', // format legacy berawalan zona -> wajib ternormalisasi
+        ]);
+
+        $res = $this->actingAs($this->staff)->getJson('/api/components/search?q=CSAP10600120030');
+        $res->assertStatus(200)
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.default_location', 'R1-L2-05')
+            ->assertJsonPath('data.default_slot_code', 'R1-L2-05')
+            ->assertJsonPath('data.primary_stock_location_id', $this->rack1->id)
+            ->assertJsonPath('data.primary_stock_slot_code', 'R1-L2-05')
+            ->assertJsonPath('data.slot_locations.0.code', 'R1-L2-05')
+            ->assertJsonPath('data.slot_locations.0.quantity', 50)
+            ->assertJsonPath('data.slot_locations.0.is_default', true)
+            ->assertJsonPath('data.slot_locations.1.code', 'R2-L3-04')
+            ->assertJsonPath('data.slot_locations.1.quantity', 19)
+            ->assertJsonPath('data.slot_locations.1.is_default', false);
+        $this->assertStringNotContainsString('Lantai 1-4', (string) $res->json('data.default_location'));
+
+        // 2. Komponen legacy tanpa default_shelf_level tapi punya stok fisik spesifik di R1-L3-08 (tidak boleh mengarang R1-L1-01)
+        $legacyNoLvl = Component::create([
+            'part_number' => 'PN-SCAN-LEGACY',
+            'name' => 'Komponen Scan Legacy',
+            'uom' => 'PCS',
+            'default_location_id' => $this->rack1->id,
+            'default_shelf_level' => null,
+            'default_slot_number' => null,
+            'is_active' => true,
+            'source' => 'master',
+        ]);
+        StockBalance::create([
+            'component_id' => $legacyNoLvl->id,
+            'location_id' => $this->rack1->id,
+            'quantity' => 24,
+            'shelf_level' => 'L3',
+            'slot_number' => '08',
+            'specific_location_code' => 'R1-L3-08',
+        ]);
+
+        $this->actingAs($this->staff)->getJson('/api/components/search?q=PN-SCAN-LEGACY')
+            ->assertStatus(200)
+            ->assertJsonPath('data.default_location', 'R1-L3-08')
+            ->assertJsonPath('data.slot_locations.0.code', 'R1-L3-08');
+
+        // 3. Komponen Floor & Belum Ditentukan
+        $floor = Location::create([
+            'warehouse_id' => $this->rack1->warehouse_id,
+            'zone_id' => $this->rack1->zone_id,
+            'zone_code' => '1',
+            'rack_number' => 'Floor 1A',
+            'storage_type' => 'floor',
+            'rack_code' => 'Floor 1A',
+            'total_levels' => 1,
+            'slots_per_level' => 1,
+        ]);
+        Component::create([
+            'part_number' => 'PN-SCAN-FLOOR',
+            'name' => 'Komponen Floor 1A',
+            'uom' => 'PCS',
+            'default_location_id' => $floor->id,
+            'is_active' => true,
+            'source' => 'master',
+        ]);
+        $this->actingAs($this->staff)->getJson('/api/components/search?q=PN-SCAN-FLOOR')
+            ->assertStatus(200)
+            ->assertJsonPath('data.default_location', 'Floor 1A');
+
+        Component::create([
+            'part_number' => 'PN-SCAN-NOLOC',
+            'name' => 'Komponen Belum Ada Rak',
+            'uom' => 'PCS',
+            'default_location_id' => null,
+            'is_active' => true,
+            'source' => 'master',
+        ]);
+        $this->actingAs($this->staff)->getJson('/api/components/search?q=PN-SCAN-NOLOC')
+            ->assertStatus(200)
+            ->assertJsonPath('data.default_location', 'Belum Ditentukan');
+    }
 }

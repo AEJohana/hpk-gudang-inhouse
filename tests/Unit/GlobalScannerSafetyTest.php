@@ -27,6 +27,13 @@ class GlobalScannerSafetyTest extends TestCase
         // 3. Must contain camera error message notice for user guidance
         $this->assertStringContainsString('x-show="cameraErrorMessage"', $content);
         $this->assertStringContainsString('x-text="cameraErrorMessage"', $content);
+
+        // 4. Compact camera viewport, auto-collapse on success, 1-click resume, and specific slot display
+        $this->assertStringContainsString('id="global-scanner-viewport"', $content);
+        $this->assertStringContainsString('x-show="!cameraCollapsed"', $content);
+        $this->assertStringContainsString('resumeCameraScan()', $content);
+        $this->assertStringContainsString('Scan Lagi', $content);
+        $this->assertStringContainsString('slot_locations', $content);
     }
 
     public function test_layouts_admin_has_fail_safe_scanner_closing_and_error_notice(): void
@@ -47,6 +54,12 @@ class GlobalScannerSafetyTest extends TestCase
 
         $this->assertStringContainsString('x-show="cameraErrorMessage"', $content);
         $this->assertStringContainsString('x-text="cameraErrorMessage"', $content);
+
+        $this->assertStringContainsString('id="global-scanner-viewport"', $content);
+        $this->assertStringContainsString('x-show="!cameraCollapsed"', $content);
+        $this->assertStringContainsString('resumeCameraScan()', $content);
+        $this->assertStringContainsString('Scan Lagi', $content);
+        $this->assertStringContainsString('slot_locations', $content);
     }
 
     public function test_material_handling_scanner_safely_closes_and_cleans_up(): void

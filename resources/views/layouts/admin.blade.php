@@ -15,6 +15,19 @@
         <!-- Scripts -->
         @vite(['resources/css/app.css', 'resources/js/app.js'])
         <script src="{{ asset('js/html5-qrcode.min.js') }}"></script>
+
+        <!-- Alpine.js Cloak Utility & Compact Global Scanner Video Styling -->
+        <style>
+            [x-cloak] { display: none !important; }
+            #global-scanner-viewport { height: 200px; max-height: 200px; }
+            #global-scanner-reader { width: 100%; height: 100%; }
+            #global-scanner-reader video { width: 100% !important; height: 200px !important; object-fit: cover !important; border-radius: 0.75rem; }
+            #global-scanner-reader > div { max-height: 220px !important; }
+            @media (min-width: 640px) {
+                #global-scanner-viewport { height: 220px; max-height: 220px; }
+                #global-scanner-reader video { height: 220px !important; }
+            }
+        </style>
     </head>
     <body class="font-sans antialiased bg-slate-100 text-slate-800 min-h-screen flex flex-col" 
           x-data="globalApp()" 
@@ -252,6 +265,7 @@
         <!-- GLOBAL CAMERA SCANNER MODAL -->
         <div x-show="scannerOpen" 
              style="display: none;" 
+             :class="{ 'pointer-events-none': !scannerOpen }"
              class="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
             
             <div @click.away="closeScanner()" class="bg-white rounded-2xl shadow-2xl max-w-lg w-full max-h-[92vh] overflow-y-auto border border-slate-200 transition-all">
@@ -274,23 +288,100 @@
                 </div>
 
                 <!-- Modal Body -->
-                <div class="p-5 space-y-4">
-                    <!-- Camera Viewport -->
-                    <div class="relative bg-slate-950 rounded-xl overflow-hidden min-h-[220px] flex items-center justify-center">
-                        <div id="global-scanner-reader" class="w-full"></div>
-                        <div x-show="isScanning" class="absolute inset-x-8 top-1/2 -translate-y-1/2 h-1 bg-amber-500 shadow-[0_0_8px_#f59e0b] animate-pulse pointer-events-none"></div>
+                <div class="p-4 sm:p-5 space-y-3.5">
+                    <!-- Camera Viewport (Kompak & Auto-Collapse Saat Scan Berhasil) -->
+                    <div x-show="!cameraCollapsed" class="space-y-2.5">
+                        <div id="global-scanner-viewport" class="relative bg-slate-950 rounded-xl overflow-hidden flex items-center justify-center">
+                            <div id="global-scanner-reader" class="w-full h-full"></div>
+                            <div x-show="isScanning" class="absolute inset-x-10 top-1/2 -translate-y-1/2 h-0.5 bg-amber-400 shadow-[0_0_8px_#f59e0b] animate-pulse pointer-events-none"></div>
+                        </div>
+
+                        <!-- Camera Error / Permission Notice -->
+                        <div x-show="cameraErrorMessage" style="display: none;" class="p-3 bg-amber-50 border border-amber-200 text-amber-800 text-xs rounded-xl flex items-start space-x-2">
+                            <svg class="w-4 h-4 text-amber-600 mt-0.5 shrink-0" fill="currentColor" viewBox="0 0 20 20">
+                                <path fill-rule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clip-rule="evenodd"/>
+                            </svg>
+                            <span x-text="cameraErrorMessage"></span>
+                        </div>
                     </div>
 
-                    <!-- Camera Error / Permission Notice -->
-                    <div x-show="cameraErrorMessage" style="display: none;" class="p-3 bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs rounded-xl flex items-start space-x-2">
-                        <svg class="w-4 h-4 text-amber-400 mt-0.5 shrink-0" fill="currentColor" viewBox="0 0 20 20">
-                            <path fill-rule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clip-rule="evenodd"/>
-                        </svg>
-                        <span x-text="cameraErrorMessage"></span>
+                    <!-- Result Preview Card (Langsung Tampil di Atas Tanpa Scroll Saat Berhasil) -->
+                    <div x-show="scannedComponent" style="display: none;" class="p-3.5 sm:p-4 bg-amber-50/70 border border-amber-200 rounded-xl space-y-3">
+                        <div class="flex items-start space-x-3.5">
+                            <!-- Component Photo Thumbnail / PDF Indicator -->
+                            <template x-if="scannedComponent?.is_pdf_drawing">
+                                <div class="w-16 h-16 sm:w-20 sm:h-20 rounded-lg border border-rose-200 bg-rose-50 text-rose-600 flex flex-col items-center justify-center shrink-0 shadow-2xs">
+                                    <i class="fa-solid fa-file-pdf text-xl"></i>
+                                    <span class="text-[9px] font-bold mt-1">CAD PDF</span>
+                                </div>
+                            </template>
+                            <template x-if="!scannedComponent?.is_pdf_drawing">
+                                <img :src="scannedComponent?.image_url" 
+                                     onerror="this.src='{{ asset('images/placeholder_part.svg') }}'"
+                                     :alt="scannedComponent?.name" 
+                                     class="w-16 h-16 sm:w-20 sm:h-20 rounded-lg object-cover border border-amber-300 bg-white shadow-sm shrink-0">
+                            </template>
+                            
+                            <!-- Component Details -->
+                            <div class="flex-1 min-w-0">
+                                <div class="flex items-center justify-between gap-2 flex-wrap">
+                                    <span class="text-xs font-mono font-bold text-amber-900 bg-amber-200/90 px-2 py-0.5 rounded" x-text="scannedComponent?.part_number"></span>
+                                    <span class="text-xs font-bold text-slate-700">Stok: <span class="text-emerald-700 font-extrabold text-sm" x-text="(scannedComponent?.total_stock ?? 0) + ' ' + (scannedComponent?.uom || '')"></span></span>
+                                </div>
+                                <h4 class="text-sm font-bold text-slate-900 mt-1 line-clamp-2 leading-snug" x-text="scannedComponent?.name"></h4>
+
+                                <!-- Lokasi Rak Spesifik (Kode Slot Murni + Multi-Slot) -->
+                                <div class="mt-1.5 flex items-center gap-1.5 flex-wrap">
+                                    <span class="text-[11px] font-semibold text-slate-600 inline-flex items-center gap-1">
+                                        <i class="fa-solid fa-location-dot text-blue-600 text-[10px]"></i>
+                                        <span>Lokasi:</span>
+                                    </span>
+                                    <template x-if="Array.isArray(scannedComponent?.slot_locations) && scannedComponent.slot_locations.length > 1">
+                                        <div class="flex items-center gap-1 flex-wrap">
+                                            <template x-for="slot in scannedComponent.slot_locations" :key="'scan-slot-' + slot.code">
+                                                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-mono text-[11px] font-bold border"
+                                                      :class="slot.is_default ? 'bg-blue-50 text-blue-900 border-blue-200' : 'bg-white text-slate-700 border-slate-300'">
+                                                    <span x-text="slot.code"></span>
+                                                    <span class="font-sans text-[10px] font-semibold opacity-80" x-text="'(' + Math.floor(Number(slot.quantity || 0)) + ')'"></span>
+                                                </span>
+                                            </template>
+                                        </div>
+                                    </template>
+                                    <template x-if="!Array.isArray(scannedComponent?.slot_locations) || scannedComponent.slot_locations.length <= 1">
+                                        <span class="inline-flex items-center px-2 py-0.5 rounded-md font-mono text-xs font-extrabold border"
+                                              :class="(scannedComponent?.default_location && scannedComponent.default_location !== 'Belum Ditentukan') ? 'bg-blue-50 text-blue-900 border-blue-200' : 'bg-slate-100 text-slate-500 border-slate-200 font-sans font-semibold'"
+                                              x-text="(Array.isArray(scannedComponent?.slot_locations) && scannedComponent.slot_locations.length === 1) ? scannedComponent.slot_locations[0].code : (scannedComponent?.default_location || 'Belum Ditentukan')"></span>
+                                    </template>
+                                </div>
+
+                                <p x-show="scannedComponent?.specification" class="text-[11px] text-slate-500 mt-1 line-clamp-1" x-text="scannedComponent?.specification"></p>
+                            </div>
+                        </div>
+
+                        <!-- Actions for Scanned Item -->
+                        <div class="pt-2.5 border-t border-amber-200/80 flex items-center justify-between gap-2 flex-wrap">
+                            <button type="button"
+                                    @click="resumeCameraScan()"
+                                    class="px-3 py-1.5 text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white rounded-lg shadow-2xs inline-flex items-center gap-1.5 transition cursor-pointer">
+                                <i class="fa-solid fa-camera text-[11px] text-amber-400"></i>
+                                <span>Scan Lagi</span>
+                            </button>
+                            <div class="flex items-center space-x-2">
+                                <a :href="'/components/' + scannedComponent?.id" @click="closeScanner()" class="px-3 py-1.5 text-xs font-semibold bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg shadow-2xs">
+                                    Detail Part
+                                </a>
+                                <a :href="'/transactions/create?component_id=' + scannedComponent?.id" @click="closeScanner()" class="px-3 py-1.5 text-xs font-semibold bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-lg shadow-2xs">
+                                    Buat Transaksi
+                                </a>
+                            </div>
+                        </div>
                     </div>
+
+                    <!-- Not Found Warning -->
+                    <div x-show="scanError" style="display: none;" class="p-3 bg-rose-50 border border-rose-200 text-rose-800 text-xs rounded-lg font-medium" x-text="scanError"></div>
 
                     <!-- Manual Input / Barcode Gun field -->
-                    <div>
+                    <div class="pt-0.5">
                         <label class="block text-xs font-semibold text-slate-700 mb-1">Input Manual / Barcode Scanner Gun:</label>
                         <div class="flex space-x-2">
                             <input type="text" 
@@ -300,45 +391,11 @@
                                    class="flex-1 px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none">
                             <button type="button" 
                                     @click="lookupCode(manualCode)" 
-                                    class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white font-semibold text-xs rounded-lg transition">
+                                    class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white font-semibold text-xs rounded-lg transition cursor-pointer">
                                 Cari
                             </button>
                         </div>
                     </div>
-
-                    <!-- Result Preview Card (Loaded via AJAX) -->
-                    <div x-show="scannedComponent" style="display: none;" class="p-4 bg-amber-50/60 border border-amber-200 rounded-xl">
-                        <div class="flex space-x-4">
-                            <!-- Component Photo Thumbnail -->
-                            <img :src="scannedComponent?.image_url" 
-                                 :alt="scannedComponent?.name" 
-                                 class="w-20 h-20 rounded-lg object-cover border border-amber-300 bg-white shadow-sm flex-shrink-0">
-                            
-                            <!-- Component Details -->
-                            <div class="flex-1 min-w-0">
-                                <div class="flex items-center justify-between">
-                                    <span class="text-xs font-mono font-bold text-amber-900 bg-amber-200 px-2 py-0.5 rounded" x-text="scannedComponent?.part_number"></span>
-                                    <span class="text-xs font-bold text-slate-700">Stok: <span class="text-emerald-700 font-extrabold text-sm" x-text="scannedComponent?.total_stock + ' ' + (scannedComponent?.uom || '')"></span></span>
-                                </div>
-                                <h4 class="text-sm font-bold text-slate-900 mt-1 truncate" x-text="scannedComponent?.name"></h4>
-                                <p class="text-xs text-slate-600 mt-0.5" x-text="'Lokasi: ' + scannedComponent?.default_location"></p>
-                                <p class="text-[11px] text-slate-500 mt-0.5 line-clamp-1" x-text="scannedComponent?.specification"></p>
-                            </div>
-                        </div>
-
-                        <!-- Actions for Scanned Item -->
-                        <div class="mt-3 pt-3 border-t border-amber-200/80 flex items-center justify-end space-x-2">
-                            <a :href="'/components/' + scannedComponent?.id" class="px-3 py-1.5 text-xs font-semibold bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg shadow-sm">
-                                Detail Part
-                            </a>
-                            <a :href="'/transactions/create?component_id=' + scannedComponent?.id" class="px-3 py-1.5 text-xs font-semibold bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-lg shadow-sm">
-                                Buat Transaksi
-                            </a>
-                        </div>
-                    </div>
-
-                    <!-- Not Found Warning -->
-                    <div x-show="scanError" style="display: none;" class="p-3 bg-rose-50 border border-rose-200 text-rose-800 text-xs rounded-lg font-medium" x-text="scanError"></div>
                 </div>
             </div>
         </div>
@@ -349,14 +406,26 @@
                     sidebarOpen: false,
                     scannerOpen: false,
                     isScanning: false,
+                    cameraCollapsed: false,
+                    isLookingUp: false,
+                    lastScannedCode: '',
+                    lastScannedAt: 0,
                     manualCode: '',
                     scannedComponent: null,
                     scanError: null,
                     cameraErrorMessage: null,
                     html5QrCode: null,
 
+                    init() {
+                        window._stopGlobalScanner = () => this.stopCameraScanner();
+                    },
+
                     openScanner() {
                         this.scannerOpen = true;
+                        this.cameraCollapsed = false;
+                        this.isLookingUp = false;
+                        this.lastScannedCode = '';
+                        this.lastScannedAt = 0;
                         this.scannedComponent = null;
                         this.scanError = null;
                         this.cameraErrorMessage = null;
@@ -366,8 +435,23 @@
                         });
                     },
 
+                    resumeCameraScan() {
+                        this.scannedComponent = null;
+                        this.scanError = null;
+                        this.cameraErrorMessage = null;
+                        this.manualCode = '';
+                        this.lastScannedCode = '';
+                        this.lastScannedAt = 0;
+                        this.isLookingUp = false;
+                        this.cameraCollapsed = false;
+                        this.$nextTick(() => {
+                            this.startCameraScanner();
+                        });
+                    },
+
                     closeScanner() {
                         this.scannerOpen = false;
+                        this.cameraCollapsed = false;
                         this.cameraErrorMessage = null;
                         this.stopCameraScanner();
                     },
@@ -388,21 +472,28 @@
 
                         try {
                             this.html5QrCode = new Html5Qrcode('global-scanner-reader');
-                            const config = { fps: 10, qrbox: { width: 220, height: 220 } };
+                            const config = { fps: 10, qrbox: { width: 150, height: 150 } };
 
                             this.html5QrCode.start(
                                 { facingMode: 'environment' },
                                 config,
                                 (decodedText, decodedResult) => {
-                                    // Scanned successfully
-                                    this.manualCode = decodedText;
-                                    this.lookupCode(decodedText);
+                                    const trimmed = (decodedText || '').trim();
+                                    if (!trimmed || this.isLookingUp) return;
+                                    const now = Date.now();
+                                    if (trimmed === this.lastScannedCode && (now - this.lastScannedAt) < 1500) {
+                                        return;
+                                    }
+                                    this.lastScannedCode = trimmed;
+                                    this.lastScannedAt = now;
+                                    this.manualCode = trimmed;
+                                    this.lookupCode(trimmed, true);
                                 },
                                 (errorMessage) => {
                                     // QR code parsing error - ignore background noise
                                 }
                             ).then(() => {
-                                if (!this.scannerOpen) {
+                                if (!this.scannerOpen || this.cameraCollapsed) {
                                     this.stopCameraScanner();
                                     return;
                                 }
@@ -411,7 +502,7 @@
                             }).catch(err => {
                                 console.warn('Camera scan could not start:', err);
                                 this.isScanning = false;
-                                if (this.scannerOpen) {
+                                if (this.scannerOpen && !this.cameraCollapsed) {
                                     this.cameraErrorMessage = 'Kamera tidak dapat diakses (izin kamera belum diberikan atau diblokir browser). Silakan masukkan kode part atau gunakan barcode scanner gun.';
                                 }
                             });
@@ -444,16 +535,19 @@
                         }
                     },
 
-                    lookupCode(code) {
+                    lookupCode(code, fromCamera = false) {
                         if (!code || !code.trim()) return;
                         this.scanError = null;
+                        this.isLookingUp = true;
 
                         fetch(`/api/components/search?q=${encodeURIComponent(code.trim())}`)
                             .then(res => res.json())
                             .then(res => {
                                 if (res.success && res.data) {
                                     this.scannedComponent = res.data;
-                                    // Play feedback sound if possible
+                                    this.cameraCollapsed = true;
+                                    this.cameraErrorMessage = null;
+                                    this.stopCameraScanner();
                                 } else {
                                     this.scannedComponent = null;
                                     this.scanError = `Komponen dengan kode "${code}" tidak ditemukan di database.`;
@@ -462,6 +556,9 @@
                             .catch(err => {
                                 console.error('Lookup error:', err);
                                 this.scanError = 'Terjadi kesalahan saat memeriksa komponen ke server.';
+                            })
+                            .finally(() => {
+                                this.isLookingUp = false;
                             });
                     }
                 };

@@ -621,6 +621,8 @@ class ComponentController extends Controller
         $component = $componentQuery->first();
 
         if ($component) {
+            $slotDetails = $this->resolveComponentSlotDetails($component);
+
             return response()->json([
                 'success' => true,
                 'data' => [
@@ -632,9 +634,12 @@ class ComponentController extends Controller
                     'uom' => $component->uom,
                     'specification' => $component->specification,
                     'total_stock' => $component->total_stock,
-                    'default_location' => $component->defaultLocation ? $component->defaultLocation->full_location_code : 'Belum Ditentukan',
+                    'default_location' => $slotDetails['display_location'],
+                    'default_slot_code' => $slotDetails['default_slot_code'],
                     'default_location_id' => $component->default_location_id,
-                    'primary_stock_location_id' => $component->stockBalances()->where('quantity', '>', 0)->orderByDesc('quantity')->value('location_id'),
+                    'primary_stock_location_id' => $slotDetails['primary_stock_location_id'],
+                    'primary_stock_slot_code' => $slotDetails['primary_stock_slot_code'],
+                    'slot_locations' => $slotDetails['slot_locations'],
                     'dimension_formatted' => $component->dimension_formatted,
                     'image_url' => $component->image_url,
                     'is_pdf_drawing' => $component->is_pdf_drawing,
@@ -692,6 +697,134 @@ class ComponentController extends Controller
             'message' => 'Komponen tidak ditemukan secara spesifik',
             'suggestions' => $list
         ]);
+    }
+
+    /**
+     * Resolve specific slot code (e.g. R6-L2-05, Floor 1A, HOLDING) and active stocked slot list
+     * from already eager-loaded defaultLocation & stockBalances without extra DB queries.
+     */
+    protected function resolveComponentSlotDetails(Component $component): array
+    {
+        $slotsByCode = [];
+        $primaryStockLocationId = null;
+        $primaryStockSlotCode = null;
+        $primaryStockQty = -1.0;
+
+        $positiveBalances = $component->stockBalances
+            ->filter(fn ($sb) => (float) $sb->quantity > 0)
+            ->sortByDesc(fn ($sb) => (float) $sb->quantity);
+
+        foreach ($positiveBalances as $sb) {
+            $qty = (float) $sb->quantity;
+            if ($primaryStockLocationId === null && $sb->location_id) {
+                $primaryStockLocationId = (int) $sb->location_id;
+            }
+
+            $loc = $sb->location;
+            if (!$loc) {
+                continue;
+            }
+
+            $slotCode = $this->formatPureSlotCodeFromBalance($sb, $loc);
+            if ($slotCode === null) {
+                continue;
+            }
+
+            if ($qty > $primaryStockQty) {
+                $primaryStockQty = $qty;
+                $primaryStockSlotCode = $slotCode;
+            }
+
+            if (!isset($slotsByCode[$slotCode])) {
+                $slotsByCode[$slotCode] = [
+                    'code' => $slotCode,
+                    'location_id' => (int) $loc->id,
+                    'quantity' => 0.0,
+                    'is_default' => false,
+                ];
+            }
+            $slotsByCode[$slotCode]['quantity'] += $qty;
+        }
+
+        $defaultSlotCode = null;
+        $defLoc = $component->defaultLocation;
+        if ($defLoc) {
+            if (strtoupper((string) $defLoc->rack_code) === 'HOLDING') {
+                $defaultSlotCode = 'HOLDING';
+            } elseif ($defLoc->is_pallet) {
+                $defaultSlotCode = $defLoc->clean_rack_code;
+            } elseif (!empty($component->default_shelf_level) || !empty($component->default_slot_number)) {
+                $defaultSlotCode = $defLoc->formatSpecificCode(
+                    $component->default_shelf_level ?: 'L1',
+                    $component->default_slot_number ?: '01'
+                );
+            } else {
+                // Data lama tanpa default_shelf_level: prioritaskan slot fisik berstok aktual di rak yang sama (jangan menebak L1-01)
+                $sameRackSlot = collect($slotsByCode)
+                    ->where('location_id', (int) $defLoc->id)
+                    ->sortByDesc('quantity')
+                    ->first();
+                $defaultSlotCode = $sameRackSlot ? $sameRackSlot['code'] : $defLoc->clean_rack_code;
+            }
+        }
+
+        $slotLocations = [];
+        foreach ($slotsByCode as $entry) {
+            $entry['is_default'] = $defaultSlotCode !== null && strcasecmp($entry['code'], $defaultSlotCode) === 0;
+            $slotLocations[] = [
+                'code' => $entry['code'],
+                'quantity' => $entry['quantity'],
+                'is_default' => $entry['is_default'],
+            ];
+        }
+
+        usort($slotLocations, function (array $a, array $b) {
+            if ($a['is_default'] !== $b['is_default']) {
+                return $a['is_default'] ? -1 : 1;
+            }
+            if ($a['quantity'] !== $b['quantity']) {
+                return $b['quantity'] <=> $a['quantity'];
+            }
+            return strnatcasecmp($a['code'], $b['code']);
+        });
+
+        $displayLocation = $defaultSlotCode ?: ($primaryStockSlotCode ?: 'Belum Ditentukan');
+
+        return [
+            'display_location' => $displayLocation,
+            'default_slot_code' => $defaultSlotCode,
+            'primary_stock_location_id' => $primaryStockLocationId,
+            'primary_stock_slot_code' => $primaryStockSlotCode,
+            'slot_locations' => $slotLocations,
+        ];
+    }
+
+    protected function formatPureSlotCodeFromBalance($row, Location $loc): ?string
+    {
+        if (strtoupper((string) $loc->rack_code) === 'HOLDING') {
+            return 'HOLDING';
+        }
+        if ($loc->is_pallet) {
+            return $loc->clean_rack_code;
+        }
+
+        $rawSpecific = trim((string) ($row->specific_location_code ?? ''));
+        if ($rawSpecific !== '') {
+            if (strcasecmp($rawSpecific, 'HOLDING-TRANSIT') === 0) {
+                return 'HOLDING';
+            }
+            $cleanRack = $loc->clean_rack_code;
+            if (preg_match('/^[^-]+-(' . preg_quote($cleanRack, '/') . '-L\d+-\d+)$/i', $rawSpecific, $m)) {
+                return strtoupper($m[1]);
+            }
+            return $rawSpecific;
+        }
+
+        if (!empty($row->shelf_level) || !empty($row->slot_number)) {
+            return $loc->formatSpecificCode($row->shelf_level ?: 'L1', $row->slot_number ?: '01');
+        }
+
+        return $loc->clean_rack_code;
     }
 
     /**
