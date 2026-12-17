@@ -599,26 +599,40 @@ class ComponentController extends Controller
         $masterOnly = $request->boolean('master_only');
         $hasSourceCol = Schema::hasColumn('components', 'source');
 
-        $componentQuery = Component::with(['defaultLocation', 'stockBalances.location'])
-            ->where(function ($outer) use ($searchCandidates) {
-                $outer->whereIn('part_number', $searchCandidates)
-                    ->orWhere(function ($q) use ($searchCandidates) {
-                        foreach ($searchCandidates as $candidate) {
-                            if (strlen($candidate) >= 3) {
-                                $q->orWhere('name', 'like', "%{$candidate}%");
-                            }
-                        }
-                    });
-            });
+        $baseQuery = function () use ($masterOnly, $hasSourceCol) {
+            $query = Component::with(['defaultLocation', 'stockBalances.location']);
+            if ($masterOnly) {
+                $query->where('is_active', true);
+                if ($hasSourceCol) {
+                    $query->masterCatalog();
+                }
+            }
+            return $query;
+        };
 
-        if ($masterOnly) {
-            $componentQuery->where('is_active', true);
-            if ($hasSourceCol) {
-                $componentQuery->masterCatalog();
+        $exactCandidates = array_values(array_unique(array_filter(array_merge(
+            $searchCandidates,
+            array_map('strtoupper', $searchCandidates)
+        ), fn ($c) => $c !== '')));
+
+        // Prioritas 1: Exact match pada part_number (instan via index & akurat untuk QR 3-in-1 "Nama;Kode;Rak")
+        $component = !empty($exactCandidates)
+            ? $baseQuery()->whereIn('part_number', $exactCandidates)->first()
+            : null;
+
+        // Prioritas 2: Fallback pencarian nama hanya bila tidak ada exact match part_number
+        if (!$component) {
+            $nameCandidates = array_values(array_filter($searchCandidates, fn ($c) => strlen($c) >= 3));
+            if (!empty($nameCandidates)) {
+                $component = $baseQuery()
+                    ->where(function ($q) use ($nameCandidates) {
+                        foreach ($nameCandidates as $candidate) {
+                            $q->orWhere('name', 'like', "%{$candidate}%");
+                        }
+                    })
+                    ->first();
             }
         }
-
-        $component = $componentQuery->first();
 
         if ($component) {
             $slotDetails = $this->resolveComponentSlotDetails($component);

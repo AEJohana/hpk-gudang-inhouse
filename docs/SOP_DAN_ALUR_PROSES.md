@@ -822,14 +822,16 @@ Menggantikan Peta Gudang 2D (`/warehouse-map` yang telah dihapus permanen), peng
 
 ---
 
-## 34. SOP Pemindaian Global QR Scanner (Lokasi Slot Spesifik & Kamera Auto-Collapse)
+## 34. SOP Pemindaian Global QR Scanner (Viewport Anti-Distorsi, Lokasi Slot Spesifik, & Kamera Auto-Collapse)
 
-1. **Lokasi Rak Spesifik & Multi-Slot (`ComponentController::searchApi()`):**
+1. **Lokasi Rak Spesifik & Pencarian Exact-Match Prioritas (`ComponentController::searchApi()`):**
+   - Endpoint `/api/components/search` memprioritaskan pencocokan persis (*exact match*) pada kolom `part_number` via indeks terlebih dahulu (termasuk hasil pecahan payload QR 3-in-1 `Nama;KodePart;KodeRak`) sebelum melakukan *fallback* pencarian parsial berdasarkan nama, sehingga hasil pemindaian instan dan terhindar dari salah cocok pada part bernama mirip.
    - Hasil pemindaian Global QR Scanner menampilkan **kode slot penyimpanan spesifik** (mis. **`R6-L2-05`**, **`Floor 1A`**, atau **`HOLDING`**) dalam bentuk badge monospace tebal, bukan lagi teks rentang lantai umum (`Rak 6 - Lantai 1-4`).
    - Apabila saldo fisik komponen tersebar di lebih dari 1 slot rak, seluruh kode slot beserta kuantitas masing-masing ditampilkan sekaligus (slot utama disorot biru, slot cadangan berwarna slate) agar operator lapangan langsung mengetahui posisi barang tanpa menebak-nebak.
-2. **Kamera Kompak & Auto-Collapse Pasca-Scan (`layouts/app.blade.php` & `layouts/admin.blade.php`):**
-   - Saat kamera aktif, tinggi viewport dibatasi kompak (`200–220px`) sehingga kamera dan input manual/Barcode Gun tampil pas di layar tablet.
-   - Begitu QR/Barcode terbaca dan komponen ditemukan, kamera **otomatis berhenti dan terlipat** sehingga kartu hasil komponen langsung tampil di bagian teratas modal tanpa perlu scroll, sekaligus menghemat baterai tablet dan mencegah spam pemanggilan API.
+2. **Kamera Kompak Proporsional (Anti-Distorsi), Fokus Cepat, & Auto-Collapse Pasca-Scan (`layouts/app.blade.php`, `layouts/admin.blade.php`, & `resources/js/utils/qr-scanner.js`):**
+   - Pembatasan kompak tinggi viewport (`220–280px` mobile, `240–300px` desktop) diterapkan pada wadah luar (`#global-scanner-viewport` dengan `overflow-hidden` terpusat) **tanpa** memaksa `height` ataupun `object-fit: cover` pada elemen `<video>` (`height: auto`), sehingga rasio aspek video internal `html5-qrcode` tetap 1:1 natural (bebas QR gepeng / melenceng koordinat crop) sementara kolom input manual/Barcode Gun di bawahnya tetap terlihat nyaman.
+   - Utilitas terpusat `window.HpkQrScanner` (`resources/js/utils/qr-scanner.js`) mengaktifkan *hardware* `BarcodeDetector` bila didukung browser, memfokuskan format baca (QR Code + barcode industri standar), menggunakan `fps: 15`, `disableFlip: true`, `qrbox` dinamis proporsional (`80%` sisi terkecil hingga `220–240px`), kamera HD ideal (`1280×720`) + *continuous autofocus* dengan *fallback* otomatis aman, serta pengunci sesi (`scannerSessionId` + `await stopCameraScanner()`) anti *race condition* saat menekan **`Scan Lagi`**.
+   - Begitu QR/Barcode terbaca, muncul indikator singkat (*"Kode terbaca, mencari komponen..."*) disertai umpan balik getar ringan (bila didukung perangkat), lalu kamera **otomatis berhenti dan terlipat** sehingga kartu hasil komponen langsung tampil di bagian teratas modal tanpa perlu scroll, menghemat baterai tablet, dan mencegah spam pemanggilan API.
    - Operator dapat menekan 1 tombol **`Scan Lagi`** untuk menyalakan kembali kamera guna memindai part berikutnya, atau langsung menembak Barcode Gun / mengetik kode pada kolom input manual di bawah kartu hasil.
 
 

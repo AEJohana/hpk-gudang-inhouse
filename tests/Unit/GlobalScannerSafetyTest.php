@@ -34,6 +34,17 @@ class GlobalScannerSafetyTest extends TestCase
         $this->assertStringContainsString('resumeCameraScan()', $content);
         $this->assertStringContainsString('Scan Lagi', $content);
         $this->assertStringContainsString('slot_locations', $content);
+
+        // 5. Anti-distortion video CSS, async anti-race-condition lifecycle, loading feedback, and HpkQrScanner helper
+        $this->assertStringContainsString('#global-scanner-reader video { width: 100% !important; height: auto !important;', $content);
+        $this->assertStringNotContainsString('object-fit: cover !important', $content);
+        $this->assertStringNotContainsString('height: 200px !important', $content);
+        $this->assertStringNotContainsString('height: 220px !important', $content);
+        $this->assertStringContainsString('async startCameraScanner()', $content);
+        $this->assertStringContainsString('await this.stopCameraScanner()', $content);
+        $this->assertStringContainsString('scannerSessionId', $content);
+        $this->assertStringContainsString('window.HpkQrScanner', $content);
+        $this->assertStringContainsString('x-show="isLookingUp"', $content);
     }
 
     public function test_layouts_admin_has_fail_safe_scanner_closing_and_error_notice(): void
@@ -60,6 +71,35 @@ class GlobalScannerSafetyTest extends TestCase
         $this->assertStringContainsString('resumeCameraScan()', $content);
         $this->assertStringContainsString('Scan Lagi', $content);
         $this->assertStringContainsString('slot_locations', $content);
+
+        $this->assertStringContainsString('#global-scanner-reader video { width: 100% !important; height: auto !important;', $content);
+        $this->assertStringNotContainsString('object-fit: cover !important', $content);
+        $this->assertStringNotContainsString('height: 200px !important', $content);
+        $this->assertStringNotContainsString('height: 220px !important', $content);
+        $this->assertStringContainsString('async startCameraScanner()', $content);
+        $this->assertStringContainsString('await this.stopCameraScanner()', $content);
+        $this->assertStringContainsString('scannerSessionId', $content);
+        $this->assertStringContainsString('window.HpkQrScanner', $content);
+        $this->assertStringContainsString('x-show="isLookingUp"', $content);
+    }
+
+    public function test_shared_qr_scanner_utility_is_registered_in_app_bundle(): void
+    {
+        $helperPath = realpath(__DIR__ . '/../../resources/js/utils/qr-scanner.js');
+        $this->assertNotFalse($helperPath);
+        $helperContent = file_get_contents($helperPath);
+
+        $this->assertStringContainsString('export const HpkQrScanner', $helperContent);
+        $this->assertStringContainsString('useBarCodeDetectorIfSupported: true', $helperContent);
+        $this->assertStringContainsString('startWithFallback', $helperContent);
+        $this->assertStringContainsString('getCameraErrorMessage', $helperContent);
+
+        $appJsPath = realpath(__DIR__ . '/../../resources/js/app.js');
+        $this->assertNotFalse($appJsPath);
+        $appJsContent = file_get_contents($appJsPath);
+
+        $this->assertStringContainsString("import { HpkQrScanner } from './utils/qr-scanner'", $appJsContent);
+        $this->assertStringContainsString('window.HpkQrScanner = HpkQrScanner', $appJsContent);
     }
 
     public function test_material_handling_scanner_safely_closes_and_cleans_up(): void

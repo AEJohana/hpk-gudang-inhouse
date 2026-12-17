@@ -16,16 +16,15 @@
         @vite(['resources/css/app.css', 'resources/js/app.js'])
         <script src="{{ asset('js/html5-qrcode.min.js') }}"></script>
 
-        <!-- Alpine.js Cloak Utility & Compact Global Scanner Video Styling -->
+        <!-- Alpine.js Cloak Utility & Proportional Compact Global Scanner Video Styling -->
         <style>
             [x-cloak] { display: none !important; }
-            #global-scanner-viewport { height: 200px; max-height: 200px; }
-            #global-scanner-reader { width: 100%; height: 100%; }
-            #global-scanner-reader video { width: 100% !important; height: 200px !important; object-fit: cover !important; border-radius: 0.75rem; }
-            #global-scanner-reader > div { max-height: 220px !important; }
+            #global-scanner-viewport { min-height: 220px; max-height: 280px; }
+            #global-scanner-reader { width: 100%; max-width: 360px; margin: 0 auto; }
+            #global-scanner-reader video { width: 100% !important; height: auto !important; display: block; border-radius: 0.75rem; }
             @media (min-width: 640px) {
-                #global-scanner-viewport { height: 220px; max-height: 220px; }
-                #global-scanner-reader video { height: 220px !important; }
+                #global-scanner-viewport { min-height: 240px; max-height: 300px; }
+                #global-scanner-reader { max-width: 420px; }
             }
         </style>
     </head>
@@ -292,8 +291,14 @@
                     <!-- Camera Viewport (Kompak & Auto-Collapse Saat Scan Berhasil) -->
                     <div x-show="!cameraCollapsed" class="space-y-2.5">
                         <div id="global-scanner-viewport" class="relative bg-slate-950 rounded-xl overflow-hidden flex items-center justify-center">
-                            <div id="global-scanner-reader" class="w-full h-full"></div>
-                            <div x-show="isScanning" class="absolute inset-x-10 top-1/2 -translate-y-1/2 h-0.5 bg-amber-400 shadow-[0_0_8px_#f59e0b] animate-pulse pointer-events-none"></div>
+                            <div id="global-scanner-reader" class="w-full shrink-0"></div>
+                            <div x-show="isScanning && !isLookingUp" class="absolute inset-x-10 top-1/2 -translate-y-1/2 h-0.5 bg-amber-400 shadow-[0_0_8px_#f59e0b] animate-pulse pointer-events-none"></div>
+                            <div x-show="isLookingUp" style="display: none;" class="absolute inset-x-4 bottom-3 flex justify-center pointer-events-none">
+                                <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-900/90 border border-amber-400/50 text-amber-300 text-xs font-semibold shadow-lg">
+                                    <i class="fa-solid fa-circle-notch fa-spin text-[11px]"></i>
+                                    <span>Kode terbaca, mencari komponen...</span>
+                                </span>
+                            </div>
                         </div>
 
                         <!-- Camera Error / Permission Notice -->
@@ -415,6 +420,7 @@
                     scanError: null,
                     cameraErrorMessage: null,
                     html5QrCode: null,
+                    scannerSessionId: 0,
 
                     init() {
                         window._stopGlobalScanner = () => this.stopCameraScanner();
@@ -451,12 +457,13 @@
 
                     closeScanner() {
                         this.scannerOpen = false;
+                        this.scannerSessionId++;
                         this.cameraCollapsed = false;
                         this.cameraErrorMessage = null;
                         this.stopCameraScanner();
                     },
 
-                    startCameraScanner() {
+                    async startCameraScanner() {
                         const readerElem = document.getElementById('global-scanner-reader');
                         if (!readerElem) return;
 
@@ -466,50 +473,78 @@
                             return;
                         }
 
+                        const sessionId = ++this.scannerSessionId;
+
                         if (this.html5QrCode) {
-                            this.stopCameraScanner();
+                            await this.stopCameraScanner();
                         }
 
-                        try {
-                            this.html5QrCode = new Html5Qrcode('global-scanner-reader');
-                            const config = { fps: 10, qrbox: { width: 150, height: 150 } };
+                        if (sessionId !== this.scannerSessionId || !this.scannerOpen || this.cameraCollapsed) {
+                            return;
+                        }
 
-                            this.html5QrCode.start(
-                                { facingMode: 'environment' },
-                                config,
-                                (decodedText, decodedResult) => {
-                                    const trimmed = (decodedText || '').trim();
-                                    if (!trimmed || this.isLookingUp) return;
-                                    const now = Date.now();
-                                    if (trimmed === this.lastScannedCode && (now - this.lastScannedAt) < 1500) {
-                                        return;
-                                    }
-                                    this.lastScannedCode = trimmed;
-                                    this.lastScannedAt = now;
-                                    this.manualCode = trimmed;
-                                    this.lookupCode(trimmed, true);
-                                },
-                                (errorMessage) => {
-                                    // QR code parsing error - ignore background noise
-                                }
-                            ).then(() => {
-                                if (!this.scannerOpen || this.cameraCollapsed) {
-                                    this.stopCameraScanner();
-                                    return;
-                                }
-                                this.isScanning = true;
-                                this.cameraErrorMessage = null;
-                            }).catch(err => {
-                                console.warn('Camera scan could not start:', err);
-                                this.isScanning = false;
-                                if (this.scannerOpen && !this.cameraCollapsed) {
-                                    this.cameraErrorMessage = 'Kamera tidak dapat diakses (izin kamera belum diberikan atau diblokir browser). Silakan masukkan kode part atau gunakan barcode scanner gun.';
-                                }
-                            });
+                        const onScanSuccess = (decodedText) => {
+                            const trimmed = (decodedText || '').trim();
+                            if (!trimmed || this.isLookingUp) return;
+                            const now = Date.now();
+                            if (trimmed === this.lastScannedCode && (now - this.lastScannedAt) < 1500) {
+                                return;
+                            }
+                            this.lastScannedCode = trimmed;
+                            this.lastScannedAt = now;
+                            this.manualCode = trimmed;
+                            if (navigator.vibrate) {
+                                try { navigator.vibrate(50); } catch (_) {}
+                            }
+                            this.lookupCode(trimmed, true);
+                        };
+
+                        try {
+                            const helper = window.HpkQrScanner;
+                            const scanner = helper
+                                ? helper.createInstance('global-scanner-reader')
+                                : new Html5Qrcode('global-scanner-reader');
+                            this.html5QrCode = scanner;
+
+                            if (helper) {
+                                await helper.startWithFallback(
+                                    scanner,
+                                    readerElem,
+                                    { fps: 15, mobileMaxBox: 220, desktopMaxBox: 240, boxRatio: 0.80 },
+                                    onScanSuccess,
+                                    () => {}
+                                );
+                            } else {
+                                await scanner.start(
+                                    { facingMode: 'environment' },
+                                    {
+                                        fps: 15,
+                                        disableFlip: true,
+                                        qrbox: (w, h) => {
+                                            const side = Math.max(50, Math.min(220, Math.floor(Math.min(w, h) * 0.80) - 8));
+                                            return { width: side, height: side };
+                                        },
+                                    },
+                                    onScanSuccess,
+                                    () => {}
+                                );
+                            }
+
+                            if (sessionId !== this.scannerSessionId || !this.scannerOpen || this.cameraCollapsed) {
+                                await this.stopCameraScanner();
+                                return;
+                            }
+
+                            this.isScanning = true;
+                            this.cameraErrorMessage = null;
                         } catch (err) {
-                            console.warn('Failed to start scanner:', err);
+                            console.warn('Camera scan could not start:', err);
                             this.isScanning = false;
-                            this.cameraErrorMessage = 'Kamera tidak dapat diinisialisasi.';
+                            if (sessionId === this.scannerSessionId && this.scannerOpen && !this.cameraCollapsed) {
+                                this.cameraErrorMessage = window.HpkQrScanner
+                                    ? window.HpkQrScanner.getCameraErrorMessage(err)
+                                    : 'Kamera tidak dapat diakses (izin kamera belum diberikan atau diblokir browser). Silakan masukkan kode part atau gunakan barcode scanner gun.';
+                            }
                         }
                     },
 

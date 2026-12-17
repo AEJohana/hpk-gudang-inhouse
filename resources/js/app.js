@@ -7,10 +7,12 @@ import { initLiveFilters, cleanupLiveFilters } from './components/live-filter';
 import { initSilentFileDrops, cleanupSilentFileDrops } from './components/silent-file-drop';
 import { initSmartSelects, cleanupSmartSelects } from './components/smart-select';
 import { downloadRackCodesPdf } from './utils/rack-code-pdf';
+import { HpkQrScanner } from './utils/qr-scanner';
 
 window.Alpine = Alpine;
 window.Turbo = Turbo;
 window.downloadRackCodesPdf = downloadRackCodesPdf;
+window.HpkQrScanner = HpkQrScanner;
 
 // Inisialisasi komponen interaktif pada setiap navigasi Turbo
 function initPageInteractions() {
