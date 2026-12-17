@@ -28,6 +28,18 @@
         </div>
     </x-slot>
 
+    @php
+        $locationFilter = $locationFilter ?? 'all';
+        $locationOptions = $locationOptions ?? collect();
+        $unassignedTicketCount = $unassignedTicketCount ?? 0;
+        $activeLocationLabel = $activeLocationLabel ?? null;
+        $filteredTotal = $filteredTotal ?? $qrRequests->total();
+        $baseQuery = array_filter([
+            'q' => request('q'),
+            'location_filter' => $locationFilter !== 'all' ? $locationFilter : null,
+        ], fn ($v) => $v !== null && $v !== '');
+    @endphp
+
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6"
          @live-filter-updated="if ($event.detail.ids) { allIds = $event.detail.ids; selectedIds = selectedIds.filter(id => allIds.includes(id)); }"
          x-data="{
@@ -48,7 +60,7 @@
         <!-- 3 Kartu Indikator KPI Interaktif -->
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <!-- Kartu 1: Menunggu Dicetak -->
-            <a href="{{ route('qr-requests.index', ['status' => 'pending'] + (request('q') ? ['q' => request('q')] : [])) }}"
+            <a href="{{ route('qr-requests.index', ['status' => 'pending'] + $baseQuery) }}"
                class="group relative overflow-hidden rounded-2xl p-5 bg-white border transition-all duration-200 shadow-xs hover:shadow-md {{ $currentStatus === 'pending' ? 'border-amber-400 ring-2 ring-amber-400/30 bg-amber-50/20' : 'border-slate-200 hover:border-amber-300' }}">
                 <div class="flex items-center justify-between">
                     <div>
@@ -66,7 +78,7 @@
             </a>
 
             <!-- Kartu 2: Selesai Dicetak -->
-            <a href="{{ route('qr-requests.index', ['status' => 'printed'] + (request('q') ? ['q' => request('q')] : [])) }}"
+            <a href="{{ route('qr-requests.index', ['status' => 'printed'] + $baseQuery) }}"
                class="group relative overflow-hidden rounded-2xl p-5 bg-white border transition-all duration-200 shadow-xs hover:shadow-md {{ $currentStatus === 'printed' ? 'border-emerald-400 ring-2 ring-emerald-400/30 bg-emerald-50/20' : 'border-slate-200 hover:border-emerald-300' }}">
                 <div class="flex items-center justify-between">
                     <div>
@@ -84,7 +96,7 @@
             </a>
 
             <!-- Kartu 3: Total Permintaan -->
-            <a href="{{ route('qr-requests.index', ['status' => 'all'] + (request('q') ? ['q' => request('q')] : [])) }}"
+            <a href="{{ route('qr-requests.index', ['status' => 'all'] + $baseQuery) }}"
                class="group relative overflow-hidden rounded-2xl p-5 bg-white border transition-all duration-200 shadow-xs hover:shadow-md {{ $currentStatus === 'all' ? 'border-cyan-500 ring-2 ring-cyan-500/30 bg-cyan-50/20' : 'border-slate-200 hover:border-cyan-300' }}">
                 <div class="flex items-center justify-between">
                     <div>
@@ -104,12 +116,12 @@
 
         <!-- Centered Floating Control Dock (Windows 11 Taskbar Style) -->
         <div class="flex justify-center w-full my-2">
-            <div class="inline-flex flex-col md:flex-row items-center gap-2 p-1.5 md:p-2 bg-white/95 backdrop-blur-md rounded-2xl md:rounded-full border border-slate-200/90 shadow-xs hover:shadow-md transition-all duration-200 w-full md:w-auto max-w-full">
+            <div class="inline-flex flex-col lg:flex-row items-center gap-2 p-1.5 md:p-2 bg-white/95 backdrop-blur-md rounded-2xl md:rounded-full border border-slate-200/90 shadow-xs hover:shadow-md transition-all duration-200 w-full lg:w-auto max-w-full">
                 
                 <!-- 1. Segmented Status Tabs -->
-                <div class="flex items-center gap-1 overflow-x-auto no-scrollbar w-full md:w-auto p-0.5 justify-center">
+                <div class="flex items-center gap-1 overflow-x-auto no-scrollbar w-full lg:w-auto p-0.5 justify-center">
                     <!-- Tab Menunggu -->
-                    <a href="{{ route('qr-requests.index', ['status' => 'pending'] + (request('q') ? ['q' => request('q')] : [])) }}" 
+                    <a href="{{ route('qr-requests.index', ['status' => 'pending'] + $baseQuery) }}" 
                        class="px-3.5 py-2 rounded-xl md:rounded-full text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap {{ $currentStatus === 'pending' ? 'bg-[#0a2342] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                         <i class="fa-solid fa-clock {{ $currentStatus === 'pending' ? 'text-amber-400' : 'text-amber-500' }} text-[11px]"></i>
                         <span>Menunggu Dicetak</span>
@@ -119,7 +131,7 @@
                     </a>
 
                     <!-- Tab Selesai -->
-                    <a href="{{ route('qr-requests.index', ['status' => 'printed'] + (request('q') ? ['q' => request('q')] : [])) }}" 
+                    <a href="{{ route('qr-requests.index', ['status' => 'printed'] + $baseQuery) }}" 
                        class="px-3.5 py-2 rounded-xl md:rounded-full text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap {{ $currentStatus === 'printed' ? 'bg-[#0a2342] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                         <i class="fa-solid fa-circle-check {{ $currentStatus === 'printed' ? 'text-emerald-400' : 'text-emerald-500' }} text-[11px]"></i>
                         <span>Selesai Dicetak</span>
@@ -129,7 +141,7 @@
                     </a>
 
                     <!-- Tab Semua Antrian -->
-                    <a href="{{ route('qr-requests.index', ['status' => 'all'] + (request('q') ? ['q' => request('q')] : [])) }}" 
+                    <a href="{{ route('qr-requests.index', ['status' => 'all'] + $baseQuery) }}" 
                        class="px-3.5 py-2 rounded-xl md:rounded-full text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap {{ $currentStatus === 'all' ? 'bg-[#0a2342] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                         <i class="fa-solid fa-layer-group {{ $currentStatus === 'all' ? 'text-cyan-400' : 'text-slate-400' }} text-[11px]"></i>
                         <span>Semua Antrian</span>
@@ -142,17 +154,31 @@
                 <!-- 2. Subtle Divider (Desktop Only) -->
                 <div class="hidden md:block w-px h-6 bg-slate-200/90 mx-1"></div>
 
-                <!-- 3. Integrated Live Search Capsule -->
-                <form method="GET" action="{{ route('qr-requests.index') }}" data-live-filter data-live-target="#qr-requests-results" class="w-full md:w-auto flex items-center gap-1.5">
+                <!-- 3. Integrated Live Location Filter & Search Capsule -->
+                <form method="GET" action="{{ route('qr-requests.index') }}" data-live-filter data-live-target="#qr-requests-results" class="w-full lg:w-auto flex flex-col sm:flex-row items-center gap-1.5">
                     <input type="hidden" name="status" value="{{ $currentStatus }}" data-default-value="{{ $currentStatus }}">
-                    <div class="relative w-full md:w-72">
+
+                    <select name="location_filter"
+                            data-default-value="all"
+                            data-smart-placeholder="Cari rak / lokasi..."
+                            class="w-full sm:w-48 py-1.5 px-3 text-xs rounded-xl md:rounded-full border border-slate-200 bg-slate-50/80 hover:bg-slate-100/60 focus:bg-white focus:outline-hidden focus:border-[#0a2342] focus:ring-1 focus:ring-[#0a2342] text-slate-700 font-semibold transition cursor-pointer">
+                        <option value="all" {{ $locationFilter === 'all' ? 'selected' : '' }}>Semua Lokasi Rak</option>
+                        <option value="unassigned" {{ $locationFilter === 'unassigned' ? 'selected' : '' }}>Belum Punya Rak ({{ $unassignedTicketCount }})</option>
+                        @foreach ($locationOptions as $locOpt)
+                            <option value="{{ $locOpt['id'] }}" {{ $locationFilter === $locOpt['id'] ? 'selected' : '' }}>
+                                {{ $locOpt['label'] }} ({{ $locOpt['count'] }})
+                            </option>
+                        @endforeach
+                    </select>
+
+                    <div class="relative w-full sm:w-64">
                         <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
                             <i class="fa-solid fa-magnifying-glass text-xs"></i>
                         </div>
                         <input type="text" 
                                name="q" 
                                value="{{ request('q') }}" 
-                               placeholder="Cari no. request, part, atau nama..." 
+                               placeholder="Cari no. request, part, nama, rak..." 
                                class="w-full pl-8 pr-8 py-1.5 text-xs rounded-xl md:rounded-full border border-slate-200 bg-slate-50/80 hover:bg-slate-100/60 focus:bg-white focus:outline-hidden focus:border-[#0a2342] focus:ring-1 focus:ring-[#0a2342] transition">
                         <span data-live-spinner class="hidden absolute inset-y-0 right-7 flex items-center text-cyan-700 pointer-events-none">
                             <i class="fa-solid fa-spinner fa-spin text-xs"></i>
@@ -172,6 +198,44 @@
         <div id="qr-requests-results">
         @fragment('results')
         <div data-live-meta data-page-ids='@json($qrRequests->pluck("id")->values())'>
+
+        @can('label-qr.print')
+        @if ($filteredTotal > 0 && ($locationFilter !== 'all' || request()->filled('q') || $filteredTotal > $qrRequests->count()))
+            <div class="mb-3 px-4 py-3 rounded-2xl bg-cyan-50/80 border border-cyan-200/90 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-2xs">
+                <div class="flex items-center gap-2.5 text-xs text-cyan-950">
+                    <span class="w-8 h-8 rounded-xl bg-cyan-700 text-white flex items-center justify-center shrink-0 shadow-xs">
+                        <i class="fa-solid fa-print text-xs"></i>
+                    </span>
+                    <div>
+                        <div class="font-extrabold">
+                            Menampilkan {{ $qrRequests->count() }} dari {{ number_format($filteredTotal) }} tiket cocok filter
+                            @if ($activeLocationLabel)
+                                <span class="inline-flex items-center px-2 py-0.5 ms-1 rounded-md bg-white border border-cyan-200 text-cyan-800 font-mono text-[10px]">
+                                    {{ $activeLocationLabel }}
+                                </span>
+                            @endif
+                        </div>
+                        <p class="text-[11px] text-cyan-800/80">
+                            Cetak semua tiket sesuai filter sekaligus (urut rapi berdasarkan alamat rak fisik{{ $filteredTotal > 300 ? ', maks. 300 tiket per cetak' : '' }}).
+                        </p>
+                    </div>
+                </div>
+
+                <form method="POST" action="{{ route('qr-requests.bulk-print') }}" target="_blank" class="shrink-0">
+                    @csrf
+                    <input type="hidden" name="print_filtered" value="1">
+                    <input type="hidden" name="status" value="{{ $currentStatus }}">
+                    <input type="hidden" name="location_filter" value="{{ $locationFilter }}">
+                    <input type="hidden" name="q" value="{{ request('q') }}">
+                    <button type="submit"
+                            class="w-full sm:w-auto px-4 py-2 bg-[#0a2342] hover:bg-slate-800 text-white text-xs font-extrabold rounded-xl shadow-xs transition inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap">
+                        <i class="fa-solid fa-file-pdf text-amber-300"></i>
+                        <span>Cetak Semua {{ number_format(min($filteredTotal, 300)) }} Tiket Terfilter (A4)</span>
+                    </button>
+                </form>
+            </div>
+        @endif
+        @endcan
 
         <x-pagination-bar :paginator="$qrRequests" position="top" />
 
@@ -197,10 +261,20 @@
                         </span>
                     </div>
 
+                    @php
+                        $mobileLocCode = ($qr->component?->default_full_location_code && $qr->component->default_full_location_code !== '-')
+                            ? $qr->component->default_full_location_code
+                            : null;
+                    @endphp
                     <div class="flex items-center space-x-3 py-1">
-                        <img src="{{ $qr->component?->image_url ?? asset('images/logo_hpk.webp') }}" class="w-12 h-12 rounded-xl object-cover border border-slate-200 bg-white shadow-xs flex-shrink-0">
+                        <img src="{{ $qr->component?->image_url ?? asset('images/logo_hpk.webp') }}" loading="lazy" class="w-12 h-12 rounded-xl object-cover border border-slate-200 bg-white shadow-xs flex-shrink-0">
                         <div class="min-w-0 flex-1">
-                            <span class="font-mono font-bold text-slate-900 block text-xs truncate">{{ $qr->component?->part_number ?? '-' }}</span>
+                            <div class="flex items-center gap-1.5 flex-wrap">
+                                <span class="font-mono font-bold text-slate-900 text-xs truncate">{{ $qr->component?->part_number ?? '-' }}</span>
+                                <span class="inline-flex items-center px-1.5 py-0.2 rounded font-mono text-[9.5px] font-bold border {{ $mobileLocCode && strtoupper($mobileLocCode) !== 'HOLDING' ? 'bg-slate-50 text-cyan-900 border-slate-200' : 'bg-amber-50 text-amber-800 border-amber-200' }}">
+                                    {{ $mobileLocCode && strtoupper($mobileLocCode) !== 'HOLDING' ? $mobileLocCode : 'Tanpa Rak' }}
+                                </span>
+                            </div>
                             <span class="text-xs text-slate-600 block line-clamp-1 mt-0.5">{{ $qr->component?->name ?? 'Komponen' }}</span>
                             <div class="flex items-center gap-2 mt-1">
                                 <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold whitespace-nowrap {{ $qr->label_type === 'rack' ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-cyan-50 text-cyan-800 border border-cyan-200' }}">
@@ -214,7 +288,11 @@
                                         } }}
                                     </span>
                                 </span>
-                                <span class="font-extrabold text-slate-900 text-xs">{{ $qr->print_qty }} Label</span>
+                                @if ($qr->label_type === 'rack')
+                                    <span class="font-extrabold text-slate-900 text-xs">{{ $qr->print_qty }} Set <span class="text-[10px] font-semibold text-slate-400">({{ $qr->print_qty * 10 }} stiker)</span></span>
+                                @else
+                                    <span class="font-extrabold text-slate-900 text-xs">{{ $qr->print_qty }} Label</span>
+                                @endif
                             </div>
                         </div>
                     </div>
@@ -236,8 +314,8 @@
             @empty
                 <div class="py-10 text-center text-slate-400 bg-white rounded-2xl border border-slate-200 p-6">
                     <i class="fa-solid fa-qrcode text-3xl mb-2 text-slate-300 block"></i>
-                    @if (request('q'))
-                        Tidak ada permintaan label yang sesuai dengan pencarian "<span class="font-semibold text-slate-600">{{ request('q') }}</span>".
+                    @if (request('q') || $locationFilter !== 'all')
+                        Tidak ada permintaan label yang sesuai dengan filter lokasi/pencarian saat ini.
                     @elseif ($currentStatus === 'pending')
                         Tidak ada antrean label yang menunggu dicetak saat ini.
                     @elseif ($currentStatus === 'printed')
@@ -288,12 +366,22 @@
                                 <span class="text-[10px] text-slate-400 font-medium">{{ $qr->created_at?->format('d M Y') ?? '-' }}</span>
                             </td>
 
+                            @php
+                                $desktopLocCode = ($qr->component?->default_full_location_code && $qr->component->default_full_location_code !== '-')
+                                    ? $qr->component->default_full_location_code
+                                    : null;
+                            @endphp
                             <td class="py-3 px-3">
                                 <div class="flex items-center space-x-2.5">
-                                    <img src="{{ $qr->component?->image_url ?? asset('images/logo_hpk.webp') }}" class="w-9 h-9 rounded-xl object-cover border border-slate-200 bg-white shadow-xs shrink-0">
+                                    <img src="{{ $qr->component?->image_url ?? asset('images/logo_hpk.webp') }}" loading="lazy" class="w-9 h-9 rounded-xl object-cover border border-slate-200 bg-white shadow-xs shrink-0">
                                     <div class="min-w-0">
-                                        <span class="font-mono font-bold text-slate-900 block text-xs truncate max-w-[200px]">{{ $qr->component?->part_number ?? '-' }}</span>
-                                        <span class="text-[11px] text-slate-500 truncate max-w-[200px] block">{{ $qr->component?->name ?? 'Komponen' }}</span>
+                                        <div class="flex items-center gap-1.5">
+                                            <span class="font-mono font-bold text-slate-900 text-xs truncate max-w-[190px]">{{ $qr->component?->part_number ?? '-' }}</span>
+                                            <span class="inline-flex items-center px-1.5 py-0.2 rounded font-mono text-[9.5px] font-bold border shrink-0 {{ $desktopLocCode && strtoupper($desktopLocCode) !== 'HOLDING' ? 'bg-slate-50 text-cyan-900 border-slate-200' : 'bg-amber-50 text-amber-800 border-amber-200' }}">
+                                                {{ $desktopLocCode && strtoupper($desktopLocCode) !== 'HOLDING' ? $desktopLocCode : 'Tanpa Rak' }}
+                                            </span>
+                                        </div>
+                                        <span class="text-[11px] text-slate-500 truncate max-w-[230px] block">{{ $qr->component?->name ?? 'Komponen' }}</span>
                                     </div>
                                 </div>
                             </td>
@@ -313,7 +401,12 @@
                             </td>
 
                             <td class="py-3 px-3 text-center whitespace-nowrap">
-                                <span class="font-bold text-slate-900 text-sm">{{ $qr->print_qty }} Label</span>
+                                @if ($qr->label_type === 'rack')
+                                    <span class="font-bold text-slate-900 text-sm block">{{ $qr->print_qty }} Set</span>
+                                    <span class="text-[10px] text-slate-400">({{ $qr->print_qty * 10 }} stiker)</span>
+                                @else
+                                    <span class="font-bold text-slate-900 text-sm">{{ $qr->print_qty }} Label</span>
+                                @endif
                             </td>
 
                             <td class="py-3 px-3 whitespace-nowrap">
@@ -342,8 +435,8 @@
                         <tr>
                             <td colspan="7" class="py-12 text-center text-slate-400 bg-white rounded-2xl shadow-sm">
                                 <i class="fa-solid fa-qrcode text-3xl mb-2 text-slate-300 block"></i>
-                                @if (request('q'))
-                                    Tidak ada permintaan label yang sesuai dengan pencarian "<span class="font-semibold text-slate-600">{{ request('q') }}</span>".
+                                @if (request('q') || $locationFilter !== 'all')
+                                    Tidak ada permintaan label yang sesuai dengan filter lokasi/pencarian saat ini.
                                 @elseif ($currentStatus === 'pending')
                                     Tidak ada antrean label yang menunggu dicetak saat ini.
                                 @elseif ($currentStatus === 'printed')

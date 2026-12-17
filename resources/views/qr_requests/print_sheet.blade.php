@@ -197,8 +197,11 @@
         $rackTickets = $requests->filter(fn($q) => $q->label_type === 'rack');
         $cardTickets = $requests->filter(fn($q) => in_array($q->label_type, ['card', 'item', 'box']));
 
+        // Cache QR SVG per komponen agar tidak merender ulang untuk setiap salinan stiker
+        $qrSvgCache = [];
+
         // 1. Siapkan array fisik Label QR Rak (Lampiran 1 & 2)
-        // 1 HVS = 20 label (bisa 2 qty atau 2 komponen @ 10 label)
+        // 1 Set = 10 label fisik (1 HVS = 20 label = 2 Set)
         $rackLabels = [];
         foreach ($rackTickets as $ticket) {
             $comp = $ticket->component;
@@ -207,10 +210,14 @@
             $rackCode = ($comp->default_full_location_code !== '-') 
                 ? $comp->default_full_location_code 
                 : ($comp->defaultLocation ? $comp->defaultLocation->clean_rack_code : '');
-            if ($rackCode === 'Gudang HPK' || $rackCode === '-') $rackCode = '';
+            if ($rackCode === 'Gudang HPK' || $rackCode === '-' || strtoupper($rackCode) === 'HOLDING') $rackCode = '';
 
-            // Jika print_qty <= 2, 1 qty = 10 label (setengah lembar HVS)
-            $count = ($ticket->print_qty <= 2) ? ($ticket->print_qty * 10) : $ticket->print_qty;
+            if (!isset($qrSvgCache[$comp->id])) {
+                $qrSvgCache[$comp->id] = $comp->qr_code_svg;
+            }
+            $qrSvg = $qrSvgCache[$comp->id];
+
+            $count = max(1, (int) $ticket->print_qty) * 10;
 
             for ($i = 0; $i < $count; $i++) {
                 $rackLabels[] = [
@@ -219,7 +226,7 @@
                     'rack_code' => $rackCode,
                     'part_number' => $comp->part_number,
                     'name' => $comp->name,
-                    'qr_svg' => $comp->qr_code_svg,
+                    'qr_svg' => $qrSvg,
                 ];
             }
         }
@@ -233,9 +240,14 @@
             $rackCode = ($comp->default_full_location_code !== '-') 
                 ? $comp->default_full_location_code 
                 : ($comp->defaultLocation ? $comp->defaultLocation->clean_rack_code : '');
-            if ($rackCode === 'Gudang HPK' || $rackCode === '-') $rackCode = '';
+            if ($rackCode === 'Gudang HPK' || $rackCode === '-' || strtoupper($rackCode) === 'HOLDING') $rackCode = '';
 
-            $count = max(1, $ticket->print_qty);
+            if (!isset($qrSvgCache[$comp->id])) {
+                $qrSvgCache[$comp->id] = $comp->qr_code_svg;
+            }
+            $qrSvg = $qrSvgCache[$comp->id];
+
+            $count = max(1, (int) $ticket->print_qty);
 
             for ($i = 0; $i < $count; $i++) {
                 $cardLabels[] = [
@@ -244,7 +256,7 @@
                     'rack_code' => $rackCode,
                     'part_number' => $comp->part_number,
                     'name' => $comp->name,
-                    'qr_svg' => $comp->qr_code_svg,
+                    'qr_svg' => $qrSvg,
                 ];
             }
         }
