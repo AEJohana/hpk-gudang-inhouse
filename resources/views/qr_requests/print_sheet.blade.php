@@ -64,35 +64,38 @@
         /* Kotak Teks Informasi Komponen */
         .label-info-box {
             border: 1px solid #000;
-            padding: 1mm 1.5mm;
+            padding: 1.5mm 1.7mm;
             flex: 1;
             display: flex;
             flex-direction: column;
-            justify-content: space-between;
+            justify-content: flex-start;
             box-sizing: border-box;
             min-width: 0;
         }
         .label-title {
-            font-size: 6.5pt;
+            font-size: 7pt;
             font-weight: 900;
             font-family: Arial, sans-serif;
             letter-spacing: 0.2px;
             line-height: 1.1;
-            margin-bottom: 0.8mm;
+            margin-bottom: 1.8mm;
             text-transform: uppercase;
         }
         .label-fields-table {
             width: 100%;
             border-collapse: collapse;
             font-family: Arial, sans-serif;
-            font-size: 5.5pt;
+            font-size: 6pt;
             line-height: 1.25;
         }
         .label-fields-table tr {
             vertical-align: top;
         }
+        .label-fields-table tr:first-child td {
+            padding-bottom: 0.9mm;
+        }
         .field-label {
-            width: 21mm;
+            width: 22mm;
             white-space: nowrap;
             font-weight: normal;
             color: #000;
@@ -106,21 +109,21 @@
         .field-val {
             font-weight: bold;
             font-family: 'Courier New', Courier, monospace;
-            font-size: 5.8pt;
+            font-size: 6.3pt;
             color: #000;
             word-break: break-all;
         }
         .field-val.name-text {
             font-family: Arial, sans-serif;
-            font-size: 5.5pt;
+            font-size: 6pt;
             font-weight: bold;
-            line-height: 1.15;
-            max-height: 6.2mm;
+            line-height: 1.18;
+            max-height: 8.2mm;
             overflow: hidden;
             overflow-wrap: break-word;
             word-break: normal;
             display: -webkit-box;
-            -webkit-line-clamp: 2;
+            -webkit-line-clamp: 3;
             -webkit-box-orient: vertical;
         }
 
@@ -207,11 +210,6 @@
             $comp = $ticket->component;
             if (!$comp) continue;
 
-            $rackCode = ($comp->default_full_location_code !== '-') 
-                ? $comp->default_full_location_code 
-                : ($comp->defaultLocation ? $comp->defaultLocation->clean_rack_code : '');
-            if ($rackCode === 'Gudang HPK' || $rackCode === '-' || strtoupper($rackCode) === 'HOLDING') $rackCode = '';
-
             if (!isset($qrSvgCache[$comp->id])) {
                 $qrSvgCache[$comp->id] = $comp->qr_code_svg;
             }
@@ -223,7 +221,6 @@
                 $rackLabels[] = [
                     'ticket' => $ticket,
                     'comp' => $comp,
-                    'rack_code' => $rackCode,
                     'part_number' => $comp->part_number,
                     'name' => $comp->name,
                     'qr_svg' => $qrSvg,
@@ -237,11 +234,6 @@
             $comp = $ticket->component;
             if (!$comp) continue;
 
-            $rackCode = ($comp->default_full_location_code !== '-') 
-                ? $comp->default_full_location_code 
-                : ($comp->defaultLocation ? $comp->defaultLocation->clean_rack_code : '');
-            if ($rackCode === 'Gudang HPK' || $rackCode === '-' || strtoupper($rackCode) === 'HOLDING') $rackCode = '';
-
             if (!isset($qrSvgCache[$comp->id])) {
                 $qrSvgCache[$comp->id] = $comp->qr_code_svg;
             }
@@ -253,7 +245,6 @@
                 $cardLabels[] = [
                     'ticket' => $ticket,
                     'comp' => $comp,
-                    'rack_code' => $rackCode,
                     'part_number' => $comp->part_number,
                     'name' => $comp->name,
                     'qr_svg' => $qrSvg,
@@ -294,11 +285,6 @@
                             <div class="label-title">KARTU QR KOMPONEN</div>
                             <table class="label-fields-table">
                                 <tr>
-                                    <td class="field-label">Kode Rak</td>
-                                    <td class="field-colon">:</td>
-                                    <td class="field-val">{{ $label['rack_code'] }}</td>
-                                </tr>
-                                <tr>
                                     <td class="field-label">Kode Komponen</td>
                                     <td class="field-colon">:</td>
                                     <td class="field-val">{{ $label['part_number'] }}</td>
@@ -334,11 +320,6 @@
                         <div class="label-info-box">
                             <div class="label-title">KARTU QR KOMPONEN</div>
                             <table class="label-fields-table">
-                                <tr>
-                                    <td class="field-label">Kode Rak</td>
-                                    <td class="field-colon">:</td>
-                                    <td class="field-val">{{ $label['rack_code'] }}</td>
-                                </tr>
                                 <tr>
                                     <td class="field-label">Kode Komponen</td>
                                     <td class="field-colon">:</td>

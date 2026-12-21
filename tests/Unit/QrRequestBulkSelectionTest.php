@@ -372,6 +372,12 @@ class QrRequestBulkSelectionTest extends TestCase
         $this->assertStringNotContainsString('P-R1-L1', $unassignedHtml);
         $this->assertStringContainsString('Cetak Semua 2 Tiket Terfilter (A4)', $unassignedHtml);
 
+        // Empty filter result renders framed table header + centered x-empty-state with dynamic colspan=7
+        $emptyHtml = (string) $controller->index(new Request(['status' => 'pending', 'q' => 'TIDAK-ADA-PART-XYZ']));
+        $this->assertStringContainsString('No. Request &amp; Tanggal', $emptyHtml);
+        $this->assertStringContainsString('Tidak ada antrean yang cocok', $emptyHtml);
+        $this->assertStringContainsString('colspan="7"', $emptyHtml);
+
         // Filter R1 (_live=1 fragment) -> 2 pending tickets (P-R1-L1 & P-R1-L2)
         $r1FragmentHtml = (string) $controller->index(new Request(['status' => 'pending', 'location_filter' => (string) $r1->id, '_live' => '1']));
         $this->assertStringContainsString('P-R1-L1', $r1FragmentHtml);
@@ -444,6 +450,28 @@ class QrRequestBulkSelectionTest extends TestCase
         $this->assertSame(30, substr_count($html, 'class="label-wrapper rack-label"'));
         $this->assertSame(5, substr_count($html, 'class="label-wrapper card-label"'));
         $this->assertSame(3, substr_count($html, 'class="page-sheet"')); // 2 pages rack (20+10) + 1 page card (5)
+        $this->assertSame(30, substr_count($html, 'class="rack-empty-box"'));
+
+        // Pastikan baris Kode Rak dan kode alamat rak tidak lagi tercetak pada Lembar A4
+        $this->assertStringNotContainsString('Kode Rak', $html);
+        $this->assertStringNotContainsString('R1-L1-04', $html);
+        $this->assertStringContainsString('Kode Komponen', $html);
+        $this->assertStringContainsString('Nama Komponen', $html);
+        $this->assertStringContainsString('PART-A4-TEST', $html);
+        $this->assertStringContainsString('Engsel Pintu Utama', $html);
+
+        // Pastikan kedua template Thermal 70x45mm juga bebas dari badge RAK
+        $thermalHtml = view('qr_requests.print_thermal', ['qrRequest' => $cardTicket])->render();
+        $this->assertStringNotContainsString('RAK:', $thermalHtml);
+        $this->assertStringNotContainsString('rack-badge', $thermalHtml);
+        $this->assertStringNotContainsString('R1-L1-04', $thermalHtml);
+        $this->assertStringContainsString('PART-A4-TEST', $thermalHtml);
+
+        $masterThermalHtml = view('master_components.qr-label', ['component' => $comp])->render();
+        $this->assertStringNotContainsString('RAK:', $masterThermalHtml);
+        $this->assertStringNotContainsString('rack-badge', $masterThermalHtml);
+        $this->assertStringNotContainsString('R1-L1-04', $masterThermalHtml);
+        $this->assertStringContainsString('PART-A4-TEST', $masterThermalHtml);
     }
 
     public function test_create_and_index_views_expose_bulk_selection_and_filtered_print_contracts(): void
@@ -466,6 +494,10 @@ class QrRequestBulkSelectionTest extends TestCase
         ] as $needle) {
             $this->assertStringContainsString($needle, $createHtml);
         }
+
+        // Warning lama terkait "Gudang HPK" pada QR sudah dihapus karena QR bebas rak
+        $this->assertStringNotContainsString('hasUnassignedInBulkSelection', $createHtml);
+        $this->assertStringNotContainsString('kode rak di QR akan tercetak', $createHtml);
 
         $indexHtml = (string) file_get_contents(resource_path('views/qr_requests/index.blade.php'));
         foreach ([

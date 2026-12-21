@@ -239,6 +239,25 @@
 
         <x-pagination-bar :paginator="$qrRequests" position="top" />
 
+        @php
+            $activeSearchQuery = $searchQuery ?? trim((string) request('q', ''));
+            $hasActiveFilter = $activeSearchQuery !== '' || $locationFilter !== 'all';
+            if ($hasActiveFilter) {
+                $emptyTitle = 'Tidak ada antrean yang cocok';
+                $emptyDescription = 'Tidak ditemukan permintaan label QR yang sesuai dengan filter lokasi atau kata kunci pencarian saat ini.';
+            } elseif ($currentStatus === 'pending') {
+                $emptyTitle = 'Tidak ada antrean label menunggu dicetak';
+                $emptyDescription = 'Semua permintaan label QR sudah diproses. Ajukan permintaan baru untuk mencetak Label QR Rak maupun Kartu.';
+            } elseif ($currentStatus === 'printed') {
+                $emptyTitle = 'Belum ada riwayat label tercetak';
+                $emptyDescription = 'Tiket permintaan label QR yang sudah dicetak melalui printer thermal maupun lembar A4 akan tercatat di sini.';
+            } else {
+                $emptyTitle = 'Belum ada permintaan label QR';
+                $emptyDescription = 'Ajukan permintaan cetak Label QR Rak maupun Label QR Kartu untuk komponen Master Gudang.';
+            }
+            $desktopColspan = auth()->user()?->can('label-qr.print') ? 7 : 6;
+        @endphp
+
         <!-- Mobile Card View (< md) -->
         <div class="block md:hidden space-y-3">
             @forelse ($qrRequests as $qr)
@@ -312,143 +331,136 @@
                     </div>
                 </div>
             @empty
-                <div class="py-10 text-center text-slate-400 bg-white rounded-2xl border border-slate-200 p-6">
-                    <i class="fa-solid fa-qrcode text-3xl mb-2 text-slate-300 block"></i>
-                    @if (request('q') || $locationFilter !== 'all')
-                        Tidak ada permintaan label yang sesuai dengan filter lokasi/pencarian saat ini.
-                    @elseif ($currentStatus === 'pending')
-                        Tidak ada antrean label yang menunggu dicetak saat ini.
-                    @elseif ($currentStatus === 'printed')
-                        Belum ada riwayat label yang sudah dicetak.
-                    @else
-                        Belum ada permintaan pencetakan label QR.
-                    @endif
+                <div class="bg-white rounded-xl border border-slate-200/80 shadow-2xs">
+                    <x-empty-state
+                        icon="fa-solid fa-qrcode"
+                        :title="$emptyTitle"
+                        :description="$emptyDescription"
+                        class="py-8"
+                    />
                 </div>
             @endforelse
         </div>
 
-        <!-- Super Table with Floating Separated Rows (Desktop >= md) -->
-        <div class="hidden md:block overflow-x-auto pb-4">
-            <table class="super-table">
-                <thead>
-                    <tr>
-                        @can('label-qr.print')
-                        <th class="py-3 px-3 w-10 text-center">
-                            <input type="checkbox" 
-                                   @change="toggleAll()" 
-                                   :checked="isAllSelected" 
-                                   class="rounded text-cyan-600 focus:ring-cyan-500 h-4 w-4 border-slate-300 cursor-pointer"
-                                   title="Pilih Semua Tiket di Halaman Ini">
-                        </th>
-                        @endcan
-                        <th class="py-3 px-3 whitespace-nowrap">No. Request & Tanggal</th>
-                        <th class="py-3 px-3">Komponen & Part Number</th>
-                        <th class="py-3 px-3 whitespace-nowrap">Jenis Label</th>
-                        <th class="py-3 px-3 text-center whitespace-nowrap">Jumlah Cetak (Qty)</th>
-                        <th class="py-3 px-3 whitespace-nowrap">Status & Pemohon</th>
-                        <th class="py-3 px-3 text-right whitespace-nowrap">Opsi Cetak</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    @forelse ($qrRequests as $qr)
-                        <tr class="super-row" :class="selectedIds.includes({{ $qr->id }}) ? 'bg-cyan-50/50 ring-1 ring-cyan-300' : ''">
+        <!-- Clean Framed White Card Table (Desktop >= md, selaras Disposal / ECR / Cycle Count) -->
+        <div class="hidden md:block bg-white rounded-xl border border-slate-200/80 shadow-2xs overflow-hidden">
+            <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                    <thead>
+                        <tr class="bg-slate-50 border-b border-slate-200 text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
                             @can('label-qr.print')
-                            <td class="py-3 px-3 text-center">
+                            <th class="py-2.5 px-3 w-10 text-center">
                                 <input type="checkbox" 
-                                       value="{{ $qr->id }}" 
-                                       x-model.number="selectedIds" 
-                                       class="rounded text-cyan-600 focus:ring-cyan-500 h-4 w-4 border-slate-300 cursor-pointer">
-                            </td>
+                                       @change="toggleAll()" 
+                                       :checked="isAllSelected" 
+                                       class="rounded text-cyan-600 focus:ring-cyan-500 h-4 w-4 border-slate-300 cursor-pointer"
+                                       title="Pilih Semua Tiket di Halaman Ini">
+                            </th>
                             @endcan
-
-                            <td class="py-3 px-3 whitespace-nowrap">
-                                <span class="font-mono font-bold text-cyan-900 block text-xs">{{ $qr->request_number }}</span>
-                                <span class="text-[10px] text-slate-400 font-medium">{{ $qr->created_at?->format('d M Y') ?? '-' }}</span>
-                            </td>
-
-                            @php
-                                $desktopLocCode = ($qr->component?->default_full_location_code && $qr->component->default_full_location_code !== '-')
-                                    ? $qr->component->default_full_location_code
-                                    : null;
-                            @endphp
-                            <td class="py-3 px-3">
-                                <div class="flex items-center space-x-2.5">
-                                    <img src="{{ $qr->component?->image_url ?? asset('images/logo_hpk.webp') }}" loading="lazy" class="w-9 h-9 rounded-xl object-cover border border-slate-200 bg-white shadow-xs shrink-0">
-                                    <div class="min-w-0">
-                                        <div class="flex items-center gap-1.5">
-                                            <span class="font-mono font-bold text-slate-900 text-xs truncate max-w-[190px]">{{ $qr->component?->part_number ?? '-' }}</span>
-                                            <span class="inline-flex items-center px-1.5 py-0.2 rounded font-mono text-[9.5px] font-bold border shrink-0 {{ $desktopLocCode && strtoupper($desktopLocCode) !== 'HOLDING' ? 'bg-slate-50 text-cyan-900 border-slate-200' : 'bg-amber-50 text-amber-800 border-amber-200' }}">
-                                                {{ $desktopLocCode && strtoupper($desktopLocCode) !== 'HOLDING' ? $desktopLocCode : 'Tanpa Rak' }}
-                                            </span>
-                                        </div>
-                                        <span class="text-[11px] text-slate-500 truncate max-w-[230px] block">{{ $qr->component?->name ?? 'Komponen' }}</span>
-                                    </div>
-                                </div>
-                            </td>
-
-                            <td class="py-3 px-3 whitespace-nowrap">
-                                <span class="inline-flex items-center px-2.5 py-1 rounded-lg text-[10px] font-bold whitespace-nowrap shadow-2xs {{ $qr->label_type === 'rack' ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-cyan-50 text-cyan-800 border border-cyan-200' }}">
-                                    <i class="fa-solid {{ $qr->label_type === 'rack' ? 'fa-warehouse' : 'fa-id-card' }} me-1.5 text-[9px] opacity-80"></i>
-                                    <span>
-                                        {{ match($qr->label_type) {
-                                            'rack' => 'Label QR Rak',
-                                            'card', 'item' => 'Label QR Kartu',
-                                            'box' => 'Label Master Box',
-                                            default => ucfirst($qr->label_type)
-                                        } }}
-                                    </span>
-                                </span>
-                            </td>
-
-                            <td class="py-3 px-3 text-center whitespace-nowrap">
-                                @if ($qr->label_type === 'rack')
-                                    <span class="font-bold text-slate-900 text-sm block">{{ $qr->print_qty }} Set</span>
-                                    <span class="text-[10px] text-slate-400">({{ $qr->print_qty * 10 }} stiker)</span>
-                                @else
-                                    <span class="font-bold text-slate-900 text-sm">{{ $qr->print_qty }} Label</span>
-                                @endif
-                            </td>
-
-                            <td class="py-3 px-3 whitespace-nowrap">
-                                <span class="inline-flex items-center px-2.5 py-0.5 rounded-lg text-[10px] font-bold border {{ $qr->status_badge['class'] }}">
-                                    {{ $qr->status_badge['label'] }}
-                                </span>
-                                <span class="text-[10px] text-slate-400 block mt-0.5">Oleh: {{ $qr->requestedBy?->name ?? 'User Dihapus' }}</span>
-                            </td>
-
-                            <td class="py-3 px-3 text-right whitespace-nowrap">
+                            <th class="py-2.5 px-3 whitespace-nowrap">No. Request &amp; Tanggal</th>
+                            <th class="py-2.5 px-3">Komponen &amp; Part Number</th>
+                            <th class="py-2.5 px-3 whitespace-nowrap">Jenis Label</th>
+                            <th class="py-2.5 px-3 text-center whitespace-nowrap">Jumlah Cetak (Qty)</th>
+                            <th class="py-2.5 px-3 whitespace-nowrap">Status &amp; Pemohon</th>
+                            <th class="py-2.5 px-3 text-right whitespace-nowrap">Opsi Cetak</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100 text-xs">
+                        @forelse ($qrRequests as $qr)
+                            <tr class="hover:bg-slate-50/70 transition" :class="selectedIds.includes({{ $qr->id }}) ? 'bg-cyan-50/50' : ''">
                                 @can('label-qr.print')
-                                <div class="flex flex-col items-end gap-1.5">
-                                    <a href="{{ route('qr-requests.print-thermal', $qr) }}" target="_blank" class="w-[100px] justify-center px-2.5 py-1 bg-[#0a2342] hover:bg-slate-800 text-white font-semibold text-[11px] rounded-lg shadow-2xs transition inline-flex items-center">
-                                        <i class="fa-solid fa-receipt me-1.5 text-amber-400 text-[10px]"></i> Thermal
-                                    </a>
-                                    <a href="{{ route('qr-requests.print-sheet', $qr) }}" target="_blank" class="w-[100px] justify-center px-2.5 py-1 bg-cyan-50 hover:bg-cyan-100 text-cyan-800 border border-cyan-200 font-semibold text-[11px] rounded-lg transition inline-flex items-center shadow-2xs">
-                                        <i class="fa-solid fa-file-pdf me-1.5 text-cyan-600 text-[10px]"></i> Lembar A4
-                                    </a>
-                                </div>
-                                @else
-                                <span class="text-[11px] text-slate-400 italic">Tanpa izin cetak</span>
+                                <td class="py-3 px-3 text-center">
+                                    <input type="checkbox" 
+                                           value="{{ $qr->id }}" 
+                                           x-model.number="selectedIds" 
+                                           class="rounded text-cyan-600 focus:ring-cyan-500 h-4 w-4 border-slate-300 cursor-pointer">
+                                </td>
                                 @endcan
-                            </td>
-                        </tr>
-                    @empty
-                        <tr>
-                            <td colspan="7" class="py-12 text-center text-slate-400 bg-white rounded-2xl shadow-sm">
-                                <i class="fa-solid fa-qrcode text-3xl mb-2 text-slate-300 block"></i>
-                                @if (request('q') || $locationFilter !== 'all')
-                                    Tidak ada permintaan label yang sesuai dengan filter lokasi/pencarian saat ini.
-                                @elseif ($currentStatus === 'pending')
-                                    Tidak ada antrean label yang menunggu dicetak saat ini.
-                                @elseif ($currentStatus === 'printed')
-                                    Belum ada riwayat label yang sudah dicetak.
-                                @else
-                                    Belum ada permintaan pencetakan label QR.
-                                @endif
-                            </td>
-                        </tr>
-                    @endforelse
-                </tbody>
-            </table>
+
+                                <td class="py-3 px-3 whitespace-nowrap">
+                                    <span class="font-mono font-bold text-cyan-900 block text-xs">{{ $qr->request_number }}</span>
+                                    <span class="text-[10px] text-slate-400 font-medium">{{ $qr->created_at?->format('d M Y') ?? '-' }}</span>
+                                </td>
+
+                                @php
+                                    $desktopLocCode = ($qr->component?->default_full_location_code && $qr->component->default_full_location_code !== '-')
+                                        ? $qr->component->default_full_location_code
+                                        : null;
+                                @endphp
+                                <td class="py-3 px-3">
+                                    <div class="flex items-center space-x-2.5">
+                                        <img src="{{ $qr->component?->image_url ?? asset('images/logo_hpk.webp') }}" loading="lazy" class="w-9 h-9 rounded-xl object-cover border border-slate-200 bg-white shadow-xs shrink-0">
+                                        <div class="min-w-0">
+                                            <div class="flex items-center gap-1.5">
+                                                <span class="font-mono font-bold text-slate-900 text-xs truncate max-w-[190px]">{{ $qr->component?->part_number ?? '-' }}</span>
+                                                <span class="inline-flex items-center px-1.5 py-0.2 rounded font-mono text-[9.5px] font-bold border shrink-0 {{ $desktopLocCode && strtoupper($desktopLocCode) !== 'HOLDING' ? 'bg-slate-50 text-cyan-900 border-slate-200' : 'bg-amber-50 text-amber-800 border-amber-200' }}">
+                                                    {{ $desktopLocCode && strtoupper($desktopLocCode) !== 'HOLDING' ? $desktopLocCode : 'Tanpa Rak' }}
+                                                </span>
+                                            </div>
+                                            <span class="text-[11px] text-slate-500 truncate max-w-[230px] block">{{ $qr->component?->name ?? 'Komponen' }}</span>
+                                        </div>
+                                    </div>
+                                </td>
+
+                                <td class="py-3 px-3 whitespace-nowrap">
+                                    <span class="inline-flex items-center px-2.5 py-1 rounded-lg text-[10px] font-bold whitespace-nowrap shadow-2xs {{ $qr->label_type === 'rack' ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-cyan-50 text-cyan-800 border border-cyan-200' }}">
+                                        <i class="fa-solid {{ $qr->label_type === 'rack' ? 'fa-warehouse' : 'fa-id-card' }} me-1.5 text-[9px] opacity-80"></i>
+                                        <span>
+                                            {{ match($qr->label_type) {
+                                                'rack' => 'Label QR Rak',
+                                                'card', 'item' => 'Label QR Kartu',
+                                                'box' => 'Label Master Box',
+                                                default => ucfirst($qr->label_type)
+                                            } }}
+                                        </span>
+                                    </span>
+                                </td>
+
+                                <td class="py-3 px-3 text-center whitespace-nowrap">
+                                    @if ($qr->label_type === 'rack')
+                                        <span class="font-bold text-slate-900 text-sm block">{{ $qr->print_qty }} Set</span>
+                                        <span class="text-[10px] text-slate-400">({{ $qr->print_qty * 10 }} stiker)</span>
+                                    @else
+                                        <span class="font-bold text-slate-900 text-sm">{{ $qr->print_qty }} Label</span>
+                                    @endif
+                                </td>
+
+                                <td class="py-3 px-3 whitespace-nowrap">
+                                    <span class="inline-flex items-center px-2.5 py-0.5 rounded-lg text-[10px] font-bold border {{ $qr->status_badge['class'] }}">
+                                        {{ $qr->status_badge['label'] }}
+                                    </span>
+                                    <span class="text-[10px] text-slate-400 block mt-0.5">Oleh: {{ $qr->requestedBy?->name ?? 'User Dihapus' }}</span>
+                                </td>
+
+                                <td class="py-3 px-3 text-right whitespace-nowrap">
+                                    @can('label-qr.print')
+                                    <div class="flex flex-col items-end gap-1.5">
+                                        <a href="{{ route('qr-requests.print-thermal', $qr) }}" target="_blank" class="w-[100px] justify-center px-2.5 py-1 bg-[#0a2342] hover:bg-slate-800 text-white font-semibold text-[11px] rounded-lg shadow-2xs transition inline-flex items-center">
+                                            <i class="fa-solid fa-receipt me-1.5 text-amber-400 text-[10px]"></i> Thermal
+                                        </a>
+                                        <a href="{{ route('qr-requests.print-sheet', $qr) }}" target="_blank" class="w-[100px] justify-center px-2.5 py-1 bg-cyan-50 hover:bg-cyan-100 text-cyan-800 border border-cyan-200 font-semibold text-[11px] rounded-lg transition inline-flex items-center shadow-2xs">
+                                            <i class="fa-solid fa-file-pdf me-1.5 text-cyan-600 text-[10px]"></i> Lembar A4
+                                        </a>
+                                    </div>
+                                    @else
+                                    <span class="text-[11px] text-slate-400 italic">Tanpa izin cetak</span>
+                                    @endcan
+                                </td>
+                            </tr>
+                        @empty
+                            <tr>
+                                <td colspan="{{ $desktopColspan }}" class="p-0">
+                                    <x-empty-state
+                                        icon="fa-solid fa-qrcode"
+                                        :title="$emptyTitle"
+                                        :description="$emptyDescription"
+                                    />
+                                </td>
+                            </tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
         </div>
 
         <x-pagination-bar :paginator="$qrRequests" position="bottom" />

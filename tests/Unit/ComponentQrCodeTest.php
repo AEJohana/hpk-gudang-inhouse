@@ -27,9 +27,9 @@ class ComponentQrCodeTest extends TestCase
     }
 
     /**
-     * Test QR composite payload contains Name ; Code ; Rack format.
+     * Test QR composite payload uses 2-in-1 format (Name ; Code) without rack code.
      */
-    public function test_qr_composite_payload_contains_name_code_and_rack(): void
+    public function test_qr_composite_payload_uses_two_in_one_name_and_code_without_rack(): void
     {
         $component = new Component([
             'part_number' => 'HYD-CYL-160',
@@ -38,17 +38,19 @@ class ComponentQrCodeTest extends TestCase
             'default_slot_number' => '03',
         ]);
 
-        // When no defaultLocation model relation loaded, fallback to Gudang HPK
-        $this->assertEquals('Hydraulic Cylinder 160;HYD-CYL-160;Gudang HPK', $component->qr_composite_payload);
+        // Tanpa lokasi rak pun tidak boleh menyertakan fallback "Gudang HPK"
+        $this->assertEquals('Hydraulic Cylinder 160;HYD-CYL-160', $component->qr_composite_payload);
+        $this->assertStringNotContainsString('Gudang HPK', $component->qr_composite_payload);
     }
 
     /**
-     * Test QR composite payload with assigned location relation.
+     * Test QR composite payload tetap bebas kode rak meski komponen punya defaultLocation.
      */
-    public function test_qr_composite_payload_with_assigned_location(): void
+    public function test_qr_composite_payload_excludes_assigned_location_code(): void
     {
         $loc = new \App\Models\Location([
             'zone_code' => 'A',
+            'rack_code' => 'R3',
             'rack_number' => 'R3',
         ]);
 
@@ -61,7 +63,8 @@ class ComponentQrCodeTest extends TestCase
         ]);
         $component->setRelation('defaultLocation', $loc);
 
-        $this->assertEquals('Hydraulic Cylinder 160;HYD-CYL-160;A-R3-L2-03', $component->qr_composite_payload);
+        $this->assertEquals('Hydraulic Cylinder 160;HYD-CYL-160', $component->qr_composite_payload);
+        $this->assertStringNotContainsString('R3', $component->qr_composite_payload);
     }
 
     /**

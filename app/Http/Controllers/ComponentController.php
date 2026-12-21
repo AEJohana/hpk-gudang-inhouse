@@ -588,7 +588,7 @@ class ComponentController extends Controller
         // Strip common prefix if scanned as legacy payload
         $cleanCode = str_replace('HPK-PART|', '', $code);
 
-        // Parse composite QR payload: "Nama Komponen ; Kode Komponen ; Kode Rak" or "Kode ; Nama ; Rak"
+        // Parse composite QR payload: 2-in-1 "Nama Komponen;Kode Komponen" & backward-compatible 3-in-1 "Nama;Kode;Rak"
         $tokens = [];
         $searchCandidates = [$code, $cleanCode];
         if (str_contains($cleanCode, ';')) {
@@ -615,7 +615,7 @@ class ComponentController extends Controller
             array_map('strtoupper', $searchCandidates)
         ), fn ($c) => $c !== '')));
 
-        // Prioritas 1: Exact match pada part_number (instan via index & akurat untuk QR 3-in-1 "Nama;Kode;Rak")
+        // Prioritas 1: Exact match pada part_number (instan via index & akurat untuk QR 2-in-1 "Nama;Kode" maupun 3-in-1 lama)
         $component = !empty($exactCandidates)
             ? $baseQuery()->whereIn('part_number', $exactCandidates)->first()
             : null;

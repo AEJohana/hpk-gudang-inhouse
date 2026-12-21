@@ -515,14 +515,6 @@
                     </div>
 
                     <!-- PERINGATAN KONTEKSTUAL (SOFT WARNINGS) -->
-                    <div x-show="hasUnassignedInBulkSelection && selectedTypeRack"
-                         class="px-4 py-2.5 bg-amber-50 border-b border-amber-200 text-[11px] text-amber-900 flex items-start gap-2">
-                        <i class="fa-solid fa-triangle-exclamation text-amber-600 mt-0.5 shrink-0"></i>
-                        <span>
-                            <strong>Perhatian Label Rak:</strong> Sebagian/seluruh komponen terpilih belum memiliki lokasi rak (kode rak di QR akan tercetak <em>"Gudang HPK"</em>). Pertimbangkan hanya mencentang <strong>Label QR Kartu</strong> sampai lokasi rak fisik ditetapkan.
-                        </span>
-                    </div>
-
                     <div x-show="estimatedBulkTicketCount > 100"
                          class="px-4 py-2.5 bg-orange-50 border-b border-orange-200 text-[11px] text-orange-900 flex items-start gap-2">
                         <i class="fa-solid fa-circle-info text-orange-600 mt-0.5 shrink-0"></i>
@@ -1228,12 +1220,6 @@
                     const rackStickers = this.selectedTypeRack ? count * Math.max(1, parseInt(this.qtyRack) || 1) * 10 : 0;
                     const cardStickers = this.selectedTypeCard ? count * Math.max(1, parseInt(this.qtyCard) || 1) : 0;
                     return Math.ceil(rackStickers / 20) + Math.ceil(cardStickers / 20);
-                },
-
-                get hasUnassignedInBulkSelection() {
-                    if (this.selectionMode === 'unassigned') return true;
-                    const map = this.componentsById;
-                    return this.bulkSelectedIds.some(id => map[id]?.is_unassigned);
                 },
 
                 get canAddToCart() {

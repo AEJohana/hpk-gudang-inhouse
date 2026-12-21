@@ -209,21 +209,13 @@ class Component extends Model
     }
 
     /**
-     * Payload komposit QR Code: Nama Komponen ; Kode Komponen ; Kode Rak
+     * Payload komposit QR Code 2-in-1: Nama Komponen ; Kode Komponen
+     * (Tanpa kode rak agar label komponen terpisah dari alamat rak fisik,
+     * anti-usang saat relokasi rak, dan lebih cepat dipindai kamera)
      */
     public function getQrCompositePayloadAttribute(): string
     {
-        $rackCode = 'Gudang HPK';
-        if ($this->default_location_id || $this->relationLoaded('defaultLocation')) {
-            $locCode = $this->default_full_location_code;
-            if ($locCode !== '-') {
-                $rackCode = $locCode;
-            } elseif ($this->defaultLocation) {
-                $rackCode = $this->defaultLocation->clean_rack_code ?: 'Gudang HPK';
-            }
-        }
-
-        return "{$this->name};{$this->part_number};{$rackCode}";
+        return "{$this->name};{$this->part_number}";
     }
 
     public function getQrCodeSvgAttribute(): string

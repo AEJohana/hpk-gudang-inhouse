@@ -38,5 +38,11 @@ class QrRequestCenteredDockTest extends TestCase
         $this->assertStringContainsString("@fragment('results')", $content);
         $this->assertStringContainsString('name="q"', $content);
         $this->assertStringContainsString('Cari', $content);
+
+        // 5. Assert clean framed white card table & unified x-empty-state (aligned with Disposal/ECR)
+        $this->assertStringContainsString('bg-white rounded-xl border border-slate-200/80 shadow-2xs overflow-hidden', $content);
+        $this->assertStringContainsString('<x-empty-state', $content);
+        $this->assertStringContainsString('colspan="{{ $desktopColspan }}"', $content);
+        $this->assertStringNotContainsString('class="super-table"', $content);
     }
 }

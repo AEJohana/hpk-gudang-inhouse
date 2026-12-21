@@ -84,16 +84,28 @@ class GlobalScannerSearchApiTest extends TestCase
             'is_active' => true,
         ]);
 
+        // Uji format QR baru 2-in-1 (Nama;Kode tanpa rak)
         $controller = app(ComponentController::class);
-        $response = $controller->searchApi(Request::create('/api/components/search', 'GET', [
+        $response2in1 = $controller->searchApi(Request::create('/api/components/search', 'GET', [
+            'q' => 'BRACKET SUBFRAME;COMP-002',
+        ]));
+
+        $payload2in1 = $response2in1->getData(true);
+
+        $this->assertTrue($payload2in1['success']);
+        $this->assertSame($target->id, $payload2in1['data']['id']);
+        $this->assertSame('COMP-002', $payload2in1['data']['part_number']);
+
+        // Uji kompatibilitas stiker lama 3-in-1 (Nama;Kode;Rak)
+        $response3in1 = $controller->searchApi(Request::create('/api/components/search', 'GET', [
             'q' => 'BRACKET SUBFRAME;COMP-002;R1-L1-02',
         ]));
 
-        $payload = $response->getData(true);
+        $payload3in1 = $response3in1->getData(true);
 
-        $this->assertTrue($payload['success']);
-        $this->assertSame($target->id, $payload['data']['id']);
-        $this->assertSame('COMP-002', $payload['data']['part_number']);
+        $this->assertTrue($payload3in1['success']);
+        $this->assertSame($target->id, $payload3in1['data']['id']);
+        $this->assertSame('COMP-002', $payload3in1['data']['part_number']);
     }
 
     public function test_search_api_supports_lowercase_exact_part_and_manual_name_fallback(): void

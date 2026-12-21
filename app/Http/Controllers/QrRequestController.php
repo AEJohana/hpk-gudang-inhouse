@@ -44,6 +44,7 @@ class QrRequestController extends Controller
 
         $qrRequests = $query->latest()->paginate($this->resolvePerPage($request, 15))->withQueryString();
         $filteredTotal = (int) $qrRequests->total();
+        $searchQuery = trim((string) $request->input('q', ''));
 
         return view('qr_requests.index', compact(
             'qrRequests',
@@ -53,7 +54,8 @@ class QrRequestController extends Controller
             'locationOptions',
             'unassignedTicketCount',
             'activeLocationLabel',
-            'filteredTotal'
+            'filteredTotal',
+            'searchQuery'
         ))->fragmentIf($request->boolean('_live'), 'results');
     }
 
@@ -360,7 +362,7 @@ class QrRequestController extends Controller
 
     public function printThermal(QrRequest $qrRequest)
     {
-        $qrRequest->load(['component.defaultLocation']);
+        $qrRequest->load(['component']);
         if (!$qrRequest->component) {
             return redirect()->route('qr-requests.index')
                 ->with('error', "Data komponen untuk tiket {$qrRequest->request_number} tidak ditemukan.");
@@ -382,7 +384,7 @@ class QrRequestController extends Controller
 
     public function printSheet(QrRequest $qrRequest)
     {
-        $qrRequest->load(['component.defaultLocation']);
+        $qrRequest->load(['component']);
         $qrRequest->update([
             'status' => 'printed',
             'printed_at' => now(),
