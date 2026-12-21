@@ -6,11 +6,14 @@ import { initNumberCounters, initMotionSpring, initResponsiveGridFlip, cleanupMo
 import { initLiveFilters, cleanupLiveFilters } from './components/live-filter';
 import { initSilentFileDrops, cleanupSilentFileDrops } from './components/silent-file-drop';
 import { initSmartSelects, cleanupSmartSelects } from './components/smart-select';
+import { hpkBomCodeBuilder, hpkBomStructureEditor } from './components/bom-code-builder';
 import { downloadRackCodesPdf } from './utils/rack-code-pdf';
 import { HpkQrScanner } from './utils/qr-scanner';
 
 window.Alpine = Alpine;
 window.Turbo = Turbo;
+window.hpkBomCodeBuilder = hpkBomCodeBuilder;
+window.hpkBomStructureEditor = hpkBomStructureEditor;
 window.downloadRackCodesPdf = downloadRackCodesPdf;
 window.HpkQrScanner = HpkQrScanner;
 

@@ -28,6 +28,9 @@ class ComponentGeneratorItem extends Model
         'category',
         'sub_assembly_type',
         'unit_type',
+        'bom_level',
+        'bom_sub_assembly_code',
+        'bom_segments_payload',
         'uom',
         'minimum_stock',
         'default_location_id',
@@ -43,6 +46,7 @@ class ComponentGeneratorItem extends Model
     protected $casts = [
         'minimum_stock' => 'integer',
         'finalized_at' => 'datetime',
+        'bom_segments_payload' => 'array',
     ];
 
     public function batch(): BelongsTo

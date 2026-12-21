@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\BomCodeMaster;
 use App\Models\Component;
 use App\Models\ComponentCategory;
 use App\Models\ComponentGeneratorBatch;
@@ -10,6 +11,7 @@ use App\Models\GeneratorUnitType;
 use App\Models\Location;
 use App\Models\SubAssemblyType;
 use App\Services\ActivityLogger;
+use App\Services\BomCodeGeneratorService;
 use App\Services\ComponentCodeGeneratorService;
 use App\Services\ComponentPhotoStorageService;
 use Illuminate\Database\QueryException;
@@ -25,7 +27,8 @@ use Illuminate\Validation\ValidationException;
 class ComponentGeneratorController extends Controller
 {
     public function __construct(
-        protected ComponentCodeGeneratorService $codeGenerator
+        protected ComponentCodeGeneratorService $codeGenerator,
+        protected BomCodeGeneratorService $bomGenerator
     ) {
     }
 
@@ -59,7 +62,7 @@ class ComponentGeneratorController extends Controller
 
         $batches = $query->latest()->paginate($this->resolvePerPage($request, 15))->withQueryString();
         $summary = $this->buildSummary();
-        $materialSuggestions = ComponentCodeGeneratorService::materialSuggestions();
+        $materialSuggestions = $this->loadMaterialSuggestions();
         $categories = $this->loadActiveCategories();
         $subAssemblyTypes = $this->loadActiveSubAssemblyTypes();
         $unitTypes = $this->loadActiveUnitTypes();
@@ -115,6 +118,37 @@ class ComponentGeneratorController extends Controller
             'pending_matches' => $result['pending_matches'],
             'dimension_query_display' => $result['dimension_query_display'],
             'total_matches' => count($result['master_matches']) + count($result['pending_matches']),
+        ]);
+    }
+
+    /**
+     * Endpoint AJAX validasi & generate ID Number BoM 15 karakter (standar PT Hydraxle Perkasa)
+     * lengkap dengan pengecekan Running Number (0–9) terhadap Master Komponen & antrean aktif.
+     */
+    public function previewBomCode(Request $request)
+    {
+        $validated = $request->validate([
+            'level_code' => 'required|string|in:A,S,C,a,s,c',
+            'sub_assembly_code' => 'nullable|string|max:20',
+            'segments' => 'nullable|array',
+            'auto_running' => 'nullable|boolean',
+            'exclude_item_id' => 'nullable|integer|min:1',
+        ], [
+            'level_code.required' => 'Level BoM (A / S / C) wajib dipilih.',
+            'level_code.in' => 'Level BoM harus A, S, atau C.',
+        ]);
+
+        $result = $this->bomGenerator->validateAndAssemble(
+            levelCode: strtoupper((string) $validated['level_code']),
+            subAssemblyCode: $validated['sub_assembly_code'] ?? null,
+            inputs: is_array($validated['segments'] ?? null) ? $validated['segments'] : [],
+            autoRunning: (bool) ($validated['auto_running'] ?? false),
+            excludeItemId: isset($validated['exclude_item_id']) ? (int) $validated['exclude_item_id'] : null
+        );
+
+        return response()->json([
+            'ok' => true,
+            'result' => $result,
         ]);
     }
 
@@ -348,6 +382,9 @@ class ComponentGeneratorController extends Controller
             'category' => 'nullable|string|max:100',
             'sub_assembly_type' => 'nullable|string|max:120',
             'unit_type' => 'nullable|string|max:120',
+            'bom_level' => 'nullable|string|in:A,S,C',
+            'bom_sub_assembly_code' => 'nullable|string|max:20',
+            'bom_segments_payload' => 'nullable|string|max:4000',
             'material_type' => 'required|string|max:120',
             'length_mm' => 'nullable|string|max:100',
             'width_or_diameter_mm' => 'nullable|string|max:100',
@@ -360,6 +397,14 @@ class ComponentGeneratorController extends Controller
         ]);
 
         $finalCode = strtoupper(trim($validated['final_code']));
+
+        $bomPayloadDecoded = null;
+        if (!empty($validated['bom_segments_payload'])) {
+            $decoded = json_decode((string) $validated['bom_segments_payload'], true);
+            if (is_array($decoded)) {
+                $bomPayloadDecoded = $decoded;
+            }
+        }
 
         // Cek unik di Master Komponen
         $existsInMaster = Component::where('part_number', $finalCode)->exists();
@@ -389,7 +434,7 @@ class ComponentGeneratorController extends Controller
         }
 
         try {
-            $item->update([
+            $updateData = [
                 'final_code' => $finalCode,
                 'final_name' => trim($validated['final_name']),
                 'category' => !empty($validated['category']) ? trim((string) $validated['category']) : $item->category,
@@ -403,7 +448,19 @@ class ComponentGeneratorController extends Controller
                 'duplicate_reference_component_id' => null,
                 'engineering_notes' => !empty($validated['engineering_notes']) ? trim((string) $validated['engineering_notes']) : null,
                 'item_status' => 'verified_engineering',
-            ]);
+            ];
+
+            if (Schema::hasColumn('component_generator_items', 'bom_level')) {
+                if (!empty($validated['bom_level'])) {
+                    $updateData['bom_level'] = strtoupper((string) $validated['bom_level']);
+                    $updateData['bom_sub_assembly_code'] = !empty($validated['bom_sub_assembly_code'])
+                        ? strtoupper(trim((string) $validated['bom_sub_assembly_code']))
+                        : null;
+                    $updateData['bom_segments_payload'] = $bomPayloadDecoded;
+                }
+            }
+
+            $item->update($updateData);
         } catch (\Throwable $e) {
             if ($newPhotoPath) {
                 $this->deleteStagingPhoto($newPhotoPath);
@@ -771,7 +828,11 @@ class ComponentGeneratorController extends Controller
         ]);
 
         $potentialDuplicatesByItem = [];
+        $bomBuilderConfig = null;
+        $bomPrefillByItem = [];
+        $bomPreviewUrl = route('component-generators.bom.preview');
         if ($mode === 'verify' && $batch->status === 'submitted') {
+            $bomBuilderConfig = $this->bomGenerator->getBuilderConfigPayload();
             foreach ($batch->items as $item) {
                 $potentialDuplicatesByItem[$item->id] = $this->codeGenerator->findPotentialDuplicates(
                     $item->effective_code,
@@ -782,6 +843,7 @@ class ComponentGeneratorController extends Controller
                     $item->thickness_or_height_mm,
                     $item->material_type
                 );
+                $bomPrefillByItem[$item->id] = $this->bomGenerator->buildPrefillFromItem($item);
             }
         }
 
@@ -816,6 +878,9 @@ class ComponentGeneratorController extends Controller
         return view("component_generators.partials._modal_{$mode}", compact(
             'batch',
             'potentialDuplicatesByItem',
+            'bomBuilderConfig',
+            'bomPrefillByItem',
+            'bomPreviewUrl',
             'locations',
             'categories',
             'subAssemblyTypes',
@@ -866,31 +931,132 @@ class ComponentGeneratorController extends Controller
     }
 
     /**
-     * Muat daftar Tipe Sub Assembly aktif yang dikelola dari Admin Panel -> Generator Komponen.
+     * Muat daftar Tipe Sub Assembly aktif dari Single Source of Truth (bom_code_masters grup sub_assembly).
+     * Key = nama bersih untuk disimpan di DB, Value = label tampil "[KODE] Nama".
      *
-     * @return array<int, string>
+     * @return array<string, string>
      */
     protected function loadActiveSubAssemblyTypes(): array
     {
+        if (Schema::hasTable('bom_code_masters')) {
+            $rows = BomCodeMaster::active()->forGroup('sub_assembly')->get(['code', 'name']);
+            if ($rows->isNotEmpty()) {
+                $map = [];
+                foreach ($rows as $row) {
+                    $name = trim((string) $row->name);
+                    $code = strtoupper(trim((string) $row->code));
+                    if ($name !== '') {
+                        $map[$name] = $code !== '' ? "[{$code}] {$name}" : $name;
+                    }
+                }
+                if (!empty($map)) {
+                    return $map;
+                }
+            }
+        }
+
         if (Schema::hasTable('sub_assembly_types')) {
-            return SubAssemblyType::active()->pluck('name')->all();
+            $names = SubAssemblyType::active()->pluck('name')->all();
+            $map = [];
+            foreach ($names as $n) {
+                $clean = trim((string) $n);
+                if ($clean !== '') {
+                    $map[$clean] = $clean;
+                }
+            }
+
+            return $map;
         }
 
         return [];
     }
 
     /**
-     * Muat daftar Tipe Unit ("Untuk Unit") aktif yang dikelola dari Admin Panel -> Generator Komponen.
+     * Muat daftar Tipe Unit ("Untuk Unit") aktif dari Single Source of Truth (bom_code_masters grup karoseri)
+     * ditambah opsi "Umum / Universal" untuk part lintas unit.
      *
-     * @return array<int, string>
+     * @return array<string, string>
      */
     protected function loadActiveUnitTypes(): array
     {
-        if (Schema::hasTable('generator_unit_types')) {
-            return GeneratorUnitType::active()->pluck('name')->all();
+        if (Schema::hasTable('bom_code_masters')) {
+            $rows = BomCodeMaster::active()->forGroup('karoseri')->get(['code', 'name']);
+            if ($rows->isNotEmpty()) {
+                $map = [];
+                foreach ($rows as $row) {
+                    $name = trim((string) $row->name);
+                    $code = strtoupper(trim((string) $row->code));
+                    if ($name === '') {
+                        continue;
+                    }
+                    if ($code === 'SP' && strcasecmp($name, 'SPO') === 0) {
+                        $map[$name] = '[SP] SPO (Trailer / Wing Box / Cargo / Flat Deck / dll.)';
+                    } else {
+                        $map[$name] = $code !== '' ? "[{$code}] {$name}" : $name;
+                    }
+                }
+                if (!array_key_exists('Umum / Universal', $map)) {
+                    $map['Umum / Universal'] = 'Umum / Universal (Lintas Unit)';
+                }
+
+                return $map;
+            }
         }
 
-        return [];
+        if (Schema::hasTable('generator_unit_types')) {
+            $names = GeneratorUnitType::active()->pluck('name')->all();
+            $map = [];
+            foreach ($names as $n) {
+                $clean = trim((string) $n);
+                if ($clean !== '') {
+                    $map[$clean] = $clean;
+                }
+            }
+
+            return $map;
+        }
+
+        return ['Umum / Universal' => 'Umum / Universal (Lintas Unit)'];
+    }
+
+    /**
+     * Muat daftar saran Jenis Bahan untuk combobox Tahap 1 Gudang:
+     * 22 material resmi Tabel G (bom_code_masters grup material) + bahan operasional non-baja pelengkap.
+     *
+     * @return array<int, string>
+     */
+    protected function loadMaterialSuggestions(): array
+    {
+        if (Schema::hasTable('bom_code_masters')) {
+            $official = BomCodeMaster::active()
+                ->forGroup('material')
+                ->pluck('name')
+                ->map(fn ($n) => trim((string) $n))
+                ->filter()
+                ->values()
+                ->all();
+
+            if (!empty($official)) {
+                $extras = [
+                    'Aluminium',
+                    'Karet / Seal',
+                    'Baut / Fastener',
+                    'Komponen Hidrolik',
+                    'Komponen Elektrikal',
+                ];
+                $seen = array_flip(array_map('strtolower', $official));
+                foreach ($extras as $ex) {
+                    if (!isset($seen[strtolower($ex)])) {
+                        $official[] = $ex;
+                        $seen[strtolower($ex)] = true;
+                    }
+                }
+
+                return $official;
+            }
+        }
+
+        return ComponentCodeGeneratorService::materialSuggestions();
     }
 
     /**

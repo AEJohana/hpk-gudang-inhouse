@@ -96,6 +96,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
     });
 
     // 4B. Generator Komponen (Demo Mode - Default Khusus Admin, 5 Izin Granular)
+    Route::post('/generator-komponen/bom/preview', [ComponentGeneratorController::class, 'previewBomCode'])
+        ->middleware(['role_or_permission:admin_gudang|supervisor|generator-komponen.verify'])
+        ->name('component-generators.bom.preview');
+
     Route::prefix('generator-komponen')->name('component-generators.')->middleware(['can:generator-komponen.view'])->group(function () {
         Route::get('/', [ComponentGeneratorController::class, 'index'])->name('index');
         Route::get('/create', [ComponentGeneratorController::class, 'create'])->middleware('can:generator-komponen.create')->name('create');
@@ -306,27 +310,27 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('operational-settings', [\App\Http\Controllers\Admin\OperationalSettingController::class, 'index'])->name('operational-settings.index');
         Route::post('operational-settings', [\App\Http\Controllers\Admin\OperationalSettingController::class, 'update'])->name('operational-settings.update');
 
-        // Pengaturan Generator Komponen (3-Tab: Tipe Sub Assembly, Kategori Komponen, & Tipe Unit)
+        // Pengaturan Generator Komponen (3-Tab Single Source of Truth: Kategori, Master Kode BoM 9 Grup, Struktur Kode 15 Karakter)
         Route::prefix('generator-komponen')->name('generator-settings.')->group(function () {
             Route::get('/', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'index'])->name('index');
 
-            // Tab 1: Tipe Sub Assembly
-            Route::post('/sub-assemblies', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'store'])->name('sub-assemblies.store');
-            Route::put('/sub-assemblies/{subAssemblyType}', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'update'])->name('sub-assemblies.update');
-            Route::post('/sub-assemblies/{subAssemblyType}/toggle', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'toggleStatus'])->name('sub-assemblies.toggle');
-            Route::delete('/sub-assemblies/{subAssemblyType}', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'destroy'])->name('sub-assemblies.destroy');
-
-            // Tab 2: Kategori Komponen (Single Source of Truth -> component_categories)
+            // Tab 1: Kategori Komponen (Single Source of Truth -> component_categories)
             Route::post('/categories', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'storeCategory'])->name('categories.store');
             Route::put('/categories/{componentCategory}', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'updateCategory'])->name('categories.update');
             Route::post('/categories/{componentCategory}/toggle', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'toggleCategory'])->name('categories.toggle');
             Route::delete('/categories/{componentCategory}', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'destroyCategory'])->name('categories.destroy');
 
-            // Tab 3: Tipe Unit (Untuk Unit Apa -> generator_unit_types)
-            Route::post('/unit-types', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'storeUnitType'])->name('unit-types.store');
-            Route::put('/unit-types/{generatorUnitType}', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'updateUnitType'])->name('unit-types.update');
-            Route::post('/unit-types/{generatorUnitType}/toggle', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'toggleUnitType'])->name('unit-types.toggle');
-            Route::delete('/unit-types/{generatorUnitType}', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'destroyUnitType'])->name('unit-types.destroy');
+            // Tab 2: Master Kode BoM (9 Grup Resmi EPC-FO-018 — sekaligus sumber tunggal Sub Assembly, Untuk Unit, & Saran Bahan Tahap 1)
+            Route::post('/bom-masters', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'storeBomMaster'])->name('bom-masters.store');
+            Route::put('/bom-masters/{bomCodeMaster}', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'updateBomMaster'])->name('bom-masters.update');
+            Route::post('/bom-masters/{bomCodeMaster}/toggle', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'toggleBomMaster'])->name('bom-masters.toggle');
+            Route::delete('/bom-masters/{bomCodeMaster}', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'destroyBomMaster'])->name('bom-masters.destroy');
+
+            // Tab 3: Struktur Kode BoM (Configuration-Driven 15 Karakter + Simulator Live)
+            Route::post('/bom-structures', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'storeBomStructure'])->name('bom-structures.store');
+            Route::put('/bom-structures/{bomCodeStructure}', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'updateBomStructure'])->name('bom-structures.update');
+            Route::post('/bom-structures/{bomCodeStructure}/toggle', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'toggleBomStructure'])->name('bom-structures.toggle');
+            Route::delete('/bom-structures/{bomCodeStructure}', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'destroyBomStructure'])->name('bom-structures.destroy');
         });
 
         Route::get('audit-logs', [\App\Http\Controllers\Admin\AuditLogController::class, 'index'])->name('audit-logs.index');

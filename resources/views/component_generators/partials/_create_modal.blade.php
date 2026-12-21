@@ -254,7 +254,7 @@
                                                         Tipe Sub Assembly <span class="text-rose-500">*</span>
                                                     </label>
                                                     @if (auth()->user()?->hasAnyRole(['admin_gudang', 'supervisor']))
-                                                        <a href="{{ route('admin.generator-settings.index', ['tab' => 'sub_assembly']) }}"
+                                                        <a href="{{ route('admin.generator-settings.index', ['tab' => 'bom_master', 'bom_group' => 'sub_assembly']) }}"
                                                            target="_blank"
                                                            class="text-[10px] font-semibold text-indigo-600 hover:underline">
                                                             Kelola &rarr;
@@ -267,8 +267,8 @@
                                                         required
                                                         class="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-none">
                                                     <option value="">-- Pilih Sub Assembly --</option>
-                                                    @foreach ($subAssemblyTypes as $saName)
-                                                        <option value="{{ $saName }}">{{ $saName }}</option>
+                                                    @foreach ($subAssemblyTypes as $saValue => $saLabel)
+                                                        <option value="{{ $saValue }}">{{ $saLabel }}</option>
                                                     @endforeach
                                                 </select>
                                             </div>
@@ -279,7 +279,7 @@
                                                         Untuk Unit <span class="text-rose-500">*</span>
                                                     </label>
                                                     @if (auth()->user()?->hasAnyRole(['admin_gudang', 'supervisor']))
-                                                        <a href="{{ route('admin.generator-settings.index', ['tab' => 'unit']) }}"
+                                                        <a href="{{ route('admin.generator-settings.index', ['tab' => 'bom_master', 'bom_group' => 'karoseri']) }}"
                                                            target="_blank"
                                                            class="text-[10px] font-semibold text-sky-600 hover:underline">
                                                             Kelola &rarr;
@@ -292,8 +292,8 @@
                                                         required
                                                         class="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-none">
                                                     <option value="">-- Pilih Untuk Unit --</option>
-                                                    @foreach ($unitTypes ?? [] as $uName)
-                                                        <option value="{{ $uName }}">{{ $uName }}</option>
+                                                    @foreach ($unitTypes ?? [] as $uValue => $uLabel)
+                                                        <option value="{{ $uValue }}">{{ $uLabel }}</option>
                                                     @endforeach
                                                 </select>
                                             </div>

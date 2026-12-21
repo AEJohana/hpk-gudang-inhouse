@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Http\Controllers\Admin\UserController;
 use App\Http\Controllers\ComponentGeneratorController;
+use App\Models\BomCodeMaster;
 use App\Models\Component;
 use App\Models\ComponentCategory;
 use App\Models\ComponentGeneratorBatch;
@@ -18,6 +19,7 @@ use App\Services\ComponentPhotoStorageService;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
@@ -373,6 +375,10 @@ class ComponentGeneratorWorkflowTest extends TestCase
         ] as $ut) {
             GeneratorUnitType::create($ut + ['is_active' => true]);
         }
+
+        // Jalankan migrasi BoM Single Source of Truth (EPC-FO-018 Rev 0.3)
+        $bomMigration = require database_path('migrations/2026_12_21_100000_create_bom_code_configuration_tables.php');
+        $bomMigration->up();
     }
 
     public function test_demo_mode_rbac_defaults_only_to_admin_and_blocks_unauthorized_users(): void
@@ -1194,7 +1200,7 @@ class ComponentGeneratorWorkflowTest extends TestCase
 
     public function test_stage_1_strict_validation_all_required_except_notes_and_ui_removes_batch_info_section(): void
     {
-        // 1. Verifikasi UI aktual: Seksi "1. Informasi Batch Pengajuan" sudah dihapus, dropdown dinamis & Split-View Radar tampil, dan hanya ada 1 tombol addCreateRow()
+        // 1. Verifikasi UI aktual: Seksi "1. Informasi Batch Pengajuan" sudah dihapus, dropdown dinamis (Single Source of Truth BoM) & Split-View Radar tampil, dan hanya ada 1 tombol addCreateRow()
         $indexRes = $this->actingAs($this->admin)->get(route('component-generators.index'));
         $indexRes->assertStatus(200)
             ->assertDontSee('1. Informasi Batch Pengajuan')
@@ -1202,9 +1208,16 @@ class ComponentGeneratorWorkflowTest extends TestCase
             ->assertDontSee('Tambah Baris Lain')
             ->assertSee('Tipe Sub Assembly')
             ->assertSee('Untuk Unit')
-            ->assertSee('Dump Truck')
+            ->assertSee('[DT] Dump Truck')
+            ->assertSee('[TK] Tanki')
+            ->assertSee('[SP] SPO')
+            ->assertSee('Umum / Universal')
             ->assertSee('Radar Cek Database Gudang')
-            ->assertSee('Hidrolik &amp; Hoist', false)
+            ->assertSee('[SF] Subframe')
+            ->assertSee('[LO] Lodge')
+            ->assertSee('[SA] Spatbor')
+            ->assertSee('[SR] Side Protector')
+            ->assertSee('[SB] Safety Block')
             ->assertSee('checkSimilarUrl', false)
             ->assertSee('check-similar', false);
 
@@ -1399,37 +1412,49 @@ class ComponentGeneratorWorkflowTest extends TestCase
 
     public function test_admin_generator_settings_crud_toggle_sync_and_safe_delete(): void
     {
+        // Guardrail #8: Rute lama Sub Assembly & Tipe Unit yang terduplikasi wajib sudah dihapus
+        $this->assertFalse(Route::has('admin.generator-settings.sub-assemblies.store'));
+        $this->assertFalse(Route::has('admin.generator-settings.unit-types.store'));
+
         // Non-admin diblokir 403
         $this->actingAs($this->normalUser)
             ->get(route('admin.generator-settings.index'))
             ->assertStatus(403);
 
-        // Admin membuka halaman Admin Panel -> Generator Komponen
+        // Redirect aman dari bookmark tab lama ke Tab 2 Master Kode BoM
         $this->actingAs($this->admin)
-            ->get(route('admin.generator-settings.index'))
+            ->get(route('admin.generator-settings.index', ['tab' => 'sub_assembly']))
+            ->assertRedirect(route('admin.generator-settings.index', ['tab' => 'bom_master', 'bom_group' => 'sub_assembly']));
+
+        // Admin membuka halaman Admin Panel -> Generator Komponen (3 Tab Bersih)
+        $this->actingAs($this->admin)
+            ->get(route('admin.generator-settings.index', ['tab' => 'bom_master', 'bom_group' => 'sub_assembly']))
             ->assertStatus(200)
             ->assertSee('Pengaturan Generator Komponen')
             ->assertSee('Main Frame')
             ->assertDontSee('confirm(');
 
-        // Tambah Tipe Sub Assembly baru
+        // Tambah Tipe Sub Assembly baru lewat Tab 2 Master Kode BoM (Single Source of Truth)
         $this->actingAs($this->admin)
-            ->post(route('admin.generator-settings.sub-assemblies.store'), [
+            ->post(route('admin.generator-settings.bom-masters.store'), [
+                '_tab' => 'bom_master',
+                'group_key' => 'sub_assembly',
+                'code' => 'BD',
                 'name' => 'Side Board Bak',
                 'description' => 'Dinding samping bak dump truck',
-                'sort_order' => 55,
+                'sort_order' => 120,
             ])
-            ->assertRedirect(route('admin.generator-settings.index'))
+            ->assertRedirect(route('admin.generator-settings.index', ['tab' => 'bom_master', 'bom_group' => 'sub_assembly']))
             ->assertSessionHas('success');
 
-        $created = SubAssemblyType::where('name', 'Side Board Bak')->firstOrFail();
-        $this->assertSame('side_board_bak', $created->code);
+        $created = BomCodeMaster::forGroup('sub_assembly')->where('code', 'BD')->firstOrFail();
+        $this->assertSame('Side Board Bak', $created->name);
         $this->assertTrue($created->is_active);
 
-        // Langsung tampil di dropdown Generator Komponen
+        // Langsung tampil di dropdown Tahap 1 Generator Komponen
         $this->actingAs($this->admin)
             ->get(route('component-generators.index'))
-            ->assertSee('Side Board Bak');
+            ->assertSee('[BD] Side Board Bak');
 
         // Buat 1 item aktif dan 1 item final memakai opsi ini untuk uji sinkronisasi rename & proteksi hapus
         $batch = ComponentGeneratorBatch::create([
@@ -1443,7 +1468,7 @@ class ComponentGeneratorWorkflowTest extends TestCase
             'requested_name' => 'Engsel Side Board Aktif',
             'category' => 'accessories',
             'sub_assembly_type' => 'Side Board Bak',
-            'material_type' => 'Plat Baja SS400',
+            'material_type' => 'Plat Hitam',
             'generated_code' => 'GEN-' . date('Ym') . '-951',
             'item_status' => 'pending_engineering',
         ]);
@@ -1452,20 +1477,22 @@ class ComponentGeneratorWorkflowTest extends TestCase
             'requested_name' => 'Engsel Side Board Selesai',
             'category' => 'accessories',
             'sub_assembly_type' => 'Side Board Bak',
-            'material_type' => 'Plat Baja SS400',
+            'material_type' => 'Plat Hitam',
             'generated_code' => 'GEN-' . date('Ym') . '-952',
             'item_status' => 'registered',
         ]);
 
         // Edit nama -> item aktif tersinkron, item final tetap histori asli
         $this->actingAs($this->admin)
-            ->put(route('admin.generator-settings.sub-assemblies.update', $created), [
+            ->put(route('admin.generator-settings.bom-masters.update', $created), [
+                '_tab' => 'bom_master',
+                'code' => 'BD',
                 'name' => 'Side Board & Dinding',
                 'description' => 'Dinding samping & pengunci bak',
-                'sort_order' => 56,
+                'sort_order' => 121,
                 'is_active' => 1,
             ])
-            ->assertRedirect(route('admin.generator-settings.index'))
+            ->assertRedirect(route('admin.generator-settings.index', ['tab' => 'bom_master', 'bom_group' => 'sub_assembly']))
             ->assertSessionHas('success');
 
         $created->refresh();
@@ -1477,33 +1504,34 @@ class ComponentGeneratorWorkflowTest extends TestCase
 
         // Hapus aman: ditolak karena masih dipakai pada pendingItem
         $this->actingAs($this->admin)
-            ->delete(route('admin.generator-settings.sub-assemblies.destroy', $created))
-            ->assertRedirect(route('admin.generator-settings.index'))
+            ->delete(route('admin.generator-settings.bom-masters.destroy', $created))
+            ->assertRedirect(route('admin.generator-settings.index', ['tab' => 'bom_master', 'bom_group' => 'sub_assembly']))
             ->assertSessionHas('error');
-        $this->assertDatabaseHas('sub_assembly_types', ['id' => $created->id]);
+        $this->assertDatabaseHas('bom_code_masters', ['id' => $created->id]);
 
         // Toggle nonaktif -> hilang dari dropdown Generator Komponen
         $this->actingAs($this->admin)
-            ->post(route('admin.generator-settings.sub-assemblies.toggle', $created))
-            ->assertRedirect(route('admin.generator-settings.index'));
+            ->post(route('admin.generator-settings.bom-masters.toggle', $created))
+            ->assertRedirect(route('admin.generator-settings.index', ['tab' => 'bom_master', 'bom_group' => 'sub_assembly']));
         $created->refresh();
         $this->assertFalse($created->is_active);
         $this->actingAs($this->admin)
             ->get(route('component-generators.index'))
-            ->assertDontSee('Side Board &amp; Dinding', false);
+            ->assertDontSee('[BD] Side Board &amp; Dinding', false);
 
         // Hapus opsi yang BELUM pernah dipakai -> sukses dihapus
-        $unused = SubAssemblyType::create([
-            'code' => 'opsi_uji_hapus',
+        $unused = BomCodeMaster::create([
+            'group_key' => 'sub_assembly',
+            'code' => 'ZZ',
             'name' => 'Opsi Uji Hapus',
-            'sort_order' => 99,
+            'sort_order' => 199,
             'is_active' => true,
         ]);
         $this->actingAs($this->admin)
-            ->delete(route('admin.generator-settings.sub-assemblies.destroy', $unused))
-            ->assertRedirect(route('admin.generator-settings.index'))
+            ->delete(route('admin.generator-settings.bom-masters.destroy', $unused))
+            ->assertRedirect(route('admin.generator-settings.index', ['tab' => 'bom_master', 'bom_group' => 'sub_assembly']))
             ->assertSessionHas('success');
-        $this->assertDatabaseMissing('sub_assembly_types', ['id' => $unused->id]);
+        $this->assertDatabaseMissing('bom_code_masters', ['id' => $unused->id]);
     }
 
     public function test_master_component_show_view_displays_sub_assembly_type_when_present(): void
@@ -1644,28 +1672,35 @@ class ComponentGeneratorWorkflowTest extends TestCase
             ->assertRedirect(route('admin.generator-settings.index', ['tab' => 'category']))
             ->assertSessionHas('error');
 
-        // 2. TAB TIPE UNIT ("Untuk Unit" -> generator_unit_types)
+        // 2. TAB MASTER KODE BoM GRUP KAROSERI ("Untuk Unit" Single Source of Truth)
         $this->actingAs($this->admin)
-            ->post(route('admin.generator-settings.unit-types.store'), [
+            ->get(route('admin.generator-settings.index', ['tab' => 'unit']))
+            ->assertRedirect(route('admin.generator-settings.index', ['tab' => 'bom_master', 'bom_group' => 'karoseri']));
+
+        $this->actingAs($this->admin)
+            ->post(route('admin.generator-settings.bom-masters.store'), [
+                '_tab' => 'bom_master',
+                'group_key' => 'karoseri',
+                'code' => 'MX',
                 'name' => 'Mixer Beton',
                 'description' => 'Unit karoseri molen/mixer beton',
                 'sort_order' => 45,
             ])
-            ->assertRedirect(route('admin.generator-settings.index', ['tab' => 'unit']))
+            ->assertRedirect(route('admin.generator-settings.index', ['tab' => 'bom_master', 'bom_group' => 'karoseri']))
             ->assertSessionHas('success');
 
-        $unit = GeneratorUnitType::where('name', 'Mixer Beton')->firstOrFail();
-        $this->assertSame('mixer_beton', $unit->code);
+        $unit = BomCodeMaster::forGroup('karoseri')->where('code', 'MX')->firstOrFail();
+        $this->assertSame('Mixer Beton', $unit->name);
 
-        // Langsung muncul di dropdown Generator Komponen
+        // Langsung muncul di dropdown Untuk Unit Tahap 1 Generator Komponen
         $this->actingAs($this->admin)
             ->get(route('component-generators.index'))
-            ->assertSee('Mixer Beton');
+            ->assertSee('[MX] Mixer Beton');
 
         // Uji sinkronisasi rename pada pengajuan aktif & proteksi hapus
         $batch = ComponentGeneratorBatch::create([
             'batch_number' => 'CG-' . date('Ym') . '-960',
-            'title' => 'Uji Sync Unit Type',
+            'title' => 'Uji Sync Karoseri Unit',
             'status' => 'submitted',
             'requested_by' => $this->admin->id,
         ]);
@@ -1673,21 +1708,23 @@ class ComponentGeneratorWorkflowTest extends TestCase
             'batch_id' => $batch->id,
             'requested_name' => 'Corong Mixer Aktif',
             'category' => 'assy',
-            'sub_assembly_type' => 'Dump Body / Bak',
+            'sub_assembly_type' => 'Main Frame',
             'unit_type' => 'Mixer Beton',
-            'material_type' => 'Plat Baja SS400',
+            'material_type' => 'Plat Hitam',
             'generated_code' => 'GEN-' . date('Ym') . '-961',
             'item_status' => 'pending_engineering',
         ]);
 
         $this->actingAs($this->admin)
-            ->put(route('admin.generator-settings.unit-types.update', $unit), [
+            ->put(route('admin.generator-settings.bom-masters.update', $unit), [
+                '_tab' => 'bom_master',
+                'code' => 'MX',
                 'name' => 'Truck Mixer',
                 'description' => 'Unit karoseri truck mixer',
                 'sort_order' => 46,
                 'is_active' => 1,
             ])
-            ->assertRedirect(route('admin.generator-settings.index', ['tab' => 'unit']))
+            ->assertRedirect(route('admin.generator-settings.index', ['tab' => 'bom_master', 'bom_group' => 'karoseri']))
             ->assertSessionHas('success');
 
         $this->assertSame('Truck Mixer', $unit->fresh()->name);
@@ -1695,22 +1732,23 @@ class ComponentGeneratorWorkflowTest extends TestCase
 
         // Ditolak hapus karena dipakai pendingUnitItem
         $this->actingAs($this->admin)
-            ->delete(route('admin.generator-settings.unit-types.destroy', $unit))
-            ->assertRedirect(route('admin.generator-settings.index', ['tab' => 'unit']))
+            ->delete(route('admin.generator-settings.bom-masters.destroy', $unit))
+            ->assertRedirect(route('admin.generator-settings.index', ['tab' => 'bom_master', 'bom_group' => 'karoseri']))
             ->assertSessionHas('error');
 
-        // Hapus opsi unit yang belum dipakai -> sukses
-        $unusedUnit = GeneratorUnitType::create([
-            'code' => 'unit_uji_hapus',
+        // Hapus opsi karoseri yang belum dipakai -> sukses
+        $unusedUnit = BomCodeMaster::create([
+            'group_key' => 'karoseri',
+            'code' => 'ZZ',
             'name' => 'Unit Uji Hapus',
             'sort_order' => 99,
             'is_active' => true,
         ]);
         $this->actingAs($this->admin)
-            ->delete(route('admin.generator-settings.unit-types.destroy', $unusedUnit))
-            ->assertRedirect(route('admin.generator-settings.index', ['tab' => 'unit']))
+            ->delete(route('admin.generator-settings.bom-masters.destroy', $unusedUnit))
+            ->assertRedirect(route('admin.generator-settings.index', ['tab' => 'bom_master', 'bom_group' => 'karoseri']))
             ->assertSessionHas('success');
-        $this->assertDatabaseMissing('generator_unit_types', ['id' => $unusedUnit->id]);
+        $this->assertDatabaseMissing('bom_code_masters', ['id' => $unusedUnit->id]);
     }
 
     public function test_master_component_show_view_displays_unit_type_when_present(): void

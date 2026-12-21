@@ -796,15 +796,14 @@ Menggantikan Peta Gudang 2D (`/warehouse-map` yang telah dihapus permanen), peng
    - Form pop-up pengajuan Tahap 1 (`/generator-komponen`) langsung menampilkan **Daftar Komponen yang Diajukan** tanpa keharusan mengisi judul batch ataupun catatan umum secara manual; backend otomatis membangkitkan judul batch dari nama komponen yang diajukan.
    - Tombol tambah baris duplikat di header atas telah dihapus sehingga hanya tersisa **1 tombol `+ Tambah Komponen`** di **Sticky Footer kiri bawah** dengan *auto-scroll* halus ke kartu komponen baru.
 2. **Aturan Kelengkapan Wajib Tahap 1 (Semua Wajib Kecuali Catatan Pengaju):**
-   - Setiap baris komponen pada Tahap 1 wajib mengisi: **Nama Komponen**, **Jenis Bahan**, **Kategori Komponen** (dinamis dari `component_categories` aktif), **Tipe Sub Assembly** (dinamis dari `sub_assembly_types` aktif), **Untuk Unit** (`unit_type`, dinamis dari `generator_unit_types` aktif termasuk `Umum / Universal`), **Panjang (mm)**, **Diameter / Lebar (mm)**, **Tebal / Tinggi (mm)**, serta melampirkan **Foto / Sketsa / PDF Awal**.
+   - Setiap baris komponen pada Tahap 1 wajib mengisi: **Nama Komponen**, **Jenis Bahan** (22 material resmi Tabel G dari `bom_code_masters` + bahan non-baja pelengkap), **Kategori Komponen** (dinamis dari `component_categories` aktif), **Tipe Sub Assembly** (dinamis *Single Source of Truth* dari `bom_code_masters` grup `sub_assembly` menampilkan `[KODE] Nama`), **Untuk Unit** (`unit_type`, dinamis *Single Source of Truth* dari `bom_code_masters` grup `karoseri` yaitu `[DT] Dump Truck`, `[TK] Tanki`, `[SP] SPO` + `Umum / Universal`), **Panjang (mm)**, **Diameter / Lebar (mm)**, **Tebal / Tinggi (mm)**, serta melampirkan **Foto / Sketsa / PDF Awal**.
    - Hanya kolom **Catatan Pengaju** yang bersifat opsional.
    - Data `Kategori Komponen`, `Tipe Sub Assembly`, dan `Untuk Unit` otomatis diteruskan lintas Tahap 2 (Verifikasi Engineering), Tahap 3 (Approval Kepala Engineering), otomatis ter-prefill di Tahap 4 (Finalisasi Gudang), dan tersimpan ke tabel `components` (`category`, `component_category_id`, `sub_assembly_type`, `unit_type`) hingga tampil di halaman detail **Master Komponen**.
-3. **Pengaturan Generator Komponen 3-Tab di Admin Panel (`/admin/generator-komponen`):**
-   - Administrator dan Supervisor (`role:admin_gudang|supervisor`) mengelola seluruh master dropdown Generator Komponen dalam **1 halaman ber-tab** dengan 3 kartu KPI interaktif:
-     - **Tab 1 — Tipe Sub Assembly** (`sub_assembly_types`)
-     - **Tab 2 — Kategori Komponen** (langsung ke tabel resmi `component_categories` sebagai *Single Source of Truth* dengan penjagaan stabilitas `code`)
-     - **Tab 3 — Tipe Unit (`Untuk Unit`)** (`generator_unit_types`, dilengkapi 6 opsi awal standar karoseri HPK)
-   - Ketiganya mendukung Tambah, Edit Modal (dengan sinkronisasi pengajuan aktif untuk Sub Assembly & Tipe Unit), Toggle Aktif/Nonaktif 1-klik, dan Hapus Aman berbasis `<x-confirm-modal>` yang menolak penghapusan permanen jika opsi sudah dipakai.
+3. **Pengaturan Generator Komponen 3-Tab Bersih (*Single Source of Truth*) di Admin Panel (`/admin/generator-komponen`):**
+   - Administrator dan Supervisor (`role:admin_gudang|supervisor`) mengelola seluruh konfigurasi Generator Komponen & kode BoM resmi PT Hydraxle Perkasa dalam **1 halaman 3-Tab terpadu** (duplikasi tab & rute lama `sub_assembly` & `unit` telah dihapus sesuai Guardrail #8 tanpa menghapus tabel DB lama, dengan *smart redirect* untuk bookmark lama):
+     - **Tab 1 — Kategori Komponen** (langsung ke tabel resmi `component_categories` sebagai *Single Source of Truth* dengan penjagaan stabilitas `code`)
+     - **Tab 2 — Master Kode BoM (9 Grup Resmi `EPC-FO-018` Rev 0.3 — 98 Kode)** — grup bertanda **`Dipakai Tahap 1`** (*Sub Assembly, Karoseri, Material*) otomatis mengisi dropdown & saran bahan Tahap 1 Gudang, dilengkapi sinkronisasi rename pada pengajuan aktif serta proteksi hapus aman bila sudah terpakai
+     - **Tab 3 — Struktur Kode BoM (15 Karakter) + Simulator Live** (`bom_code_structures`, 13 struktur resmi Tabel A & Tabel H)
 4. **Live Radar Kemiripan Real-Time (`Nama`, `Dimensi Sama/Mirip`, & `Bahan`) — Split-View 2 Kolom (*Soft Warning*):**
    - Antarmuka pop-up Tahap 1 menggunakan **Split-View 2 Kolom di Desktop** (Form 58% di kiri yang stabil tanpa loncat-loncat + Panel **Radar Cek Database Gudang** 42% sticky di kanan yang mengikuti baris aktif, serta panel *collapsible* di layar mobile).
    - Saat petugas mengetik **Nama Komponen**, memilih/mengetik **Jenis Bahan**, atau mengisi **minimal 2 dimensi (`P`/`L`/`T`)**, sistem memanggil `GET /generator-komponen/check-similar` (debounce 350ms + `AbortController`) serta melakukan deteksi **duplikat antar-baris form** secara instan (0ms client-side):
@@ -838,6 +837,33 @@ Menggantikan Peta Gudang 2D (`/warehouse-map` yang telah dihapus permanen), peng
    - Utilitas terpusat `window.HpkQrScanner` (`resources/js/utils/qr-scanner.js`) mengaktifkan *hardware* `BarcodeDetector` bila didukung browser, memfokuskan format baca (QR Code + barcode industri standar), menggunakan `fps: 15`, `disableFlip: true`, `qrbox` dinamis proporsional (`80%` sisi terkecil hingga `220–240px`), kamera HD ideal (`1280×720`) + *continuous autofocus* dengan *fallback* otomatis aman, serta pengunci sesi (`scannerSessionId` + `await stopCameraScanner()`) anti *race condition* saat menekan **`Scan Lagi`**.
    - Begitu QR/Barcode terbaca, muncul indikator singkat (*"Kode terbaca, mencari komponen..."*) disertai umpan balik getar ringan (bila didukung perangkat), lalu kamera **otomatis berhenti dan terlipat** sehingga kartu hasil komponen langsung tampil di bagian teratas modal tanpa perlu scroll, menghemat baterai tablet, dan mencegah spam pemanggilan API.
    - Operator dapat menekan 1 tombol **`Scan Lagi`** untuk menyalakan kembali kamera guna memindai part berikutnya, atau langsung menembak Barcode Gun / mengetik kode pada kolom input manual di bawah kartu hasil.
+
+---
+
+## 35. SOP Generator ID Number BoM 15 Karakter Resmi PT Hydraxle Perkasa (`EPC-FO-018` Rev 0.3 — Configuration-Driven & Pratinjau *Side-by-Side*)
+
+1. **Arsitektur Configuration-Driven & Kamus Resmi `EPC-FO-018` Rev 0.3 (25-03-2025):**
+   - Seluruh **98 kamus kode resmi** (Tabel C–P, termasuk 3 catatan tulisan tangan resmi Engineering: `WB` Wing Box, `LR` Loading Ramp, & `RE` Renault) dan **13 aturan struktur 15 karakter** (Tabel A & Tabel H) disimpan dalam 2 tabel database (`bom_code_masters` & `bom_code_structures`) dan dieksekusi oleh 1 engine terpusat (`BomCodeGeneratorService` + `resources/js/components/bom-code-builder.js`).
+   - Penambahan kode baru maupun penambahan struktur **Level 2 Sub Assembly** baru dilakukan 100% melalui antarmuka Admin Panel tanpa perlu mengubah source code.
+2. **Standar Pembentukan Kode Tepat 15 Karakter (3 Level BoM):**
+   - **Level 1 — Assembly (`A`, Statis):** `A`(1) + Karoseri(2: `DT/TK/SP`) + Body(2, terikat Karoseri) + Panjang cm(3) + Lebar cm(3) + Tinggi cm(3) + Running(1). Contoh: `ADTUT4852300850`.
+   - **Level 2 — Sub Assembly (`S`, Dinamis per 11 Sub Assembly Resmi Tabel H):** `S`(1) + Karoseri(2) + Sub Assembly(2: `SF`, `MF`, `SP`, `FP`, `RD`, `LO`, `SA`, `LH`, `ST`, `SR`, `SB`) + Spesifikasi Dinamis Posisi 6–14 (9 karakter sesuai tipe SA, termasuk pengisian otomatis nol tetap `0000` s/d `0000000`) + Running(1). Contoh: `SDTSFD3KY000FI0`.
+   - **Level 3 — Component (`C`, Statis):** `C`(1) + Sub Assembly(2) + Material(2: 22 kode resmi Tabel G `P1..KC`) + Panjang cm(3) + Lebar cm(3) + Tinggi/Tebal mm(3) + Running(1). Contoh: `CSFP10307001000`.
+3. **Aturan Validasi Ketat Engine Generator:**
+   - Hasil generate wajib **tepat 15 karakter** huruf kapital/angka (`A–Z`, `0–9`).
+   - Field dimensi 3 digit otomatis menggunakan *leading zero* (`5` → `005`, `85` → `085`, `0` → `000`); field bernilai tetap `0` (`fixed_zero`) diisi otomatis oleh sistem.
+   - Validasi relasi induk-anak ditegakkan di frontend & backend: **Tipe Body** wajib sesuai **Tipe Karoseri** terpilih; **Karakter Spesial** wajib sesuai **Tipe Sub Assembly** terpilih (Tabel L–P, atau kode `Universal` dengan induk kosong).
+   - Field yang tidak relevan terhadap struktur terpilih tidak ditampilkan pada form.
+4. **Pengaturan Admin Panel 3-Tab Bersih (`/admin/generator-komponen`):**
+   - **Tab 1 — Kategori Komponen:** Sinkron langsung ke `component_categories`.
+   - **Tab 2 — Master Kode BoM (9 Grup Resmi — 98 Kode):** Mengelola 9 grup kamus kode (*Karoseri, Body [induk Karoseri], Sub Assembly, Material, Hidrolik, Material Tambahan, Chassis, Varian, Karakter Spesial [induk Sub Assembly]*) lengkap badge **`Dipakai Tahap 1`** pada grup yang terhubung ke form Gudang, sinkronisasi rename item aktif, toggle aktif/nonaktif, dan proteksi hapus aman terhadap rujukan BoM maupun data operasional.
+   - **Tab 3 — Struktur Kode 15 Karakter + Simulator Live:** Menampilkan **Simulator Live Generator 15 Karakter**, daftar 13+ struktur dengan *Visual 15-Slot Color Bar*, tombol **`+ Tambah Struktur Level 2 Baru`** (lengkap preset cepat), dan **Visual Editor Segmen** yang mengunci penyimpanan apabila total panjang segmen ≠ 15 karakter.
+5. **Integrasi Operasional Tahap 2 Verifikasi Engineering + Pratinjau Gambar *Side-by-Side* (`_modal_verify.blade.php` & `_batch_modal_shell.blade.php`):**
+   - Tahap 1 Gudang tetap ringkas dengan kode sementara `GEN-YYYYMM-001` serta dropdown Sub Assembly, Untuk Unit, dan saran Bahan yang otomatis sinkron dari `bom_code_masters`.
+   - Modal mode `verify` diperluas (`lg:max-w-6xl`). Saat Engineering mengklik **`Buka Generator Kode BoM`**, layar tampil **Side-by-Side 2 Kolom**: **Kolom Kiri (`lg:col-span-4`)** menampilkan **Pratinjau Foto ukuran besar (klik zoom Lightbox `z-[60]`) atau `<iframe>` PDF inline + tombol `Buka PDF Penuh`/`Tab Baru` beserta Ringkasan Data Gudang Tahap 1**, berdampingan langsung dengan **Generator ID Number BoM 15 Karakter di Kolom Kanan (`lg:col-span-8`)**.
+   - Auto-prefill cerdas memetakan langsung Sub Assembly, Karoseri, 22 Material Tabel G, dan konversi dimensi `mm → cm`/`mm` tanpa mengubah dimensi fisik asli di database.
+   - Sistem otomatis mengecek ketersediaan **Running Number (`0–9`)** terhadap `components.part_number` dan antrean Generator aktif (`POST /generator-komponen/bom/preview`). Jika seluruh digit `0–9` untuk prefix 14 karakter tersebut sudah terpakai, sistem menampilkan peringatan ramah untuk koordinasi Kepala Engineering (aturan pasca-9 menunggu ketetapan resmi).
+   - Klik **`Terapkan ke Kode Final`** mengisi input `Kode Komponen Final` dan menyimpan jejak metadata (`bom_level`, `bom_sub_assembly_code`, `bom_segments_payload`), sementara Engineering tetap diperbolehkan mengedit manual `Kode Komponen Final` bila terdapat pengecualian operasional (seperti akhiran kanan/kiri `R`/`L`).
 
 
 

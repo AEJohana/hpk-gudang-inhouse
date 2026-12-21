@@ -113,10 +113,10 @@
                                 <label class="block text-[10px] font-semibold text-slate-600 mb-0.5">Tipe Sub Assembly</label>
                                 <select name="sub_assembly_type" class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white">
                                     <option value="">-- Pilih Tipe Sub Assembly --</option>
-                                    @foreach ($subAssemblyTypes as $saName)
-                                        <option value="{{ $saName }}" @selected($aItem->sub_assembly_type === $saName)>{{ $saName }}</option>
+                                    @foreach ($subAssemblyTypes as $saValue => $saLabel)
+                                        <option value="{{ $saValue }}" @selected($aItem->sub_assembly_type === $saValue)>{{ $saLabel }}</option>
                                     @endforeach
-                                    @if ($aItem->sub_assembly_type && !in_array($aItem->sub_assembly_type, $subAssemblyTypes, true))
+                                    @if ($aItem->sub_assembly_type && !array_key_exists($aItem->sub_assembly_type, $subAssemblyTypes))
                                         <option value="{{ $aItem->sub_assembly_type }}" selected>{{ $aItem->sub_assembly_type }}</option>
                                     @endif
                                 </select>
@@ -125,10 +125,10 @@
                                 <label class="block text-[10px] font-semibold text-slate-600 mb-0.5">Untuk Unit</label>
                                 <select name="unit_type" class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white">
                                     <option value="">-- Pilih Untuk Unit --</option>
-                                    @foreach ($unitTypes ?? [] as $uName)
-                                        <option value="{{ $uName }}" @selected($aItem->unit_type === $uName)>{{ $uName }}</option>
+                                    @foreach ($unitTypes ?? [] as $uValue => $uLabel)
+                                        <option value="{{ $uValue }}" @selected($aItem->unit_type === $uValue)>{{ $uLabel }}</option>
                                     @endforeach
-                                    @if ($aItem->unit_type && !in_array($aItem->unit_type, $unitTypes ?? [], true))
+                                    @if ($aItem->unit_type && !array_key_exists($aItem->unit_type, $unitTypes ?? []))
                                         <option value="{{ $aItem->unit_type }}" selected>{{ $aItem->unit_type }}</option>
                                     @endif
                                 </select>

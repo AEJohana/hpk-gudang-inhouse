@@ -3,62 +3,59 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\BomCodeMaster;
+use App\Models\BomCodeStructure;
 use App\Models\Component;
 use App\Models\ComponentCategory;
 use App\Models\ComponentGeneratorItem;
-use App\Models\GeneratorUnitType;
-use App\Models\SubAssemblyType;
 use App\Services\ActivityLogger;
+use App\Services\BomCodeGeneratorService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class GeneratorSettingController extends Controller
 {
+    public function __construct(
+        protected BomCodeGeneratorService $bomGenerator
+    ) {
+    }
+
     public function index(Request $request)
     {
-        $requestedTab = (string) old('_tab', $request->query('tab', 'sub_assembly'));
-        $activeTab = in_array($requestedTab, ['sub_assembly', 'category', 'unit'], true)
-            ? $requestedTab
-            : 'sub_assembly';
+        // Smart redirect untuk bookmark / tautan lama (?tab=sub_assembly & ?tab=unit) ke Master Kode BoM (Single Source of Truth)
+        $queryTab = (string) $request->query('tab', '');
+        if ($queryTab === 'sub_assembly') {
+            return redirect()->route('admin.generator-settings.index', [
+                'tab' => 'bom_master',
+                'bom_group' => 'sub_assembly',
+            ]);
+        }
+        if ($queryTab === 'unit') {
+            return redirect()->route('admin.generator-settings.index', [
+                'tab' => 'bom_master',
+                'bom_group' => 'karoseri',
+            ]);
+        }
 
-        $subAssemblyTypes = Schema::hasTable('sub_assembly_types')
-            ? SubAssemblyType::ordered()->get()
-            : collect();
+        $requestedTab = (string) old('_tab', $queryTab !== '' ? $queryTab : 'category');
+        $activeTab = in_array($requestedTab, ['category', 'bom_master', 'bom_structure'], true)
+            ? $requestedTab
+            : 'category';
+
+        $bomGroupDefs = BomCodeGeneratorService::groupDefinitions();
+        $requestedBomGroup = (string) old('group_key', $request->query('bom_group', 'karoseri'));
+        $activeBomGroup = array_key_exists($requestedBomGroup, $bomGroupDefs)
+            ? $requestedBomGroup
+            : 'karoseri';
 
         $categories = Schema::hasTable('component_categories')
             ? ComponentCategory::orderBy('order')->orderBy('name')->get()
             : collect();
 
-        $unitTypes = Schema::hasTable('generator_unit_types')
-            ? GeneratorUnitType::ordered()->get()
-            : collect();
-
-        // 1. Pemakaian Tipe Sub Assembly
-        $generatorCounts = [];
-        if (Schema::hasTable('component_generator_items') && Schema::hasColumn('component_generator_items', 'sub_assembly_type')) {
-            $generatorCounts = DB::table('component_generator_items')
-                ->whereNotNull('sub_assembly_type')
-                ->where('sub_assembly_type', '!=', '')
-                ->selectRaw('sub_assembly_type, COUNT(*) as total')
-                ->groupBy('sub_assembly_type')
-                ->pluck('total', 'sub_assembly_type')
-                ->all();
-        }
-
-        $componentCounts = [];
-        if (Schema::hasTable('components') && Schema::hasColumn('components', 'sub_assembly_type')) {
-            $componentCounts = DB::table('components')
-                ->whereNotNull('sub_assembly_type')
-                ->where('sub_assembly_type', '!=', '')
-                ->selectRaw('sub_assembly_type, COUNT(*) as total')
-                ->groupBy('sub_assembly_type')
-                ->pluck('total', 'sub_assembly_type')
-                ->all();
-        }
-
-        // 2. Pemakaian Kategori Komponen (Single Source of Truth -> component_categories)
+        // 1. Pemakaian Kategori Komponen (Single Source of Truth -> component_categories)
         $catGeneratorCounts = [];
         $catComponentCounts = [];
         if ($categories->isNotEmpty()) {
@@ -114,222 +111,157 @@ class GeneratorSettingController extends Controller
             }
         }
 
-        // 3. Pemakaian Tipe Unit
+        // Pemakaian nama Sub Assembly & Karoseri pada pengajuan Generator & Master Komponen
+        $saGeneratorCounts = [];
+        $saComponentCounts = [];
         $unitGeneratorCounts = [];
-        if (Schema::hasTable('component_generator_items') && Schema::hasColumn('component_generator_items', 'unit_type')) {
-            $unitGeneratorCounts = DB::table('component_generator_items')
-                ->whereNotNull('unit_type')
-                ->where('unit_type', '!=', '')
-                ->selectRaw('unit_type, COUNT(*) as total')
-                ->groupBy('unit_type')
-                ->pluck('total', 'unit_type')
-                ->all();
+        $unitComponentCounts = [];
+
+        if (Schema::hasTable('component_generator_items')) {
+            if (Schema::hasColumn('component_generator_items', 'sub_assembly_type')) {
+                $saGeneratorCounts = DB::table('component_generator_items')
+                    ->whereNotNull('sub_assembly_type')
+                    ->where('sub_assembly_type', '!=', '')
+                    ->selectRaw('sub_assembly_type, COUNT(*) as total')
+                    ->groupBy('sub_assembly_type')
+                    ->pluck('total', 'sub_assembly_type')
+                    ->all();
+            }
+            if (Schema::hasColumn('component_generator_items', 'unit_type')) {
+                $unitGeneratorCounts = DB::table('component_generator_items')
+                    ->whereNotNull('unit_type')
+                    ->where('unit_type', '!=', '')
+                    ->selectRaw('unit_type, COUNT(*) as total')
+                    ->groupBy('unit_type')
+                    ->pluck('total', 'unit_type')
+                    ->all();
+            }
         }
 
-        $unitComponentCounts = [];
-        if (Schema::hasTable('components') && Schema::hasColumn('components', 'unit_type')) {
-            $unitComponentCounts = DB::table('components')
-                ->whereNotNull('unit_type')
-                ->where('unit_type', '!=', '')
-                ->selectRaw('unit_type, COUNT(*) as total')
-                ->groupBy('unit_type')
-                ->pluck('total', 'unit_type')
-                ->all();
+        if (Schema::hasTable('components')) {
+            if (Schema::hasColumn('components', 'sub_assembly_type')) {
+                $saComponentCounts = DB::table('components')
+                    ->whereNotNull('sub_assembly_type')
+                    ->where('sub_assembly_type', '!=', '')
+                    ->selectRaw('sub_assembly_type, COUNT(*) as total')
+                    ->groupBy('sub_assembly_type')
+                    ->pluck('total', 'sub_assembly_type')
+                    ->all();
+            }
+            if (Schema::hasColumn('components', 'unit_type')) {
+                $unitComponentCounts = DB::table('components')
+                    ->whereNotNull('unit_type')
+                    ->where('unit_type', '!=', '')
+                    ->selectRaw('unit_type, COUNT(*) as total')
+                    ->groupBy('unit_type')
+                    ->pluck('total', 'unit_type')
+                    ->all();
+            }
         }
 
         $activeCategoryCount = $categories->where('is_active', true)->count();
-        $nextSortOrder = ((int) ($subAssemblyTypes->max('sort_order') ?? 0)) + 10;
         $nextCategoryOrder = ((int) ($categories->max('order') ?? 0)) + 1;
-        $nextUnitSortOrder = ((int) ($unitTypes->max('sort_order') ?? 0)) + 10;
+
+        // 2. Master Kode BoM (9 Grup Kamus Resmi EPC-FO-018)
+        $allBomMasters = Schema::hasTable('bom_code_masters')
+            ? BomCodeMaster::ordered()->get()
+            : collect();
+
+        $bomMastersByGroup = [];
+        $bomMasterCounts = [];
+        $bomMasterActiveCounts = [];
+        foreach (array_keys($bomGroupDefs) as $gk) {
+            $groupItems = $allBomMasters->where('group_key', $gk)->values();
+            $bomMastersByGroup[$gk] = $groupItems;
+            $bomMasterCounts[$gk] = $groupItems->count();
+            $bomMasterActiveCounts[$gk] = $groupItems->where('is_active', true)->count();
+        }
+        $bomMastersTotal = $allBomMasters->count();
+        $bomMastersActive = $allBomMasters->where('is_active', true)->count();
+
+        // 3. Struktur Kode BoM (Level 1 A, Level 2 S Dinamis, Level 3 C)
+        $bomStructures = Schema::hasTable('bom_code_structures')
+            ? BomCodeStructure::ordered()->get()
+            : collect();
+        $bomStructuresActive = $bomStructures->where('is_active', true)->count();
+
+        // Pemetaan referensi & pemakaian operasional Master Kode BoM (untuk proteksi hapus & kunci kode aman)
+        $bomMasterRefCounts = [];
+        $bomMasterUsageCounts = [];
+        foreach ($allBomMasters as $m) {
+            $bomRefs = 0;
+            $genUsed = 0;
+            $compUsed = 0;
+
+            if ($m->group_key === 'karoseri') {
+                $bomRefs += $allBomMasters->where('group_key', 'body')->where('parent_code', $m->code)->count();
+                $genUsed = (int) ($unitGeneratorCounts[$m->name] ?? 0);
+                $compUsed = (int) ($unitComponentCounts[$m->name] ?? 0);
+            } elseif ($m->group_key === 'sub_assembly') {
+                $bomRefs += $allBomMasters->where('group_key', 'special_char')->where('parent_code', $m->code)->count();
+                $bomRefs += $bomStructures->where('level_code', 'S')->where('sub_assembly_code', $m->code)->count();
+                $genUsed = (int) ($saGeneratorCounts[$m->name] ?? 0);
+                $compUsed = (int) ($saComponentCounts[$m->name] ?? 0);
+            }
+
+            $bomMasterRefCounts[$m->id] = $bomRefs;
+            $bomMasterUsageCounts[$m->id] = [
+                'gen' => $genUsed,
+                'comp' => $compUsed,
+                'total' => $genUsed + $compUsed,
+            ];
+        }
+
+        $bomBuilderConfig = $this->bomGenerator->getBuilderConfigPayload();
+        $bomSegmentTypes = BomCodeGeneratorService::segmentTypes();
+        $bomPreviewUrl = route('component-generators.bom.preview');
+
+        $existingLevel2SaCodes = $bomStructures
+            ->where('level_code', 'S')
+            ->pluck('sub_assembly_code')
+            ->filter()
+            ->map(fn ($c) => strtoupper((string) $c))
+            ->all();
+
+        $bomAvailableLevel2SubAssemblies = ($bomMastersByGroup['sub_assembly'] ?? collect())
+            ->filter(fn ($sa) => !in_array(strtoupper((string) $sa->code), $existingLevel2SaCodes, true))
+            ->values();
+
+        $nextBomMasterSortOrders = [];
+        foreach (array_keys($bomGroupDefs) as $gk) {
+            $nextBomMasterSortOrders[$gk] = ((int) ($bomMastersByGroup[$gk]->max('sort_order') ?? 0)) + 10;
+        }
+        $nextBomStructureOrder = ((int) ($bomStructures->max('sort_order') ?? 30)) + 1;
 
         return view('admin.generator_settings.index', compact(
             'activeTab',
-            'subAssemblyTypes',
+            'activeBomGroup',
             'categories',
-            'unitTypes',
-            'generatorCounts',
-            'componentCounts',
             'catGeneratorCounts',
             'catComponentCounts',
-            'unitGeneratorCounts',
-            'unitComponentCounts',
             'activeCategoryCount',
-            'nextSortOrder',
             'nextCategoryOrder',
-            'nextUnitSortOrder'
+            'bomGroupDefs',
+            'bomMastersByGroup',
+            'bomMasterCounts',
+            'bomMasterActiveCounts',
+            'bomMastersTotal',
+            'bomMastersActive',
+            'bomMasterRefCounts',
+            'bomMasterUsageCounts',
+            'bomStructures',
+            'bomStructuresActive',
+            'bomBuilderConfig',
+            'bomSegmentTypes',
+            'bomPreviewUrl',
+            'bomAvailableLevel2SubAssemblies',
+            'nextBomMasterSortOrders',
+            'nextBomStructureOrder'
         ));
     }
 
-    public function store(Request $request)
-    {
-        $validated = $request->validate([
-            'name' => 'required|string|max:120',
-            'code' => 'nullable|string|max:80',
-            'description' => 'nullable|string|max:255',
-            'sort_order' => 'nullable|integer|min:0|max:9999',
-            'is_active' => 'nullable|boolean',
-        ], [
-            'name.required' => 'Nama Tipe Sub Assembly wajib diisi.',
-            'name.max' => 'Nama Tipe Sub Assembly maksimal 120 karakter.',
-            'sort_order.integer' => 'Urutan tampil harus berupa angka.',
-        ]);
-
-        $cleanName = trim((string) preg_replace('/\s+/', ' ', $validated['name']));
-        if ($cleanName === '') {
-            return back()->withInput()->withErrors(['name' => 'Nama Tipe Sub Assembly wajib diisi.']);
-        }
-
-        $duplicateName = SubAssemblyType::whereRaw('LOWER(name) = ?', [strtolower($cleanName)])->exists();
-        if ($duplicateName) {
-            return back()
-                ->withInput()
-                ->withErrors(['name' => "Tipe Sub Assembly \"{$cleanName}\" sudah terdaftar."]);
-        }
-
-        $baseCode = !empty($validated['code'])
-            ? Str::slug(trim((string) $validated['code']), '_')
-            : Str::slug($cleanName, '_');
-        if ($baseCode === '') {
-            $baseCode = 'sub_assembly_' . time();
-        }
-
-        $code = substr($baseCode, 0, 72);
-        $suffix = 2;
-        while (SubAssemblyType::where('code', $code)->exists()) {
-            $code = substr($baseCode, 0, 68) . '_' . $suffix;
-            $suffix++;
-        }
-
-        $sortOrder = isset($validated['sort_order']) && $validated['sort_order'] !== null && $validated['sort_order'] !== ''
-            ? (int) $validated['sort_order']
-            : ((int) (SubAssemblyType::max('sort_order') ?? 0) + 10);
-
-        $subAssembly = SubAssemblyType::create([
-            'code' => $code,
-            'name' => $cleanName,
-            'description' => !empty($validated['description']) ? trim((string) $validated['description']) : null,
-            'sort_order' => $sortOrder,
-            'is_active' => $request->has('is_active') ? $request->boolean('is_active') : true,
-        ]);
-
-        ActivityLogger::system(
-            'created',
-            "Menambahkan Tipe Sub Assembly Generator Komponen baru: [{$subAssembly->code}] {$subAssembly->name}.",
-            $subAssembly
-        );
-
-        return redirect()
-            ->route('admin.generator-settings.index')
-            ->with('success', "Tipe Sub Assembly \"{$subAssembly->name}\" berhasil ditambahkan.");
-    }
-
-    public function update(Request $request, SubAssemblyType $subAssemblyType)
-    {
-        $validated = $request->validate([
-            'name' => 'required|string|max:120',
-            'description' => 'nullable|string|max:255',
-            'sort_order' => 'nullable|integer|min:0|max:9999',
-            'is_active' => 'nullable|boolean',
-        ], [
-            'name.required' => 'Nama Tipe Sub Assembly wajib diisi.',
-        ]);
-
-        $cleanName = trim((string) preg_replace('/\s+/', ' ', $validated['name']));
-        if ($cleanName === '') {
-            return back()->withInput()->withErrors(['name' => 'Nama Tipe Sub Assembly wajib diisi.']);
-        }
-
-        $duplicate = SubAssemblyType::where('id', '!=', $subAssemblyType->id)
-            ->whereRaw('LOWER(name) = ?', [strtolower($cleanName)])
-            ->exists();
-        if ($duplicate) {
-            return back()
-                ->withInput()
-                ->withErrors(['name' => "Tipe Sub Assembly \"{$cleanName}\" sudah digunakan oleh opsi lain."]);
-        }
-
-        $oldName = (string) $subAssemblyType->name;
-        $syncedPendingCount = 0;
-
-        DB::transaction(function () use ($subAssemblyType, $cleanName, $validated, $request, $oldName, &$syncedPendingCount) {
-            $subAssemblyType->update([
-                'name' => $cleanName,
-                'description' => !empty($validated['description']) ? trim((string) $validated['description']) : null,
-                'sort_order' => isset($validated['sort_order']) && $validated['sort_order'] !== null && $validated['sort_order'] !== ''
-                    ? (int) $validated['sort_order']
-                    : $subAssemblyType->sort_order,
-                'is_active' => $request->boolean('is_active', $subAssemblyType->is_active),
-            ]);
-
-            if ($oldName !== $cleanName && Schema::hasTable('component_generator_items') && Schema::hasColumn('component_generator_items', 'sub_assembly_type')) {
-                $syncedPendingCount = ComponentGeneratorItem::where('sub_assembly_type', $oldName)
-                    ->whereIn('item_status', ['pending_engineering', 'verified_engineering', 'approved_head'])
-                    ->update(['sub_assembly_type' => $cleanName]);
-            }
-        });
-
-        $syncNote = $syncedPendingCount > 0
-            ? " ({$syncedPendingCount} item pengajuan aktif ikut disinkronkan; data final tetap utuh)"
-            : '';
-
-        ActivityLogger::system(
-            'updated',
-            "Memperbarui Tipe Sub Assembly [{$subAssemblyType->code}] dari \"{$oldName}\" menjadi \"{$subAssemblyType->name}\"{$syncNote}.",
-            $subAssemblyType
-        );
-
-        return redirect()
-            ->route('admin.generator-settings.index')
-            ->with('success', "Tipe Sub Assembly \"{$subAssemblyType->name}\" berhasil diperbarui.{$syncNote}");
-    }
-
-    public function toggleStatus(SubAssemblyType $subAssemblyType)
-    {
-        $subAssemblyType->update([
-            'is_active' => !$subAssemblyType->is_active,
-        ]);
-
-        $label = $subAssemblyType->is_active ? 'diaktifkan' : 'dinonaktifkan';
-
-        ActivityLogger::system(
-            'updated',
-            "Tipe Sub Assembly [{$subAssemblyType->code}] {$subAssemblyType->name} {$label}.",
-            $subAssemblyType
-        );
-
-        return redirect()
-            ->route('admin.generator-settings.index')
-            ->with('success', "Tipe Sub Assembly \"{$subAssemblyType->name}\" berhasil {$label}.");
-    }
-
-    public function destroy(SubAssemblyType $subAssemblyType)
-    {
-        $usedInGenerator = Schema::hasTable('component_generator_items')
-            && Schema::hasColumn('component_generator_items', 'sub_assembly_type')
-            && ComponentGeneratorItem::where('sub_assembly_type', $subAssemblyType->name)->exists();
-
-        $usedInMaster = Schema::hasTable('components')
-            && Schema::hasColumn('components', 'sub_assembly_type')
-            && Component::where('sub_assembly_type', $subAssemblyType->name)->exists();
-
-        if ($usedInGenerator || $usedInMaster) {
-            return redirect()
-                ->route('admin.generator-settings.index')
-                ->with('error', "Tipe Sub Assembly \"{$subAssemblyType->name}\" sudah dipakai pada data Generator Komponen / Master Komponen. Gunakan tombol Nonaktifkan agar histori tetap terjaga.");
-        }
-
-        $label = "[{$subAssemblyType->code}] {$subAssemblyType->name}";
-        $subAssemblyType->delete();
-
-        ActivityLogger::system('deleted', "Menghapus Tipe Sub Assembly {$label}.");
-
-        return redirect()
-            ->route('admin.generator-settings.index')
-            ->with('success', "Tipe Sub Assembly {$label} berhasil dihapus.");
-    }
-
     // =========================================================================
-    // TAB 2: KATEGORI KOMPONEN (Single Source of Truth -> component_categories)
+    // TAB 1: KATEGORI KOMPONEN (Single Source of Truth -> component_categories)
     // =========================================================================
 
     public function storeCategory(Request $request)
@@ -507,182 +439,495 @@ class GeneratorSettingController extends Controller
     }
 
     // =========================================================================
-    // TAB 3: TIPE UNIT ("UNTUK UNIT APA" -> generator_unit_types)
+    // TAB 2: MASTER KODE BoM (9 GRUP KAMUS RESMI EPC-FO-018)
     // =========================================================================
 
-    public function storeUnitType(Request $request)
+    public function storeBomMaster(Request $request)
     {
+        $groupDefs = BomCodeGeneratorService::groupDefinitions();
+        $validGroups = implode(',', array_keys($groupDefs));
+
         $validated = $request->validate([
+            'group_key' => "required|string|in:{$validGroups}",
+            'code' => 'required|string|max:20',
             'name' => 'required|string|max:120',
-            'code' => 'nullable|string|max:80',
             'description' => 'nullable|string|max:255',
+            'parent_code' => 'nullable|string|max:20',
             'sort_order' => 'nullable|integer|min:0|max:9999',
             'is_active' => 'nullable|boolean',
         ], [
-            'name.required' => 'Nama Tipe Unit wajib diisi.',
-            'name.max' => 'Nama Tipe Unit maksimal 120 karakter.',
-            'sort_order.integer' => 'Urutan tampil harus berupa angka.',
+            'group_key.required' => 'Grup Master Kode BoM wajib dipilih.',
+            'code.required' => 'Kode BoM wajib diisi.',
+            'name.required' => 'Nama Master Kode BoM wajib diisi.',
         ]);
 
+        $groupKey = $validated['group_key'];
+        $def = $groupDefs[$groupKey];
+        $expectedLen = (int) $def['code_length'];
+        $cleanCode = strtoupper(trim((string) $validated['code']));
         $cleanName = trim((string) preg_replace('/\s+/', ' ', $validated['name']));
+
+        if (!preg_match('/^[A-Z0-9]{' . $expectedLen . '}$/', $cleanCode)) {
+            return redirect()
+                ->route('admin.generator-settings.index', ['tab' => 'bom_master', 'bom_group' => $groupKey])
+                ->withInput()
+                ->withErrors(['code' => "Kode pada grup {$def['label']} wajib tepat {$expectedLen} karakter huruf kapital/angka (A–Z, 0–9)."]);
+        }
+
         if ($cleanName === '') {
             return redirect()
-                ->route('admin.generator-settings.index', ['tab' => 'unit'])
+                ->route('admin.generator-settings.index', ['tab' => 'bom_master', 'bom_group' => $groupKey])
                 ->withInput()
-                ->withErrors(['name' => 'Nama Tipe Unit wajib diisi.']);
+                ->withErrors(['name' => 'Nama Master Kode BoM wajib diisi.']);
         }
 
-        $duplicateName = GeneratorUnitType::whereRaw('LOWER(name) = ?', [strtolower($cleanName)])->exists();
-        if ($duplicateName) {
+        $parentGroupKey = $def['parent_group'] ?? null;
+        $parentCode = null;
+
+        if ($parentGroupKey !== null) {
+            $rawParent = strtoupper(trim((string) ($validated['parent_code'] ?? '')));
+            if ($groupKey === 'body' && $rawParent === '') {
+                return redirect()
+                    ->route('admin.generator-settings.index', ['tab' => 'bom_master', 'bom_group' => $groupKey])
+                    ->withInput()
+                    ->withErrors(['parent_code' => 'Tipe Karoseri induk wajib dipilih untuk Tipe Body.']);
+            }
+            if ($rawParent !== '') {
+                $parentExists = BomCodeMaster::forGroup($parentGroupKey)->where('code', $rawParent)->exists();
+                if (!$parentExists) {
+                    return redirect()
+                        ->route('admin.generator-settings.index', ['tab' => 'bom_master', 'bom_group' => $groupKey])
+                        ->withInput()
+                        ->withErrors(['parent_code' => "Kode induk \"{$rawParent}\" tidak terdaftar pada grup {$def['parent_label']}."]);
+                }
+                $parentCode = $rawParent;
+            }
+        }
+
+        $dupQuery = BomCodeMaster::forGroup($groupKey)->where('code', $cleanCode);
+        if ($parentCode === null) {
+            $dupQuery->whereNull('parent_code');
+        } else {
+            $dupQuery->where('parent_code', $parentCode);
+        }
+
+        if ($dupQuery->exists()) {
+            $scopeLabel = $parentCode ? " (induk {$parentCode})" : '';
+
             return redirect()
-                ->route('admin.generator-settings.index', ['tab' => 'unit'])
+                ->route('admin.generator-settings.index', ['tab' => 'bom_master', 'bom_group' => $groupKey])
                 ->withInput()
-                ->withErrors(['name' => "Tipe Unit \"{$cleanName}\" sudah terdaftar."]);
-        }
-
-        $baseCode = !empty($validated['code'])
-            ? Str::slug(trim((string) $validated['code']), '_')
-            : Str::slug($cleanName, '_');
-        if ($baseCode === '') {
-            $baseCode = 'unit_' . time();
-        }
-
-        $code = substr($baseCode, 0, 72);
-        $suffix = 2;
-        while (GeneratorUnitType::where('code', $code)->exists()) {
-            $code = substr($baseCode, 0, 68) . '_' . $suffix;
-            $suffix++;
+                ->withErrors(['code' => "Kode \"{$cleanCode}\"{$scopeLabel} sudah terdaftar pada grup {$def['label']}."]);
         }
 
         $sortOrder = isset($validated['sort_order']) && $validated['sort_order'] !== null && $validated['sort_order'] !== ''
             ? (int) $validated['sort_order']
-            : ((int) (GeneratorUnitType::max('sort_order') ?? 0) + 10);
+            : ((int) (BomCodeMaster::forGroup($groupKey)->max('sort_order') ?? 0) + 10);
 
-        $unitType = GeneratorUnitType::create([
-            'code' => $code,
+        $master = BomCodeMaster::create([
+            'group_key' => $groupKey,
+            'code' => $cleanCode,
             'name' => $cleanName,
             'description' => !empty($validated['description']) ? trim((string) $validated['description']) : null,
+            'parent_group_key' => $parentGroupKey,
+            'parent_code' => $parentCode,
             'sort_order' => $sortOrder,
             'is_active' => $request->has('is_active') ? $request->boolean('is_active') : true,
         ]);
 
         ActivityLogger::system(
             'created',
-            "Menambahkan Tipe Unit Generator Komponen baru: [{$unitType->code}] {$unitType->name}.",
-            $unitType
+            "Menambahkan Master Kode BoM ({$def['label']}): [{$master->code}] {$master->name}" . ($master->parent_code ? " (induk: {$master->parent_code})" : '') . '.',
+            $master
         );
 
         return redirect()
-            ->route('admin.generator-settings.index', ['tab' => 'unit'])
-            ->with('success', "Tipe Unit \"{$unitType->name}\" berhasil ditambahkan.");
+            ->route('admin.generator-settings.index', ['tab' => 'bom_master', 'bom_group' => $groupKey])
+            ->with('success', "Master Kode BoM [{$master->code}] {$master->name} ({$def['label']}) berhasil ditambahkan.");
     }
 
-    public function updateUnitType(Request $request, GeneratorUnitType $generatorUnitType)
+    public function updateBomMaster(Request $request, BomCodeMaster $bomCodeMaster)
     {
+        $groupDefs = BomCodeGeneratorService::groupDefinitions();
+        $groupKey = $bomCodeMaster->group_key;
+        $def = $groupDefs[$groupKey] ?? ['label' => $groupKey, 'code_length' => strlen((string) $bomCodeMaster->code), 'parent_group' => $bomCodeMaster->parent_group_key, 'parent_label' => 'Induk'];
+        $expectedLen = (int) $def['code_length'];
+
         $validated = $request->validate([
+            'code' => 'required|string|max:20',
             'name' => 'required|string|max:120',
             'description' => 'nullable|string|max:255',
+            'parent_code' => 'nullable|string|max:20',
             'sort_order' => 'nullable|integer|min:0|max:9999',
             'is_active' => 'nullable|boolean',
         ], [
-            'name.required' => 'Nama Tipe Unit wajib diisi.',
+            'code.required' => 'Kode BoM wajib diisi.',
+            'name.required' => 'Nama Master Kode BoM wajib diisi.',
         ]);
 
+        $cleanCode = strtoupper(trim((string) $validated['code']));
         $cleanName = trim((string) preg_replace('/\s+/', ' ', $validated['name']));
+
+        if (!preg_match('/^[A-Z0-9]{' . $expectedLen . '}$/', $cleanCode)) {
+            return redirect()
+                ->route('admin.generator-settings.index', ['tab' => 'bom_master', 'bom_group' => $groupKey])
+                ->withInput()
+                ->withErrors(['code' => "Kode pada grup {$def['label']} wajib tepat {$expectedLen} karakter huruf kapital/angka."]);
+        }
+
         if ($cleanName === '') {
             return redirect()
-                ->route('admin.generator-settings.index', ['tab' => 'unit'])
+                ->route('admin.generator-settings.index', ['tab' => 'bom_master', 'bom_group' => $groupKey])
                 ->withInput()
-                ->withErrors(['name' => 'Nama Tipe Unit wajib diisi.']);
+                ->withErrors(['name' => 'Nama Master Kode BoM wajib diisi.']);
         }
 
-        $duplicate = GeneratorUnitType::where('id', '!=', $generatorUnitType->id)
-            ->whereRaw('LOWER(name) = ?', [strtolower($cleanName)])
-            ->exists();
-        if ($duplicate) {
+        // Lindungi perubahan kode jika sudah dirujuk oleh struktur / anak master
+        if ($cleanCode !== $bomCodeMaster->code && $this->isBomMasterReferenced($bomCodeMaster)) {
             return redirect()
-                ->route('admin.generator-settings.index', ['tab' => 'unit'])
+                ->route('admin.generator-settings.index', ['tab' => 'bom_master', 'bom_group' => $groupKey])
                 ->withInput()
-                ->withErrors(['name' => "Tipe Unit \"{$cleanName}\" sudah digunakan oleh opsi lain."]);
+                ->withErrors(['code' => "Kode \"{$bomCodeMaster->code}\" sudah dirujuk oleh Master anak / Struktur Kode BoM sehingga kodenya tidak dapat diganti. Anda tetap dapat mengubah Nama, Deskripsi, Urutan, atau Status."]);
         }
 
-        $oldName = (string) $generatorUnitType->name;
+        $parentGroupKey = $def['parent_group'] ?? null;
+        $parentCode = null;
+        if ($parentGroupKey !== null) {
+            $rawParent = strtoupper(trim((string) ($validated['parent_code'] ?? '')));
+            if ($groupKey === 'body' && $rawParent === '') {
+                return redirect()
+                    ->route('admin.generator-settings.index', ['tab' => 'bom_master', 'bom_group' => $groupKey])
+                    ->withInput()
+                    ->withErrors(['parent_code' => 'Tipe Karoseri induk wajib dipilih untuk Tipe Body.']);
+            }
+            if ($rawParent !== '') {
+                if (!BomCodeMaster::forGroup($parentGroupKey)->where('code', $rawParent)->exists()) {
+                    return redirect()
+                        ->route('admin.generator-settings.index', ['tab' => 'bom_master', 'bom_group' => $groupKey])
+                        ->withInput()
+                        ->withErrors(['parent_code' => "Kode induk \"{$rawParent}\" tidak terdaftar pada grup {$def['parent_label']}."]);
+                }
+                $parentCode = $rawParent;
+            }
+        }
+
+        $dupQuery = BomCodeMaster::forGroup($groupKey)
+            ->where('id', '!=', $bomCodeMaster->id)
+            ->where('code', $cleanCode);
+        if ($parentCode === null) {
+            $dupQuery->whereNull('parent_code');
+        } else {
+            $dupQuery->where('parent_code', $parentCode);
+        }
+
+        if ($dupQuery->exists()) {
+            return redirect()
+                ->route('admin.generator-settings.index', ['tab' => 'bom_master', 'bom_group' => $groupKey])
+                ->withInput()
+                ->withErrors(['code' => "Kode \"{$cleanCode}\" sudah dipakai oleh item lain pada grup {$def['label']}."]);
+        }
+
+        $oldName = (string) $bomCodeMaster->name;
         $syncedPendingCount = 0;
 
-        DB::transaction(function () use ($generatorUnitType, $cleanName, $validated, $request, $oldName, &$syncedPendingCount) {
-            $generatorUnitType->update([
+        DB::transaction(function () use ($bomCodeMaster, $cleanCode, $cleanName, $validated, $parentGroupKey, $parentCode, $request, $groupKey, $oldName, &$syncedPendingCount) {
+            $bomCodeMaster->update([
+                'code' => $cleanCode,
                 'name' => $cleanName,
                 'description' => !empty($validated['description']) ? trim((string) $validated['description']) : null,
+                'parent_group_key' => $parentGroupKey,
+                'parent_code' => $parentCode,
                 'sort_order' => isset($validated['sort_order']) && $validated['sort_order'] !== null && $validated['sort_order'] !== ''
                     ? (int) $validated['sort_order']
-                    : $generatorUnitType->sort_order,
-                'is_active' => $request->boolean('is_active', $generatorUnitType->is_active),
+                    : $bomCodeMaster->sort_order,
+                'is_active' => $request->boolean('is_active', (bool) $bomCodeMaster->is_active),
             ]);
 
-            if ($oldName !== $cleanName && Schema::hasTable('component_generator_items') && Schema::hasColumn('component_generator_items', 'unit_type')) {
-                $syncedPendingCount = ComponentGeneratorItem::where('unit_type', $oldName)
-                    ->whereIn('item_status', ['pending_engineering', 'verified_engineering', 'approved_head'])
-                    ->update(['unit_type' => $cleanName]);
+            // Single Source of Truth: sinkronkan item pengajuan aktif bila nama Sub Assembly / Karoseri diubah (histori final tetap utuh)
+            if ($oldName !== $cleanName && Schema::hasTable('component_generator_items')) {
+                if ($groupKey === 'sub_assembly' && Schema::hasColumn('component_generator_items', 'sub_assembly_type')) {
+                    $syncedPendingCount = ComponentGeneratorItem::where('sub_assembly_type', $oldName)
+                        ->whereIn('item_status', ['pending_engineering', 'verified_engineering', 'approved_head'])
+                        ->update(['sub_assembly_type' => $cleanName]);
+                } elseif ($groupKey === 'karoseri' && Schema::hasColumn('component_generator_items', 'unit_type')) {
+                    $syncedPendingCount = ComponentGeneratorItem::where('unit_type', $oldName)
+                        ->whereIn('item_status', ['pending_engineering', 'verified_engineering', 'approved_head'])
+                        ->update(['unit_type' => $cleanName]);
+                }
             }
         });
 
         $syncNote = $syncedPendingCount > 0
-            ? " ({$syncedPendingCount} item pengajuan aktif ikut disinkronkan; data final tetap utuh)"
+            ? " ({$syncedPendingCount} item pengajuan aktif ikut disinkronkan; histori final tetap utuh)"
             : '';
 
         ActivityLogger::system(
             'updated',
-            "Memperbarui Tipe Unit [{$generatorUnitType->code}] dari \"{$oldName}\" menjadi \"{$generatorUnitType->name}\"{$syncNote}.",
-            $generatorUnitType
+            "Memperbarui Master Kode BoM ({$def['label']}): [{$bomCodeMaster->code}] {$bomCodeMaster->name}{$syncNote}.",
+            $bomCodeMaster
         );
 
         return redirect()
-            ->route('admin.generator-settings.index', ['tab' => 'unit'])
-            ->with('success', "Tipe Unit \"{$generatorUnitType->name}\" berhasil diperbarui.{$syncNote}");
+            ->route('admin.generator-settings.index', ['tab' => 'bom_master', 'bom_group' => $groupKey])
+            ->with('success', "Master Kode BoM [{$bomCodeMaster->code}] {$bomCodeMaster->name} berhasil diperbarui.{$syncNote}");
     }
 
-    public function toggleUnitType(GeneratorUnitType $generatorUnitType)
+    public function toggleBomMaster(BomCodeMaster $bomCodeMaster)
     {
-        $generatorUnitType->update([
-            'is_active' => !$generatorUnitType->is_active,
+        $bomCodeMaster->update([
+            'is_active' => !$bomCodeMaster->is_active,
         ]);
 
-        $label = $generatorUnitType->is_active ? 'diaktifkan' : 'dinonaktifkan';
+        $label = $bomCodeMaster->is_active ? 'diaktifkan' : 'dinonaktifkan';
 
         ActivityLogger::system(
             'updated',
-            "Tipe Unit [{$generatorUnitType->code}] {$generatorUnitType->name} {$label}.",
-            $generatorUnitType
+            "Master Kode BoM [{$bomCodeMaster->group_key}:{$bomCodeMaster->code}] {$bomCodeMaster->name} {$label}.",
+            $bomCodeMaster
         );
 
         return redirect()
-            ->route('admin.generator-settings.index', ['tab' => 'unit'])
-            ->with('success', "Tipe Unit \"{$generatorUnitType->name}\" berhasil {$label}.");
+            ->route('admin.generator-settings.index', ['tab' => 'bom_master', 'bom_group' => $bomCodeMaster->group_key])
+            ->with('success', "Master Kode BoM [{$bomCodeMaster->code}] {$bomCodeMaster->name} berhasil {$label}.");
     }
 
-    public function destroyUnitType(GeneratorUnitType $generatorUnitType)
+    public function destroyBomMaster(BomCodeMaster $bomCodeMaster)
     {
-        $usedInGenerator = Schema::hasTable('component_generator_items')
-            && Schema::hasColumn('component_generator_items', 'unit_type')
-            && ComponentGeneratorItem::where('unit_type', $generatorUnitType->name)->exists();
+        $groupKey = $bomCodeMaster->group_key;
 
-        $usedInMaster = Schema::hasTable('components')
-            && Schema::hasColumn('components', 'unit_type')
-            && Component::where('unit_type', $generatorUnitType->name)->exists();
-
-        if ($usedInGenerator || $usedInMaster) {
+        if ($this->isBomMasterReferenced($bomCodeMaster)) {
             return redirect()
-                ->route('admin.generator-settings.index', ['tab' => 'unit'])
-                ->with('error', "Tipe Unit \"{$generatorUnitType->name}\" sudah dipakai pada data Generator Komponen / Master Komponen. Gunakan tombol Nonaktifkan agar histori tetap terjaga.");
+                ->route('admin.generator-settings.index', ['tab' => 'bom_master', 'bom_group' => $groupKey])
+                ->with('error', "Master Kode BoM [{$bomCodeMaster->code}] {$bomCodeMaster->name} masih dirujuk oleh Master anak atau Struktur Kode BoM. Gunakan tombol Nonaktifkan agar konfigurasi tetap utuh.");
         }
 
-        $label = "[{$generatorUnitType->code}] {$generatorUnitType->name}";
-        $generatorUnitType->delete();
+        if ($this->isBomMasterUsedInOperations($bomCodeMaster)) {
+            return redirect()
+                ->route('admin.generator-settings.index', ['tab' => 'bom_master', 'bom_group' => $groupKey])
+                ->with('error', "Master Kode BoM [{$bomCodeMaster->code}] {$bomCodeMaster->name} sudah dipakai pada data Generator Komponen / Master Komponen. Gunakan tombol Nonaktifkan agar histori tetap terjaga.");
+        }
 
-        ActivityLogger::system('deleted', "Menghapus Tipe Unit {$label}.");
+        $label = "[{$bomCodeMaster->code}] {$bomCodeMaster->name}";
+        $bomCodeMaster->delete();
+
+        ActivityLogger::system('deleted', "Menghapus Master Kode BoM ({$groupKey}) {$label}.");
 
         return redirect()
-            ->route('admin.generator-settings.index', ['tab' => 'unit'])
-            ->with('success', "Tipe Unit {$label} berhasil dihapus.");
+            ->route('admin.generator-settings.index', ['tab' => 'bom_master', 'bom_group' => $groupKey])
+            ->with('success', "Master Kode BoM {$label} berhasil dihapus.");
+    }
+
+    // =========================================================================
+    // TAB 3: STRUKTUR KODE BoM (CONFIGURATION-DRIVEN 15 KARAKTER)
+    // =========================================================================
+
+    public function storeBomStructure(Request $request)
+    {
+        $validated = $request->validate([
+            'sub_assembly_code' => 'required|string|max:20',
+            'name' => 'required|string|max:150',
+            'description' => 'nullable|string|max:255',
+            'sort_order' => 'nullable|integer|min:0|max:9999',
+            'segments_json' => 'required|string',
+            'is_active' => 'nullable|boolean',
+        ], [
+            'sub_assembly_code.required' => 'Tipe Sub Assembly untuk struktur Level 2 wajib dipilih.',
+            'name.required' => 'Nama struktur kode wajib diisi.',
+            'segments_json.required' => 'Definisi segmen struktur kode wajib diisi.',
+        ]);
+
+        $saCode = strtoupper(trim((string) $validated['sub_assembly_code']));
+        if (!BomCodeMaster::forGroup('sub_assembly')->where('code', $saCode)->exists()) {
+            return redirect()
+                ->route('admin.generator-settings.index', ['tab' => 'bom_structure'])
+                ->withInput()
+                ->withErrors(['sub_assembly_code' => "Kode Sub Assembly \"{$saCode}\" belum terdaftar di Master Kode BoM."]);
+        }
+
+        if (BomCodeStructure::where('level_code', 'S')->where('sub_assembly_code', $saCode)->exists()) {
+            return redirect()
+                ->route('admin.generator-settings.index', ['tab' => 'bom_structure'])
+                ->withInput()
+                ->withErrors(['sub_assembly_code' => "Struktur kode Level 2 untuk Sub Assembly \"{$saCode}\" sudah ada. Gunakan tombol Edit Segmen pada baris tersebut."]);
+        }
+
+        $rawSegments = json_decode((string) $validated['segments_json'], true);
+        if (!is_array($rawSegments)) {
+            return redirect()
+                ->route('admin.generator-settings.index', ['tab' => 'bom_structure'])
+                ->withInput()
+                ->withErrors(['segments' => 'Format JSON segmen struktur tidak valid.']);
+        }
+
+        try {
+            $normalizedSegments = $this->bomGenerator->validateSegmentsDefinition($rawSegments, 15, 'S', $saCode);
+        } catch (ValidationException $e) {
+            return redirect()
+                ->route('admin.generator-settings.index', ['tab' => 'bom_structure'])
+                ->withInput()
+                ->withErrors($e->errors());
+        }
+
+        $sortOrder = isset($validated['sort_order']) && $validated['sort_order'] !== null && $validated['sort_order'] !== ''
+            ? (int) $validated['sort_order']
+            : ((int) (BomCodeStructure::max('sort_order') ?? 30) + 1);
+
+        $structure = BomCodeStructure::create([
+            'level_code' => 'S',
+            'sub_assembly_code' => $saCode,
+            'name' => trim((string) $validated['name']),
+            'description' => !empty($validated['description']) ? trim((string) $validated['description']) : null,
+            'total_length' => 15,
+            'segments' => $normalizedSegments,
+            'sort_order' => $sortOrder,
+            'is_active' => $request->has('is_active') ? $request->boolean('is_active') : true,
+        ]);
+
+        ActivityLogger::system(
+            'created',
+            "Menambahkan Struktur Kode BoM baru: {$structure->name} (Level {$structure->level_code}, SA: {$structure->sub_assembly_code}, 15 karakter).",
+            $structure
+        );
+
+        return redirect()
+            ->route('admin.generator-settings.index', ['tab' => 'bom_structure'])
+            ->with('success', "Struktur Kode BoM \"{$structure->name}\" (15 karakter) berhasil ditambahkan.");
+    }
+
+    public function updateBomStructure(Request $request, BomCodeStructure $bomCodeStructure)
+    {
+        $validated = $request->validate([
+            'name' => 'required|string|max:150',
+            'description' => 'nullable|string|max:255',
+            'sort_order' => 'nullable|integer|min:0|max:9999',
+            'segments_json' => 'required|string',
+            'is_active' => 'nullable|boolean',
+        ], [
+            'name.required' => 'Nama struktur kode wajib diisi.',
+            'segments_json.required' => 'Definisi segmen struktur kode wajib diisi.',
+        ]);
+
+        $rawSegments = json_decode((string) $validated['segments_json'], true);
+        if (!is_array($rawSegments)) {
+            return redirect()
+                ->route('admin.generator-settings.index', ['tab' => 'bom_structure'])
+                ->withInput()
+                ->withErrors(['segments' => 'Format JSON segmen struktur tidak valid.']);
+        }
+
+        try {
+            $normalizedSegments = $this->bomGenerator->validateSegmentsDefinition(
+                $rawSegments,
+                15,
+                $bomCodeStructure->level_code,
+                $bomCodeStructure->sub_assembly_code
+            );
+        } catch (ValidationException $e) {
+            return redirect()
+                ->route('admin.generator-settings.index', ['tab' => 'bom_structure'])
+                ->withInput()
+                ->withErrors($e->errors());
+        }
+
+        $bomCodeStructure->update([
+            'name' => trim((string) $validated['name']),
+            'description' => !empty($validated['description']) ? trim((string) $validated['description']) : null,
+            'total_length' => 15,
+            'segments' => $normalizedSegments,
+            'sort_order' => isset($validated['sort_order']) && $validated['sort_order'] !== null && $validated['sort_order'] !== ''
+                ? (int) $validated['sort_order']
+                : $bomCodeStructure->sort_order,
+            'is_active' => $request->boolean('is_active', (bool) $bomCodeStructure->is_active),
+        ]);
+
+        ActivityLogger::system(
+            'updated',
+            "Memperbarui Struktur Kode BoM: {$bomCodeStructure->name} (Level {$bomCodeStructure->level_code}" . ($bomCodeStructure->sub_assembly_code ? " / {$bomCodeStructure->sub_assembly_code}" : '') . ').',
+            $bomCodeStructure
+        );
+
+        return redirect()
+            ->route('admin.generator-settings.index', ['tab' => 'bom_structure'])
+            ->with('success', "Struktur Kode BoM \"{$bomCodeStructure->name}\" berhasil diperbarui (15 karakter tervalidasi).");
+    }
+
+    public function toggleBomStructure(BomCodeStructure $bomCodeStructure)
+    {
+        $bomCodeStructure->update([
+            'is_active' => !$bomCodeStructure->is_active,
+        ]);
+
+        $label = $bomCodeStructure->is_active ? 'diaktifkan' : 'dinonaktifkan';
+
+        ActivityLogger::system(
+            'updated',
+            "Struktur Kode BoM \"{$bomCodeStructure->name}\" {$label}.",
+            $bomCodeStructure
+        );
+
+        return redirect()
+            ->route('admin.generator-settings.index', ['tab' => 'bom_structure'])
+            ->with('success', "Struktur Kode BoM \"{$bomCodeStructure->name}\" berhasil {$label}.");
+    }
+
+    public function destroyBomStructure(BomCodeStructure $bomCodeStructure)
+    {
+        if ($bomCodeStructure->is_core_static) {
+            return redirect()
+                ->route('admin.generator-settings.index', ['tab' => 'bom_structure'])
+                ->with('error', "Struktur inti \"{$bomCodeStructure->name}\" (Level {$bomCodeStructure->level_code}) tidak dapat dihapus permanen. Gunakan Edit Segmen jika ingin menyesuaikan aturan.");
+        }
+
+        $name = $bomCodeStructure->name;
+        $bomCodeStructure->delete();
+
+        ActivityLogger::system('deleted', "Menghapus Struktur Kode BoM \"{$name}\".");
+
+        return redirect()
+            ->route('admin.generator-settings.index', ['tab' => 'bom_structure'])
+            ->with('success', "Struktur Kode BoM \"{$name}\" berhasil dihapus.");
+    }
+
+    protected function isBomMasterReferenced(BomCodeMaster $master): bool
+    {
+        if ($master->group_key === 'karoseri') {
+            return BomCodeMaster::forGroup('body')->where('parent_code', $master->code)->exists();
+        }
+
+        if ($master->group_key === 'sub_assembly') {
+            $usedBySpecial = BomCodeMaster::forGroup('special_char')->where('parent_code', $master->code)->exists();
+            $usedByStructure = BomCodeStructure::where('level_code', 'S')->where('sub_assembly_code', $master->code)->exists();
+
+            return $usedBySpecial || $usedByStructure;
+        }
+
+        return false;
+    }
+
+    protected function isBomMasterUsedInOperations(BomCodeMaster $master): bool
+    {
+        if ($master->group_key === 'sub_assembly') {
+            $inGenerator = Schema::hasTable('component_generator_items')
+                && Schema::hasColumn('component_generator_items', 'sub_assembly_type')
+                && ComponentGeneratorItem::where('sub_assembly_type', $master->name)->exists();
+            $inMaster = Schema::hasTable('components')
+                && Schema::hasColumn('components', 'sub_assembly_type')
+                && Component::where('sub_assembly_type', $master->name)->exists();
+
+            return $inGenerator || $inMaster;
+        }
+
+        if ($master->group_key === 'karoseri') {
+            $inGenerator = Schema::hasTable('component_generator_items')
+                && Schema::hasColumn('component_generator_items', 'unit_type')
+                && ComponentGeneratorItem::where('unit_type', $master->name)->exists();
+            $inMaster = Schema::hasTable('components')
+                && Schema::hasColumn('components', 'unit_type')
+                && Component::where('unit_type', $master->name)->exists();
+
+            return $inGenerator || $inMaster;
+        }
+
+        return false;
     }
 }

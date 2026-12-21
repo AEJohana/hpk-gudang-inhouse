@@ -2,7 +2,16 @@
 @php
     $p = $batch->item_progress_summary;
     $pendingEngCount = $p['pending_eng'];
+    $hasBomConfig = !empty($bomBuilderConfig) && !empty($bomBuilderConfig['structures']);
 @endphp
+
+@if ($hasBomConfig)
+    {{-- Single DOM Config Holder (Bebas duplikasi JSON per baris & 100% aman untuk AJAX innerHTML + Alpine.initTree) --}}
+    <div id="cg-bom-shared-config"
+         class="hidden"
+         data-bom-config="{{ json_encode($bomBuilderConfig) }}"
+         data-bom-preview-url="{{ $bomPreviewUrl ?? route('component-generators.bom.preview') }}"></div>
+@endif
 
 {{-- Sticky Header --}}
 <div class="px-5 py-3.5 bg-white border-b border-slate-200/90 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
@@ -68,13 +77,37 @@
 
         <div class="rounded-2xl border shadow-2xs overflow-hidden {{ $cardBorder }}"
              data-elim-notes="{{ $item->engineering_notes ?? '' }}"
+             data-initial-code="{{ $item->effective_code }}"
+             data-bom-level="{{ $item->bom_level ?? '' }}"
+             data-bom-sa="{{ $item->bom_sub_assembly_code ?? '' }}"
+             data-bom-payload="{{ $item->bom_segments_payload ? json_encode($item->bom_segments_payload) : '' }}"
              x-data="{
                 open: {{ $isPending ? 'true' : 'false' }},
                 mode: '{{ $isElim ? 'eliminate' : 'verify' }}',
+                bomBuilderOpen: false,
+                finalCode: '',
+                bomLevel: '',
+                bomSubAssemblyCode: '',
+                bomSegmentsPayload: '',
                 dupRefId: '{{ $item->duplicate_reference_component_id ?? '' }}',
                 elimNotes: ''
              }"
-             x-init="elimNotes = $el.dataset.elimNotes || ''">
+             x-init="
+                elimNotes = $el.dataset.elimNotes || '';
+                finalCode = $el.dataset.initialCode || '';
+                bomLevel = $el.dataset.bomLevel || '';
+                bomSubAssemblyCode = $el.dataset.bomSa || '';
+                bomSegmentsPayload = $el.dataset.bomPayload || '';
+             "
+             @bom-code-applied="
+                finalCode = $event.detail.code || finalCode;
+                bomLevel = $event.detail.levelCode || '';
+                bomSubAssemblyCode = $event.detail.subAssemblyCode || '';
+                bomSegmentsPayload = $event.detail.segmentsPayloadJson || '';
+                if (typeof showToast === 'function') {
+                    showToast('ID Number BoM ' + finalCode + ' diterapkan ke Kode Komponen Final!', 'success');
+                }
+             ">
 
             {{-- Item Header (Klik untuk lipat/buka) --}}
             <div class="p-3.5 bg-white/90 flex flex-wrap items-center justify-between gap-2.5">
@@ -233,11 +266,168 @@
                       class="space-y-2.5 text-xs">
                     @csrf
                     <input type="hidden" name="action" value="verify">
+                    <input type="hidden" name="bom_level" :value="bomLevel">
+                    <input type="hidden" name="bom_sub_assembly_code" :value="bomSubAssemblyCode">
+                    <input type="hidden" name="bom_segments_payload" :value="bomSegmentsPayload">
+
+                    @if ($hasBomConfig)
+                        {{-- Toggle Bar Interactive BoM Code Generator (15 Karakter) --}}
+                        <div class="p-2.5 rounded-xl bg-indigo-50/70 border border-indigo-200/90 flex flex-wrap items-center justify-between gap-2">
+                            <div class="flex items-center gap-2 min-w-0">
+                                <span class="w-6 h-6 rounded-lg bg-indigo-600 text-white flex items-center justify-center text-[11px] shrink-0">
+                                    <i class="fa-solid fa-barcode"></i>
+                                </span>
+                                <div class="min-w-0">
+                                    <div class="font-extrabold text-[11px] text-indigo-950 flex flex-wrap items-center gap-1.5">
+                                        <span>Generator ID Number BoM (15 Karakter)</span>
+                                        <span x-show="bomLevel" x-cloak class="px-1.5 py-0.2 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 font-mono text-[9px] font-bold">
+                                            Level <span x-text="bomLevel"></span><span x-show="bomSubAssemblyCode" x-text="'/' + bomSubAssemblyCode"></span>
+                                        </span>
+                                    </div>
+                                    <p class="text-[10px] text-indigo-700/90 truncate">
+                                        Auto-prefill dari data Gudang Tahap 1 + cek Running Number (0–9) otomatis terhadap Master.
+                                    </p>
+                                </div>
+                            </div>
+                            <button type="button"
+                                    @click="bomBuilderOpen = !bomBuilderOpen"
+                                    class="px-3 py-1.5 rounded-lg text-[11px] font-bold transition inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                                    :class="bomBuilderOpen ? 'bg-slate-900 text-amber-300' : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs'">
+                                <i class="fa-solid text-[10px]" :class="bomBuilderOpen ? 'fa-chevron-up' : 'fa-wand-magic-sparkles'"></i>
+                                <span x-text="bomBuilderOpen ? 'Tutup Generator BoM' : 'Buka Generator Kode BoM'"></span>
+                            </button>
+                        </div>
+
+                        <div x-show="bomBuilderOpen" x-cloak class="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start" data-cg-verify-side-preview>
+                            {{-- KOLOM KIRI (36%): PRATINJAU GAMBAR / PDF & SPESIFIKASI TAHAP 1 SIDE-BY-SIDE --}}
+                            <div class="lg:col-span-4 rounded-2xl border border-slate-200/90 bg-white shadow-2xs overflow-hidden">
+                                <div class="px-3.5 py-2.5 bg-slate-900 text-white flex items-center justify-between gap-2">
+                                    <div class="flex items-center gap-1.5 min-w-0">
+                                        <i class="fa-regular fa-image text-amber-300 text-xs shrink-0"></i>
+                                        <span class="text-[11px] font-extrabold truncate">Gambar &amp; Data Tahap 1</span>
+                                    </div>
+                                    @if ($item->photo_url)
+                                        <span class="px-1.5 py-0.2 rounded bg-white/15 text-amber-200 text-[9px] font-bold shrink-0">
+                                            {{ $item->is_pdf_photo ? 'PDF CAD' : 'Klik Zoom' }}
+                                        </span>
+                                    @endif
+                                </div>
+
+                                <div class="p-3 space-y-2.5">
+                                    @if ($item->photo_url)
+                                        @if ($item->is_pdf_photo)
+                                            <div class="rounded-xl overflow-hidden border border-slate-200 bg-slate-50">
+                                                <iframe src="{{ $item->photo_url }}"
+                                                        title="Pratinjau PDF {{ $item->effective_name }}"
+                                                        class="w-full h-[280px] bg-white"></iframe>
+                                            </div>
+                                            <div class="flex items-center gap-1.5">
+                                                <button type="button"
+                                                        data-preview-url="{{ $item->photo_url }}"
+                                                        data-preview-pdf="1"
+                                                        data-preview-title="{{ $item->effective_code }} - {{ $item->effective_name }}"
+                                                        @click="openPreview($el.dataset.previewUrl, true, $el.dataset.previewTitle)"
+                                                        class="flex-1 px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[10px] font-bold transition inline-flex items-center justify-center gap-1 cursor-pointer">
+                                                    <i class="fa-solid fa-magnifying-glass-plus text-[10px]"></i>
+                                                    <span>Buka PDF Penuh</span>
+                                                </button>
+                                                <a href="{{ $item->photo_url }}"
+                                                   target="_blank"
+                                                   rel="noopener"
+                                                   class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-[10px] font-bold transition inline-flex items-center gap-1">
+                                                    <i class="fa-solid fa-up-right-from-square text-[9px]"></i>
+                                                    <span>Tab Baru</span>
+                                                </a>
+                                            </div>
+                                        @else
+                                            <button type="button"
+                                                    data-preview-url="{{ $item->photo_url }}"
+                                                    data-preview-pdf="0"
+                                                    data-preview-title="{{ $item->effective_code }} - {{ $item->effective_name }}"
+                                                    @click="openPreview($el.dataset.previewUrl, false, $el.dataset.previewTitle)"
+                                                    class="group relative w-full rounded-xl overflow-hidden border border-slate-200 bg-slate-50 flex items-center justify-center p-1.5 cursor-pointer hover:border-indigo-400 transition"
+                                                    title="Klik untuk memperbesar gambar (Zoom Penuh)">
+                                                <img src="{{ $item->photo_url }}"
+                                                     alt="{{ $item->effective_name }}"
+                                                     class="max-h-[300px] w-full object-contain rounded-lg">
+                                                <span class="absolute bottom-2 right-2 px-2 py-1 rounded-lg bg-slate-950/80 text-white text-[10px] font-bold opacity-90 group-hover:opacity-100 transition inline-flex items-center gap-1 shadow-sm">
+                                                    <i class="fa-solid fa-magnifying-glass-plus text-amber-300 text-[10px]"></i>
+                                                    <span>Perbesar</span>
+                                                </span>
+                                            </button>
+                                        @endif
+                                    @else
+                                        <div class="h-44 rounded-xl border border-dashed border-slate-300 bg-slate-50 flex flex-col items-center justify-center text-center p-4 text-slate-400 space-y-1.5">
+                                            <i class="fa-regular fa-image text-2xl"></i>
+                                            <p class="text-[11px] font-semibold text-slate-500">Belum ada lampiran gambar dari Gudang</p>
+                                        </div>
+                                    @endif
+
+                                    {{-- Ringkasan Data Pengajuan Tahap 1 --}}
+                                    <div class="rounded-xl bg-slate-50/90 border border-slate-200/80 p-2.5 space-y-1.5 text-[11px]">
+                                        <div class="text-[9px] font-extrabold uppercase tracking-wider text-slate-500">
+                                            Ringkasan Data Gudang (Tahap 1)
+                                        </div>
+                                        <div class="space-y-1">
+                                            <div class="flex items-start justify-between gap-2">
+                                                <span class="text-slate-500 shrink-0">Nama:</span>
+                                                <span class="font-bold text-slate-900 text-right leading-snug">{{ $item->requested_name }}</span>
+                                            </div>
+                                            <div class="flex items-start justify-between gap-2">
+                                                <span class="text-slate-500 shrink-0">Bahan:</span>
+                                                <span class="font-semibold text-slate-800 text-right">{{ $item->material_type }}</span>
+                                            </div>
+                                            <div class="flex items-start justify-between gap-2">
+                                                <span class="text-slate-500 shrink-0">Dimensi (mm):</span>
+                                                <span class="font-mono font-bold text-indigo-900 text-right">{{ $item->dimensions_summary }}</span>
+                                            </div>
+                                            <div class="flex items-start justify-between gap-2">
+                                                <span class="text-slate-500 shrink-0">Kategori:</span>
+                                                <span class="font-semibold text-teal-800 text-right">{{ $item->category ? $item->category_label : '-' }}</span>
+                                            </div>
+                                            <div class="flex items-start justify-between gap-2">
+                                                <span class="text-slate-500 shrink-0">Sub Assembly:</span>
+                                                <span class="font-semibold text-violet-800 text-right">{{ $item->sub_assembly_type ?: '-' }}</span>
+                                            </div>
+                                            <div class="flex items-start justify-between gap-2">
+                                                <span class="text-slate-500 shrink-0">Untuk Unit:</span>
+                                                <span class="font-semibold text-sky-800 text-right">{{ $item->unit_type ?: '-' }}</span>
+                                            </div>
+                                            @if ($item->requester_notes)
+                                                <div class="pt-1 mt-1 border-t border-slate-200/80 text-[10px] text-slate-600">
+                                                    <span class="font-bold text-slate-700">Catatan Gudang:</span> {{ $item->requester_notes }}
+                                                </div>
+                                            @endif
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {{-- KOLOM KANAN (64%): INTERACTIVE BoM CODE BUILDER 15 KARAKTER --}}
+                            <div class="lg:col-span-8 min-w-0">
+                                @include('component_generators.partials._bom_code_builder_panel', [
+                                    'builderMode' => 'verify',
+                                    'builderPrefill' => $bomPrefillByItem[$item->id] ?? [],
+                                    'builderExcludeItemId' => $item->id,
+                                ])
+                            </div>
+                        </div>
+                    @endif
 
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                         <div>
-                            <label class="block text-[10px] font-semibold text-slate-600 mb-0.5">Kode Komponen Final <span class="text-rose-500">*</span></label>
-                            <input type="text" name="final_code" value="{{ $item->effective_code }}" required class="w-full px-2.5 py-1.5 text-xs font-mono font-semibold uppercase border border-indigo-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+                            <div class="flex items-center justify-between gap-1 mb-0.5">
+                                <label class="block text-[10px] font-semibold text-slate-600">Kode Komponen Final <span class="text-rose-500">*</span></label>
+                                <span class="font-mono text-[9px] font-bold px-1.5 py-0.2 rounded"
+                                      :class="finalCode.trim().length === 15 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-slate-100 text-slate-500'"
+                                      x-text="`${finalCode.trim().length} char`"></span>
+                            </div>
+                            <input type="text"
+                                   name="final_code"
+                                   x-model="finalCode"
+                                   required
+                                   class="w-full px-2.5 py-1.5 text-xs font-mono font-semibold uppercase border border-indigo-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+                            <p class="text-[9px] text-slate-400 mt-0.5">Hasil generator 15 char tetap bebas diedit manual (mis. akhiran R/L).</p>
                         </div>
                         <div class="sm:col-span-2">
                             <label class="block text-[10px] font-semibold text-slate-600 mb-0.5">Nama Standar Final <span class="text-rose-500">*</span></label>
@@ -262,10 +452,10 @@
                             <label class="block text-[10px] font-semibold text-slate-600 mb-0.5">Tipe Sub Assembly</label>
                             <select name="sub_assembly_type" class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white">
                                 <option value="">-- Pilih Tipe Sub Assembly --</option>
-                                @foreach ($subAssemblyTypes as $saName)
-                                    <option value="{{ $saName }}" @selected($item->sub_assembly_type === $saName)>{{ $saName }}</option>
+                                @foreach ($subAssemblyTypes as $saValue => $saLabel)
+                                    <option value="{{ $saValue }}" @selected($item->sub_assembly_type === $saValue)>{{ $saLabel }}</option>
                                 @endforeach
-                                @if ($item->sub_assembly_type && !in_array($item->sub_assembly_type, $subAssemblyTypes, true))
+                                @if ($item->sub_assembly_type && !array_key_exists($item->sub_assembly_type, $subAssemblyTypes))
                                     <option value="{{ $item->sub_assembly_type }}" selected>{{ $item->sub_assembly_type }}</option>
                                 @endif
                             </select>
@@ -274,10 +464,10 @@
                             <label class="block text-[10px] font-semibold text-slate-600 mb-0.5">Untuk Unit</label>
                             <select name="unit_type" class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white">
                                 <option value="">-- Pilih Untuk Unit --</option>
-                                @foreach ($unitTypes ?? [] as $uName)
-                                    <option value="{{ $uName }}" @selected($item->unit_type === $uName)>{{ $uName }}</option>
+                                @foreach ($unitTypes ?? [] as $uValue => $uLabel)
+                                    <option value="{{ $uValue }}" @selected($item->unit_type === $uValue)>{{ $uLabel }}</option>
                                 @endforeach
-                                @if ($item->unit_type && !in_array($item->unit_type, $unitTypes ?? [], true))
+                                @if ($item->unit_type && !array_key_exists($item->unit_type, $unitTypes ?? []))
                                     <option value="{{ $item->unit_type }}" selected>{{ $item->unit_type }}</option>
                                 @endif
                             </select>
