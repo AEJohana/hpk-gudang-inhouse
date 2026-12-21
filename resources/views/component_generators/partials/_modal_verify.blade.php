@@ -118,6 +118,9 @@
                             @if ($item->sub_assembly_type)
                                 <span class="px-1.5 py-0.2 rounded bg-violet-50 text-violet-800 border border-violet-200 text-[10px] font-semibold">Sub: {{ $item->sub_assembly_type }}</span>
                             @endif
+                            @if ($item->unit_type)
+                                <span class="px-1.5 py-0.2 rounded bg-sky-50 text-sky-800 border border-sky-200 text-[10px] font-semibold">Unit: {{ $item->unit_type }}</span>
+                            @endif
                         </div>
                         <p class="text-[11px] text-slate-500 truncate mt-0.5">
                             Bahan: <strong>{{ $item->material_type }}</strong> &bull; Ukuran: <span class="font-mono">{{ $item->dimensions_summary }}</span>
@@ -167,20 +170,24 @@
                         <div class="space-y-1">
                             @foreach ($dups as $dup)
                                 @php
-                                    $dupMatchType = $dup->getAttribute('duplicate_match_type') ?? 'similar_name';
+                                    $dupSeverity = $dup->getAttribute('duplicate_severity') ?? 'medium';
                                     $dupMatchLabel = $dup->getAttribute('duplicate_match_label') ?? 'Mirip Master';
+                                    $dupReasons = $dup->getAttribute('duplicate_match_reasons') ?? [$dupMatchLabel];
                                     $dupDims = $dup->getAttribute('duplicate_dimensions_combined') ?: $dup->dimension_formatted;
-                                    $dupBadgeClass = $dupMatchType === 'exact_both'
+                                    $dupBadgeClass = $dupSeverity === 'high'
                                         ? 'bg-rose-100 text-rose-800 border-rose-300'
-                                        : ($dupMatchType === 'exact_dimension'
-                                            ? 'bg-amber-100 text-amber-900 border-amber-300'
-                                            : 'bg-yellow-50 text-amber-800 border-amber-200');
+                                        : 'bg-amber-100 text-amber-900 border-amber-300';
                                 @endphp
                                 <div class="flex flex-wrap items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-amber-200/80">
                                     <div class="min-w-0">
                                         <div class="flex flex-wrap items-center gap-1.5">
                                             <span class="font-mono font-bold text-slate-900">{{ $dup->part_number }}</span>
                                             <span class="px-1.5 py-0.2 rounded-full text-[9px] font-bold border {{ $dupBadgeClass }}">{{ $dupMatchLabel }}</span>
+                                            @foreach ($dupReasons as $rChip)
+                                                @if ($rChip !== $dupMatchLabel)
+                                                    <span class="px-1.5 py-0.2 rounded text-[9px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">{{ $rChip }}</span>
+                                                @endif
+                                            @endforeach
                                         </div>
                                         <div class="text-slate-700 font-medium">{{ $dup->name }}</div>
                                         <div class="text-[10px] text-slate-500 font-mono">P×L×T: {{ $dupDims }} &bull; Rak: {{ $dup->default_full_location_code }}</div>
@@ -260,6 +267,18 @@
                                 @endforeach
                                 @if ($item->sub_assembly_type && !in_array($item->sub_assembly_type, $subAssemblyTypes, true))
                                     <option value="{{ $item->sub_assembly_type }}" selected>{{ $item->sub_assembly_type }}</option>
+                                @endif
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-[10px] font-semibold text-slate-600 mb-0.5">Untuk Unit</label>
+                            <select name="unit_type" class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white">
+                                <option value="">-- Pilih Untuk Unit --</option>
+                                @foreach ($unitTypes ?? [] as $uName)
+                                    <option value="{{ $uName }}" @selected($item->unit_type === $uName)>{{ $uName }}</option>
+                                @endforeach
+                                @if ($item->unit_type && !in_array($item->unit_type, $unitTypes ?? [], true))
+                                    <option value="{{ $item->unit_type }}" selected>{{ $item->unit_type }}</option>
                                 @endif
                             </select>
                         </div>

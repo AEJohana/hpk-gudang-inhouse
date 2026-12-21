@@ -79,6 +79,9 @@
                                     @if ($aItem->sub_assembly_type)
                                         <span class="px-1.5 py-0.2 rounded bg-violet-50 text-violet-800 border border-violet-200 text-[10px] font-semibold">Sub: {{ $aItem->sub_assembly_type }}</span>
                                     @endif
+                                    @if ($aItem->unit_type)
+                                        <span class="px-1.5 py-0.2 rounded bg-sky-50 text-sky-800 border border-sky-200 text-[10px] font-semibold">Unit: {{ $aItem->unit_type }}</span>
+                                    @endif
                                 </div>
                                 <p class="text-[11px] text-slate-500 mt-0.5">Bahan: <strong>{{ $aItem->material_type }}</strong> &bull; Ukuran: <span class="font-mono">{{ $aItem->dimensions_summary }}</span></p>
                             </div>
@@ -115,6 +118,18 @@
                                     @endforeach
                                     @if ($aItem->sub_assembly_type && !in_array($aItem->sub_assembly_type, $subAssemblyTypes, true))
                                         <option value="{{ $aItem->sub_assembly_type }}" selected>{{ $aItem->sub_assembly_type }}</option>
+                                    @endif
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-[10px] font-semibold text-slate-600 mb-0.5">Untuk Unit</label>
+                                <select name="unit_type" class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white">
+                                    <option value="">-- Pilih Untuk Unit --</option>
+                                    @foreach ($unitTypes ?? [] as $uName)
+                                        <option value="{{ $uName }}" @selected($aItem->unit_type === $uName)>{{ $uName }}</option>
+                                    @endforeach
+                                    @if ($aItem->unit_type && !in_array($aItem->unit_type, $unitTypes ?? [], true))
+                                        <option value="{{ $aItem->unit_type }}" selected>{{ $aItem->unit_type }}</option>
                                     @endif
                                 </select>
                             </div>

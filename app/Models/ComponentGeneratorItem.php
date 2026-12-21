@@ -27,6 +27,7 @@ class ComponentGeneratorItem extends Model
         'head_approval_notes',
         'category',
         'sub_assembly_type',
+        'unit_type',
         'uom',
         'minimum_stock',
         'default_location_id',

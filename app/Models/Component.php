@@ -18,6 +18,7 @@ class Component extends Model
         'name',
         'category',
         'sub_assembly_type',
+        'unit_type',
         'component_category_id',
         'uom',
         'length_mm',

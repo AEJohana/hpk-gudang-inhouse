@@ -283,6 +283,9 @@
                                     @if ($item->sub_assembly_type)
                                         <span class="px-1.5 py-0.2 rounded bg-violet-50 text-violet-800 border border-violet-200 text-[10px] font-semibold">Sub: {{ $item->sub_assembly_type }}</span>
                                     @endif
+                                    @if ($item->unit_type)
+                                        <span class="px-1.5 py-0.2 rounded bg-sky-50 text-sky-800 border border-sky-200 text-[10px] font-semibold">Unit: {{ $item->unit_type }}</span>
+                                    @endif
                                 </div>
                                 <p class="text-[11px] text-slate-500 mt-0.5">
                                     Bahan: <strong class="text-slate-700">{{ $item->material_type }}</strong> &bull;

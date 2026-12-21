@@ -306,13 +306,27 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('operational-settings', [\App\Http\Controllers\Admin\OperationalSettingController::class, 'index'])->name('operational-settings.index');
         Route::post('operational-settings', [\App\Http\Controllers\Admin\OperationalSettingController::class, 'update'])->name('operational-settings.update');
 
-        // Pengaturan Generator Komponen (Master Dropdown Tipe Sub Assembly)
+        // Pengaturan Generator Komponen (3-Tab: Tipe Sub Assembly, Kategori Komponen, & Tipe Unit)
         Route::prefix('generator-komponen')->name('generator-settings.')->group(function () {
             Route::get('/', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'index'])->name('index');
+
+            // Tab 1: Tipe Sub Assembly
             Route::post('/sub-assemblies', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'store'])->name('sub-assemblies.store');
             Route::put('/sub-assemblies/{subAssemblyType}', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'update'])->name('sub-assemblies.update');
             Route::post('/sub-assemblies/{subAssemblyType}/toggle', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'toggleStatus'])->name('sub-assemblies.toggle');
             Route::delete('/sub-assemblies/{subAssemblyType}', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'destroy'])->name('sub-assemblies.destroy');
+
+            // Tab 2: Kategori Komponen (Single Source of Truth -> component_categories)
+            Route::post('/categories', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'storeCategory'])->name('categories.store');
+            Route::put('/categories/{componentCategory}', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'updateCategory'])->name('categories.update');
+            Route::post('/categories/{componentCategory}/toggle', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'toggleCategory'])->name('categories.toggle');
+            Route::delete('/categories/{componentCategory}', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'destroyCategory'])->name('categories.destroy');
+
+            // Tab 3: Tipe Unit (Untuk Unit Apa -> generator_unit_types)
+            Route::post('/unit-types', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'storeUnitType'])->name('unit-types.store');
+            Route::put('/unit-types/{generatorUnitType}', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'updateUnitType'])->name('unit-types.update');
+            Route::post('/unit-types/{generatorUnitType}/toggle', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'toggleUnitType'])->name('unit-types.toggle');
+            Route::delete('/unit-types/{generatorUnitType}', [\App\Http\Controllers\Admin\GeneratorSettingController::class, 'destroyUnitType'])->name('unit-types.destroy');
         });
 
         Route::get('audit-logs', [\App\Http\Controllers\Admin\AuditLogController::class, 'index'])->name('audit-logs.index');

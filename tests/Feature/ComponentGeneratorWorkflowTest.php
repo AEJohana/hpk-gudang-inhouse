@@ -9,6 +9,7 @@ use App\Models\ComponentCategory;
 use App\Models\ComponentGeneratorBatch;
 use App\Models\ComponentGeneratorItem;
 use App\Models\Department;
+use App\Models\GeneratorUnitType;
 use App\Models\Location;
 use App\Models\StockBalance;
 use App\Models\SubAssemblyType;
@@ -198,6 +199,16 @@ class ComponentGeneratorWorkflowTest extends TestCase
             $table->timestamps();
         });
 
+        Schema::create('generator_unit_types', function (Blueprint $table) {
+            $table->id();
+            $table->string('code', 80)->unique();
+            $table->string('name', 120);
+            $table->string('description', 255)->nullable();
+            $table->integer('sort_order')->default(0);
+            $table->boolean('is_active')->default(true);
+            $table->timestamps();
+        });
+
         Schema::create('components', function (Blueprint $table) {
             $table->id();
             $table->string('name');
@@ -205,6 +216,7 @@ class ComponentGeneratorWorkflowTest extends TestCase
             $table->string('uom')->default('PCS');
             $table->string('category')->nullable();
             $table->string('sub_assembly_type', 120)->nullable();
+            $table->string('unit_type', 120)->nullable();
             $table->unsignedBigInteger('component_category_id')->nullable();
             $table->text('specification')->nullable();
             $table->string('current_revision', 20)->nullable();
@@ -265,6 +277,7 @@ class ComponentGeneratorWorkflowTest extends TestCase
             $table->text('head_approval_notes')->nullable();
             $table->string('category', 100)->nullable();
             $table->string('sub_assembly_type', 120)->nullable();
+            $table->string('unit_type', 120)->nullable();
             $table->string('uom', 30)->nullable();
             $table->integer('minimum_stock')->nullable();
             $table->unsignedBigInteger('default_location_id')->nullable();
@@ -350,6 +363,15 @@ class ComponentGeneratorWorkflowTest extends TestCase
             ['code' => 'hidrolik_hoist', 'name' => 'Hidrolik & Hoist', 'sort_order' => 40],
         ] as $sa) {
             SubAssemblyType::create($sa + ['is_active' => true]);
+        }
+
+        foreach ([
+            ['code' => 'dump_truck', 'name' => 'Dump Truck', 'sort_order' => 10],
+            ['code' => 'box_wingbox', 'name' => 'Box / Wingbox', 'sort_order' => 20],
+            ['code' => 'trailer_flatbed', 'name' => 'Trailer / Flatbed', 'sort_order' => 30],
+            ['code' => 'umum_universal', 'name' => 'Umum / Universal', 'sort_order' => 60],
+        ] as $ut) {
+            GeneratorUnitType::create($ut + ['is_active' => true]);
         }
     }
 
@@ -472,6 +494,7 @@ class ComponentGeneratorWorkflowTest extends TestCase
                     'requested_name' => 'Bracket Dudukan Silinder',
                     'category' => 'subframe',
                     'sub_assembly_type' => 'Hidrolik & Hoist',
+                    'unit_type' => 'Dump Truck',
                     'material_type' => 'Plat Baja SS400',
                     'length_mm' => '300',
                     'width_or_diameter_mm' => '150',
@@ -483,6 +506,7 @@ class ComponentGeneratorWorkflowTest extends TestCase
                     'requested_name' => 'Pin Engsel Dump Existing',
                     'category' => 'accessories',
                     'sub_assembly_type' => 'Dump Body / Bak',
+                    'unit_type' => 'Dump Truck',
                     'material_type' => 'As Bulat S45C',
                     'length_mm' => '120',
                     'width_or_diameter_mm' => '⌀ 32',
@@ -493,6 +517,7 @@ class ComponentGeneratorWorkflowTest extends TestCase
                     'requested_name' => 'Plat Penguat Samping',
                     'category' => 'subframe',
                     'sub_assembly_type' => 'Main Frame',
+                    'unit_type' => 'Umum / Universal',
                     'material_type' => 'Plat Baja ST37',
                     'length_mm' => '800',
                     'width_or_diameter_mm' => '200',
@@ -606,6 +631,7 @@ class ComponentGeneratorWorkflowTest extends TestCase
         $this->assertTrue($registered->is_active);
         $this->assertSame('subframe', $registered->category);
         $this->assertSame('Hidrolik & Hoist', $registered->sub_assembly_type);
+        $this->assertSame('Dump Truck', $registered->unit_type);
         $this->assertNotNull($registered->component_category_id);
         $this->assertSame(15, $registered->minimum_stock);
         $this->assertSame('L2', $registered->default_shelf_level);
@@ -677,6 +703,7 @@ class ComponentGeneratorWorkflowTest extends TestCase
                         'requested_name' => 'Part Lolos Master',
                         'category' => 'subframe',
                         'sub_assembly_type' => 'Subframe',
+                        'unit_type' => 'Dump Truck',
                         'material_type' => 'Plat Baja SS400',
                         'length_mm' => '500',
                         'width_or_diameter_mm' => '100',
@@ -687,6 +714,7 @@ class ComponentGeneratorWorkflowTest extends TestCase
                         'requested_name' => 'Part Duplikat Eliminasi',
                         'category' => 'subframe',
                         'sub_assembly_type' => 'Main Frame',
+                        'unit_type' => 'Dump Truck',
                         'material_type' => 'Plat Baja SS400',
                         'length_mm' => '400',
                         'width_or_diameter_mm' => '80',
@@ -697,6 +725,7 @@ class ComponentGeneratorWorkflowTest extends TestCase
                         'requested_name' => 'Part Ditolak Ka Eng',
                         'category' => 'assy',
                         'sub_assembly_type' => 'Dump Body / Bak',
+                        'unit_type' => 'Box / Wingbox',
                         'material_type' => 'Plat Baja ST37',
                         'length_mm' => '300',
                         'width_or_diameter_mm' => '60',
@@ -1037,6 +1066,7 @@ class ComponentGeneratorWorkflowTest extends TestCase
                     'requested_name' => 'Plat Penahan Bak A',
                     'category' => 'subframe',
                     'sub_assembly_type' => 'Dump Body / Bak',
+                    'unit_type' => 'Dump Truck',
                     'material_type' => 'Plat Baja SS400',
                     'length_mm' => '400',
                     'width_or_diameter_mm' => '120',
@@ -1047,6 +1077,7 @@ class ComponentGeneratorWorkflowTest extends TestCase
                     'requested_name' => 'Plat Penahan Bak B',
                     'category' => 'assy',
                     'sub_assembly_type' => 'Subframe',
+                    'unit_type' => 'Trailer / Flatbed',
                     'material_type' => 'Plat Baja ST37',
                     'length_mm' => '500',
                     'width_or_diameter_mm' => '150',
@@ -1150,33 +1181,42 @@ class ComponentGeneratorWorkflowTest extends TestCase
             'source' => 'master',
             'category' => 'subframe',
             'sub_assembly_type' => 'Dump Body / Bak',
+            'unit_type' => 'Dump Truck',
         ]);
         $this->assertDatabaseHas('components', [
             'part_number' => 'HPK-AJAX-02',
             'source' => 'master',
             'category' => 'subframe',
             'sub_assembly_type' => 'Subframe',
+            'unit_type' => 'Trailer / Flatbed',
         ]);
     }
 
     public function test_stage_1_strict_validation_all_required_except_notes_and_ui_removes_batch_info_section(): void
     {
-        // 1. Verifikasi UI aktual: Seksi "1. Informasi Batch Pengajuan" & input title sudah dihapus, dropdown dinamis tampil
+        // 1. Verifikasi UI aktual: Seksi "1. Informasi Batch Pengajuan" sudah dihapus, dropdown dinamis & Split-View Radar tampil, dan hanya ada 1 tombol addCreateRow()
         $indexRes = $this->actingAs($this->admin)->get(route('component-generators.index'));
         $indexRes->assertStatus(200)
             ->assertDontSee('1. Informasi Batch Pengajuan')
             ->assertDontSee('name="title"', false)
-            ->assertSee('Kategori Komponen')
+            ->assertDontSee('Tambah Baris Lain')
             ->assertSee('Tipe Sub Assembly')
+            ->assertSee('Untuk Unit')
+            ->assertSee('Dump Truck')
+            ->assertSee('Radar Cek Database Gudang')
             ->assertSee('Hidrolik &amp; Hoist', false)
             ->assertSee('checkSimilarUrl', false)
             ->assertSee('check-similar', false);
+
+        $createModalBlade = (string) file_get_contents(resource_path('views/component_generators/partials/_create_modal.blade.php'));
+        $this->assertSame(1, substr_count($createModalBlade, '@click="addCreateRow()"'), 'Tombol tambah baris duplikat harus dihapus sehingga hanya tersisa 1 tombol di sticky footer.');
 
         // 2. Uji setiap kolom wajib: jika 1 saja kosong, backend menolak 422
         $requiredFields = [
             'requested_name',
             'category',
             'sub_assembly_type',
+            'unit_type',
             'material_type',
             'length_mm',
             'width_or_diameter_mm',
@@ -1189,6 +1229,7 @@ class ComponentGeneratorWorkflowTest extends TestCase
                 'requested_name' => 'Komponen Uji Validasi',
                 'category' => 'subframe',
                 'sub_assembly_type' => 'Main Frame',
+                'unit_type' => 'Dump Truck',
                 'material_type' => 'Plat Baja SS400',
                 'length_mm' => '500',
                 'width_or_diameter_mm' => '100',
@@ -1209,6 +1250,7 @@ class ComponentGeneratorWorkflowTest extends TestCase
                 'requested_name' => 'Bracket Tunggal Wajib Lengkap',
                 'category' => 'pto',
                 'sub_assembly_type' => 'Hidrolik & Hoist',
+                'unit_type' => 'Umum / Universal',
                 'material_type' => 'Plat Baja SS400',
                 'length_mm' => '250',
                 'width_or_diameter_mm' => '120',
@@ -1224,6 +1266,7 @@ class ComponentGeneratorWorkflowTest extends TestCase
         $this->assertNull($singleBatch->items->first()->requester_notes);
         $this->assertSame('pto', $singleBatch->items->first()->category);
         $this->assertSame('Hidrolik & Hoist', $singleBatch->items->first()->sub_assembly_type);
+        $this->assertSame('Umum / Universal', $singleBatch->items->first()->unit_type);
     }
 
     public function test_check_similar_detects_name_and_combined_pxlxt_dimensions_pending_batches_and_isolates_wr_adhoc(): void
@@ -1492,5 +1535,209 @@ class ComponentGeneratorWorkflowTest extends TestCase
 
         $this->assertStringContainsString('Sub Assembly: Hidrolik &amp; Hoist', $html);
         $this->assertStringContainsString('Tipe Sub Assembly', $html);
+    }
+
+    public function test_check_similar_detects_partial_2_of_3_dims_near_tolerance_and_material_with_anti_noise_guard(): void
+    {
+        Component::create([
+            'part_number' => 'HPK-SS400-600',
+            'name' => 'Bracket Dudukan Silinder',
+            'category' => 'subframe',
+            'sub_assembly_type' => 'Hidrolik & Hoist',
+            'unit_type' => 'Dump Truck',
+            'uom' => 'Pcs',
+            'length_mm' => '600',
+            'width_or_diameter_mm' => '150',
+            'thickness_or_height_mm' => '10',
+            'specification' => 'Bahan: Plat Baja SS400 | Unit: Dump Truck',
+            'source' => 'master',
+            'is_active' => true,
+        ]);
+
+        // 1. Anti-noise guard: bahan saja tanpa nama & tanpa minimal 2 dimensi TIDAK boleh memunculkan spam
+        $materialOnlyRes = $this->actingAs($this->admin)->getJson(route('component-generators.check-similar', [
+            'material_type' => 'Plat Baja SS400',
+        ]))->assertStatus(200);
+        $this->assertSame([], $materialOnlyRes->json('master_matches'));
+
+        // 2. Partial 2/3 dimensi (baru isi P & L tanpa T) + Bahan cocok -> langsung terdeteksi!
+        $partialRes = $this->actingAs($this->admin)->getJson(route('component-generators.check-similar', [
+            'material_type' => 'Plat Baja SS400',
+            'length_mm' => '600',
+            'width_or_diameter_mm' => '150',
+        ]))->assertStatus(200);
+        $partialMatch = collect($partialRes->json('master_matches'))->firstWhere('part_number', 'HPK-SS400-600');
+        $this->assertNotNull($partialMatch);
+        $this->assertSame('partial', $partialMatch['dimension_level']);
+        $this->assertTrue($partialMatch['material_matched']);
+        $this->assertContains('Dimensi 2/3 Sama', $partialMatch['match_reasons']);
+        $this->assertContains('Bahan Cocok', $partialMatch['match_reasons']);
+
+        // 3. Dimensi mendekati dalam toleransi +-10% (610 x 150 x 10.5 vs 600 x 150 x 10)
+        $nearRes = $this->actingAs($this->admin)->getJson(route('component-generators.check-similar', [
+            'length_mm' => '610',
+            'width_or_diameter_mm' => '150',
+            'thickness_or_height_mm' => '10.5',
+            'material_type' => 'Plat Baja SS400',
+        ]))->assertStatus(200);
+        $nearMatch = collect($nearRes->json('master_matches'))->firstWhere('part_number', 'HPK-SS400-600');
+        $this->assertNotNull($nearMatch);
+        $this->assertSame('near', $nearMatch['dimension_level']);
+        $this->assertTrue($nearMatch['material_matched']);
+        $this->assertContains('Dimensi Mendekati (±10%)', $nearMatch['match_reasons']);
+    }
+
+    public function test_admin_generator_settings_categories_and_unit_types_tabs_crud_and_sync(): void
+    {
+        // 1. TAB KATEGORI KOMPONEN (Single Source of Truth -> component_categories)
+        $this->actingAs($this->admin)
+            ->post(route('admin.generator-settings.categories.store'), [
+                'name' => 'Elektronik Sensor',
+                'description' => 'Sensor dan modul kendali karoseri',
+                'order' => 15,
+            ])
+            ->assertRedirect(route('admin.generator-settings.index', ['tab' => 'category']))
+            ->assertSessionHas('success');
+
+        $cat = ComponentCategory::where('name', 'Elektronik Sensor')->firstOrFail();
+        $this->assertSame('elektronik_sensor', $cat->code);
+
+        // Edit nama -> code tetap stabil
+        $this->actingAs($this->admin)
+            ->put(route('admin.generator-settings.categories.update', $cat), [
+                'name' => 'Sensor & Elektrikal',
+                'description' => 'Sensor karoseri & panel listrik',
+                'order' => 16,
+                'is_active' => 1,
+            ])
+            ->assertRedirect(route('admin.generator-settings.index', ['tab' => 'category']))
+            ->assertSessionHas('success');
+
+        $cat->refresh();
+        $this->assertSame('Sensor & Elektrikal', $cat->name);
+        $this->assertSame('elektronik_sensor', $cat->code);
+
+        // Toggle nonaktif & hapus aman saat belum dipakai
+        $this->actingAs($this->admin)
+            ->post(route('admin.generator-settings.categories.toggle', $cat))
+            ->assertRedirect(route('admin.generator-settings.index', ['tab' => 'category']));
+        $this->assertFalse((bool) $cat->fresh()->is_active);
+
+        $this->actingAs($this->admin)
+            ->delete(route('admin.generator-settings.categories.destroy', $cat))
+            ->assertRedirect(route('admin.generator-settings.index', ['tab' => 'category']))
+            ->assertSessionHas('success');
+
+        // Kategori yang sudah dipakai di Master tidak boleh dihapus
+        $usedCat = ComponentCategory::where('code', 'subframe')->firstOrFail();
+        Component::create([
+            'part_number' => 'CAT-LOCK-01',
+            'name' => 'Part Pengunci Kategori',
+            'category' => 'subframe',
+            'component_category_id' => $usedCat->id,
+            'uom' => 'Pcs',
+            'source' => 'master',
+            'is_active' => true,
+        ]);
+        $this->actingAs($this->admin)
+            ->delete(route('admin.generator-settings.categories.destroy', $usedCat))
+            ->assertRedirect(route('admin.generator-settings.index', ['tab' => 'category']))
+            ->assertSessionHas('error');
+
+        // 2. TAB TIPE UNIT ("Untuk Unit" -> generator_unit_types)
+        $this->actingAs($this->admin)
+            ->post(route('admin.generator-settings.unit-types.store'), [
+                'name' => 'Mixer Beton',
+                'description' => 'Unit karoseri molen/mixer beton',
+                'sort_order' => 45,
+            ])
+            ->assertRedirect(route('admin.generator-settings.index', ['tab' => 'unit']))
+            ->assertSessionHas('success');
+
+        $unit = GeneratorUnitType::where('name', 'Mixer Beton')->firstOrFail();
+        $this->assertSame('mixer_beton', $unit->code);
+
+        // Langsung muncul di dropdown Generator Komponen
+        $this->actingAs($this->admin)
+            ->get(route('component-generators.index'))
+            ->assertSee('Mixer Beton');
+
+        // Uji sinkronisasi rename pada pengajuan aktif & proteksi hapus
+        $batch = ComponentGeneratorBatch::create([
+            'batch_number' => 'CG-' . date('Ym') . '-960',
+            'title' => 'Uji Sync Unit Type',
+            'status' => 'submitted',
+            'requested_by' => $this->admin->id,
+        ]);
+        $pendingUnitItem = ComponentGeneratorItem::create([
+            'batch_id' => $batch->id,
+            'requested_name' => 'Corong Mixer Aktif',
+            'category' => 'assy',
+            'sub_assembly_type' => 'Dump Body / Bak',
+            'unit_type' => 'Mixer Beton',
+            'material_type' => 'Plat Baja SS400',
+            'generated_code' => 'GEN-' . date('Ym') . '-961',
+            'item_status' => 'pending_engineering',
+        ]);
+
+        $this->actingAs($this->admin)
+            ->put(route('admin.generator-settings.unit-types.update', $unit), [
+                'name' => 'Truck Mixer',
+                'description' => 'Unit karoseri truck mixer',
+                'sort_order' => 46,
+                'is_active' => 1,
+            ])
+            ->assertRedirect(route('admin.generator-settings.index', ['tab' => 'unit']))
+            ->assertSessionHas('success');
+
+        $this->assertSame('Truck Mixer', $unit->fresh()->name);
+        $this->assertSame('Truck Mixer', $pendingUnitItem->fresh()->unit_type);
+
+        // Ditolak hapus karena dipakai pendingUnitItem
+        $this->actingAs($this->admin)
+            ->delete(route('admin.generator-settings.unit-types.destroy', $unit))
+            ->assertRedirect(route('admin.generator-settings.index', ['tab' => 'unit']))
+            ->assertSessionHas('error');
+
+        // Hapus opsi unit yang belum dipakai -> sukses
+        $unusedUnit = GeneratorUnitType::create([
+            'code' => 'unit_uji_hapus',
+            'name' => 'Unit Uji Hapus',
+            'sort_order' => 99,
+            'is_active' => true,
+        ]);
+        $this->actingAs($this->admin)
+            ->delete(route('admin.generator-settings.unit-types.destroy', $unusedUnit))
+            ->assertRedirect(route('admin.generator-settings.index', ['tab' => 'unit']))
+            ->assertSessionHas('success');
+        $this->assertDatabaseMissing('generator_unit_types', ['id' => $unusedUnit->id]);
+    }
+
+    public function test_master_component_show_view_displays_unit_type_when_present(): void
+    {
+        $component = Component::create([
+            'part_number' => 'HPK-UNIT-SHOW-01',
+            'name' => 'Bracket Unit Show Test',
+            'category' => 'subframe',
+            'sub_assembly_type' => 'Hidrolik & Hoist',
+            'unit_type' => 'Dump Truck',
+            'uom' => 'Pcs',
+            'source' => 'master',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($this->admin);
+        $html = view('master_components.show', [
+            'componentItem' => $component,
+            'component' => $component,
+            'recentTransactions' => collect(),
+            'allTransactionsCount' => 0,
+            'transactionLimit' => '10',
+            'rackHistory' => collect(),
+            'activeEcrs' => collect(),
+        ])->render();
+
+        $this->assertStringContainsString('Unit: Dump Truck', $html);
+        $this->assertStringContainsString('Untuk Unit', $html);
     }
 }

@@ -790,22 +790,27 @@ Menggantikan Peta Gudang 2D (`/warehouse-map` yang telah dihapus permanen), peng
 
 ---
 
-## 32. SOP Penyempurnaan Generator Komponen, Master Tipe Sub Assembly & Deteksi Duplikat Real-Time (`P×L×T`)
+## 32. SOP Penyempurnaan Generator Komponen, Pengaturan 3-Tab Admin Panel, Kolom "Untuk Unit", & Live Radar Kemiripan (`Nama`, `Dimensi`, `Bahan`)
 
-1. **Penghapusan Seksi `1. Informasi Batch Pengajuan` & Auto-Title Batch:**
-   - Form pop-up pengajuan Tahap 1 (`/generator-komponen`) langsung menampilkan **Daftar Komponen yang Diajukan** tanpa keharusan mengisi judul batch ataupun catatan umum secara manual.
-   - Backend membangkitkan judul batch (`title`) secara otomatis dari nama komponen yang diajukan (misal `"Bracket Silinder"` atau `"Bracket Silinder (+2 komponen lainnya)"`) sehingga kompatibilitas tabel, timeline 4 tahap, dan data histori tetap 100% terjaga.
+1. **Penghapusan Seksi Manual, Auto-Title Batch, & Pembersihan Tombol Ganda:**
+   - Form pop-up pengajuan Tahap 1 (`/generator-komponen`) langsung menampilkan **Daftar Komponen yang Diajukan** tanpa keharusan mengisi judul batch ataupun catatan umum secara manual; backend otomatis membangkitkan judul batch dari nama komponen yang diajukan.
+   - Tombol tambah baris duplikat di header atas telah dihapus sehingga hanya tersisa **1 tombol `+ Tambah Komponen`** di **Sticky Footer kiri bawah** dengan *auto-scroll* halus ke kartu komponen baru.
 2. **Aturan Kelengkapan Wajib Tahap 1 (Semua Wajib Kecuali Catatan Pengaju):**
-   - Setiap baris komponen pada Tahap 1 wajib mengisi: **Nama Komponen**, **Kategori Komponen** (dropdown dinamis dari Master `component_categories` aktif), **Tipe Sub Assembly** (dropdown dinamis dari Master `sub_assembly_types` aktif), **Jenis Bahan**, **Panjang (mm)**, **Diameter / Lebar (mm)**, **Tebal / Tinggi (mm)**, serta melampirkan **Foto / Sketsa / PDF Awal**.
+   - Setiap baris komponen pada Tahap 1 wajib mengisi: **Nama Komponen**, **Jenis Bahan**, **Kategori Komponen** (dinamis dari `component_categories` aktif), **Tipe Sub Assembly** (dinamis dari `sub_assembly_types` aktif), **Untuk Unit** (`unit_type`, dinamis dari `generator_unit_types` aktif termasuk `Umum / Universal`), **Panjang (mm)**, **Diameter / Lebar (mm)**, **Tebal / Tinggi (mm)**, serta melampirkan **Foto / Sketsa / PDF Awal**.
    - Hanya kolom **Catatan Pengaju** yang bersifat opsional.
-   - Data `Kategori Komponen` dan `Tipe Sub Assembly` otomatis diteruskan lintas Tahap 2 (Verifikasi Engineering), Tahap 3 (Approval Kepala Engineering), otomatis ter-prefill di Tahap 4 (Finalisasi Gudang), dan tersimpan ke tabel `components` (`category`, `component_category_id`, `sub_assembly_type`) hingga tampil di halaman detail **Master Komponen**.
-3. **Pengaturan Generator Komponen di Admin Panel (`/admin/generator-komponen`):**
-   - Administrator dan Supervisor (`role:admin_gudang|supervisor`) dapat mengelola daftar dropdown **Tipe Sub Assembly** secara mandiri (Tambah opsi baru, Edit nama/keterangan/urutan yang menyinkronkan pengajuan aktif tanpa merusak histori Master, Toggle Aktif/Nonaktif 1-klik, dan Hapus Aman yang menolak penghapusan jika opsi sudah pernah dipakai).
-4. **Deteksi Otomatis Kemiripan Real-Time Nama + Dimensi Gabungan (`P×L×T`) (*Soft Warning*):**
-   - Saat petugas mengetik **Nama Komponen** atau mengisi 3 dimensi **`P`**, **`L/D`**, **`T`** pada form Tahap 1, sistem secara otomatis memanggil endpoint `GET /generator-komponen/check-similar` (debounce 400ms + `AbortController` per baris) yang membandingkan:
-     - **Master Komponen Resmi (`Component::masterCatalog()`):** 100% mengisolasi komponen non-master `wr_adhoc` (Guardrail #7), menormalkan format dimensi (`600` = `600.0` = `600mm`, `⌀ 32` = `32`, termasuk pertukaran P/L), dan mengelompokkan hasil berdasarkan prioritas (*Nama & Dimensi P×L×T Sama*, *Dimensi P×L×T Sama*, *Nama Mirip*).
+   - Data `Kategori Komponen`, `Tipe Sub Assembly`, dan `Untuk Unit` otomatis diteruskan lintas Tahap 2 (Verifikasi Engineering), Tahap 3 (Approval Kepala Engineering), otomatis ter-prefill di Tahap 4 (Finalisasi Gudang), dan tersimpan ke tabel `components` (`category`, `component_category_id`, `sub_assembly_type`, `unit_type`) hingga tampil di halaman detail **Master Komponen**.
+3. **Pengaturan Generator Komponen 3-Tab di Admin Panel (`/admin/generator-komponen`):**
+   - Administrator dan Supervisor (`role:admin_gudang|supervisor`) mengelola seluruh master dropdown Generator Komponen dalam **1 halaman ber-tab** dengan 3 kartu KPI interaktif:
+     - **Tab 1 — Tipe Sub Assembly** (`sub_assembly_types`)
+     - **Tab 2 — Kategori Komponen** (langsung ke tabel resmi `component_categories` sebagai *Single Source of Truth* dengan penjagaan stabilitas `code`)
+     - **Tab 3 — Tipe Unit (`Untuk Unit`)** (`generator_unit_types`, dilengkapi 6 opsi awal standar karoseri HPK)
+   - Ketiganya mendukung Tambah, Edit Modal (dengan sinkronisasi pengajuan aktif untuk Sub Assembly & Tipe Unit), Toggle Aktif/Nonaktif 1-klik, dan Hapus Aman berbasis `<x-confirm-modal>` yang menolak penghapusan permanen jika opsi sudah dipakai.
+4. **Live Radar Kemiripan Real-Time (`Nama`, `Dimensi Sama/Mirip`, & `Bahan`) — Split-View 2 Kolom (*Soft Warning*):**
+   - Antarmuka pop-up Tahap 1 menggunakan **Split-View 2 Kolom di Desktop** (Form 58% di kiri yang stabil tanpa loncat-loncat + Panel **Radar Cek Database Gudang** 42% sticky di kanan yang mengikuti baris aktif, serta panel *collapsible* di layar mobile).
+   - Saat petugas mengetik **Nama Komponen**, memilih/mengetik **Jenis Bahan**, atau mengisi **minimal 2 dimensi (`P`/`L`/`T`)**, sistem memanggil `GET /generator-komponen/check-similar` (debounce 350ms + `AbortController`) serta melakukan deteksi **duplikat antar-baris form** secara instan (0ms client-side):
+     - **Master Komponen Resmi (`Component::masterCatalog()`):** 100% mengisolasi komponen non-master `wr_adhoc` (Guardrail #7), menormalkan format dimensi (`600` = `600.0` = `600mm`, `⌀ 32` = `32`, pertukaran `P↔L`), dan mendeteksi secara bertingkat: **Dimensi 3/3 Sama Persis**, **Dimensi Mendekati (toleransi ±10%)**, **Dimensi 2/3 Sama**, **Nama Sama/Mirip/Typo**, serta **Bahan Cocok** (pencocokan grade/profil bahan dengan *anti-noise guard* sehingga pilihan bahan saja tanpa nama/dimensi tidak menimbulkan spam).
      - **Pengajuan Aktif di Batch Generator Lain:** Mencegah pengajuan ganda lintas staf gudang sebelum Engineering selesai memverifikasi.
-   - Panel *Soft Warning* menampilkan Kode Part, Nama, Dimensi gabungan `P × L × T`, Kategori, Lokasi Rak, Stok Fisik, dan thumbnail foto yang dapat diklik untuk diperbesar (*lightbox*) tanpa memblokir pengiriman apabila komponen secara fisik memang berbeda.
+   - Panel Radar menampilkan status dinamis (*Aman / Mirip Sebagian / Potensi Duplikat Tinggi*), filter cepat (*Semua / Dimensi / Nama*), chip alasan kecocokan, Kode Part, Nama, Dimensi `P×L×T`, Spesifikasi/Bahan, Kategori, Unit, Lokasi Rak, Stok Fisik, dan thumbnail foto klik-zoom (*lightbox*) tanpa memblokir pengiriman apabila komponen secara fisik memang berbeda.
 
 ---
 

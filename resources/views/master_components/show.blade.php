@@ -32,6 +32,9 @@
                         @if (!empty($componentItem->sub_assembly_type))
                             <span class="text-xs px-2 py-0.5 rounded font-semibold bg-violet-100 text-violet-800 border border-violet-200">Sub Assembly: {{ $componentItem->sub_assembly_type }}</span>
                         @endif
+                        @if (!empty($componentItem->unit_type))
+                            <span class="text-xs px-2 py-0.5 rounded font-semibold bg-sky-100 text-sky-800 border border-sky-200">Unit: {{ $componentItem->unit_type }}</span>
+                        @endif
                     </div>
                     <h2 class="font-bold text-xl text-slate-900 leading-tight mt-1">
                         {{ $componentItem->name }}
@@ -325,12 +328,24 @@
                                 {{ $componentItem->minimum_stock > 0 ? $componentItem->minimum_stock . ' ' . $componentItem->uom : 'Tidak dibatasi' }}
                             </span>
                         </div>
-                        @if (!empty($componentItem->sub_assembly_type))
-                        <div class="col-span-2 sm:col-span-4 pt-2 border-t border-slate-100">
-                            <span class="text-slate-400 text-[11px] block uppercase font-semibold">Tipe Sub Assembly</span>
-                            <span class="inline-flex items-center px-2.5 py-0.5 rounded-lg text-xs font-bold bg-violet-50 text-violet-800 border border-violet-200 mt-1">
-                                {{ $componentItem->sub_assembly_type }}
-                            </span>
+                        @if (!empty($componentItem->sub_assembly_type) || !empty($componentItem->unit_type))
+                        <div class="col-span-2 sm:col-span-4 pt-2 border-t border-slate-100 flex flex-wrap items-center gap-4">
+                            @if (!empty($componentItem->sub_assembly_type))
+                                <div>
+                                    <span class="text-slate-400 text-[11px] block uppercase font-semibold">Tipe Sub Assembly</span>
+                                    <span class="inline-flex items-center px-2.5 py-0.5 rounded-lg text-xs font-bold bg-violet-50 text-violet-800 border border-violet-200 mt-1">
+                                        {{ $componentItem->sub_assembly_type }}
+                                    </span>
+                                </div>
+                            @endif
+                            @if (!empty($componentItem->unit_type))
+                                <div>
+                                    <span class="text-slate-400 text-[11px] block uppercase font-semibold">Untuk Unit</span>
+                                    <span class="inline-flex items-center px-2.5 py-0.5 rounded-lg text-xs font-bold bg-sky-50 text-sky-800 border border-sky-200 mt-1">
+                                        {{ $componentItem->unit_type }}
+                                    </span>
+                                </div>
+                            @endif
                         </div>
                         @endif
                     </div>

@@ -466,6 +466,7 @@
                 requested_name: '',
                 category: '',
                 sub_assembly_type: '',
+                unit_type: '',
                 material_type: '',
                 materialOpen: false,
                 materialHighlightIdx: 0,
@@ -474,9 +475,13 @@
                 thickness_or_height_mm: '',
                 requester_notes: '',
                 similarLoading: false,
+                similarChecked: false,
                 similarMaster: [],
                 similarPending: [],
+                mobileRadarOpen: true,
             });
+
+            const initialRow = makeEmptyRow();
 
             return {
                 summary: Object.assign({
@@ -492,9 +497,11 @@
                 materialSuggestions: Array.isArray(config.materialSuggestions) ? config.materialSuggestions : [],
                 canCreate: !!config.canCreate,
 
-                // Create modal state
+                // Create modal state (Split-View Live Radar)
                 createModalOpen: false,
-                createRows: [makeEmptyRow()],
+                createRows: [initialRow],
+                activeRowKey: initialRow._key,
+                radarFilter: 'all',
                 createErrors: [],
                 similarTimers: {},
                 similarControllers: {},
@@ -585,9 +592,29 @@
                 },
 
                 // --- CREATE MODAL ---
+                get activeRow() {
+                    return this.createRows.find((r) => r._key === this.activeRowKey) || this.createRows[0] || null;
+                },
+
+                get activeRowIndex() {
+                    const row = this.activeRow;
+                    if (!row) return 0;
+                    const idx = this.createRows.findIndex((r) => r._key === row._key);
+                    return idx >= 0 ? idx : 0;
+                },
+
+                setActiveRow(row) {
+                    if (row && row._key) {
+                        this.activeRowKey = row._key;
+                    }
+                },
+
                 openCreateModal() {
                     if (!this.canCreate) return;
                     this.createErrors = [];
+                    if (this.createRows.length > 0 && !this.createRows.some((r) => r._key === this.activeRowKey)) {
+                        this.activeRowKey = this.createRows[0]._key;
+                    }
                     this.createModalOpen = true;
                 },
 
@@ -600,7 +627,16 @@
                         this.showToast('Maksimal 50 komponen dalam 1 batch pengajuan.', 'error');
                         return;
                     }
-                    this.createRows.push(makeEmptyRow());
+                    const newRow = makeEmptyRow();
+                    this.createRows.push(newRow);
+                    this.activeRowKey = newRow._key;
+                    this.radarFilter = 'all';
+                    this.$nextTick(() => {
+                        const scrollEl = this.$refs.createFormScroll;
+                        if (scrollEl) {
+                            scrollEl.scrollTo({ top: scrollEl.scrollHeight, behavior: 'smooth' });
+                        }
+                    });
                 },
 
                 filteredMaterialSuggestions(query) {
@@ -613,6 +649,8 @@
                     if (!row) return;
                     row.material_type = value;
                     row.materialOpen = false;
+                    this.setActiveRow(row);
+                    this.scheduleSimilarityCheck(row);
                 },
 
                 moveMaterialHighlight(row, delta) {
@@ -642,7 +680,100 @@
                             this.clearRowSimilarityState(removed._key);
                         }
                         this.createRows.splice(idx, 1);
+                        if (removed && removed._key === this.activeRowKey) {
+                            const nextRow = this.createRows[Math.max(0, idx - 1)] || this.createRows[0];
+                            this.activeRowKey = nextRow ? nextRow._key : null;
+                        }
                     }
+                },
+
+                normalizeDimClient(raw) {
+                    let s = String(raw || '').trim().toLowerCase();
+                    if (!s || s === '-') return '';
+                    s = s.replace(/^(?:p|l\/d|l|d|t|dia|phi)\s*[:=]?\s*/i, '');
+                    s = s.replace(/[⌀øØφ]/g, '').replace(/\s*mm\b/g, '').trim();
+                    const numStr = s.replace(/\s+/g, '').replace(',', '.');
+                    if (numStr !== '' && !Number.isNaN(Number(numStr))) {
+                        const n = Number(numStr);
+                        return Math.abs(n) < 0.00001 ? '' : String(Number(n.toFixed(4)));
+                    }
+                    return s;
+                },
+
+                getInFormDuplicates(row) {
+                    if (!row || this.createRows.length <= 1) return [];
+                    const nameA = String(row.requested_name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+                    const pA = this.normalizeDimClient(row.length_mm);
+                    const lA = this.normalizeDimClient(row.width_or_diameter_mm);
+                    const tA = this.normalizeDimClient(row.thickness_or_height_mm);
+                    const filledA = [pA, lA, tA].filter(Boolean).length;
+
+                    if (nameA.length < 2 && filledA < 2) return [];
+
+                    const hits = [];
+                    this.createRows.forEach((other, oIdx) => {
+                        if (!other || other._key === row._key) return;
+                        const nameB = String(other.requested_name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+                        const pB = this.normalizeDimClient(other.length_mm);
+                        const lB = this.normalizeDimClient(other.width_or_diameter_mm);
+                        const tB = this.normalizeDimClient(other.thickness_or_height_mm);
+
+                        const sameName = nameA.length >= 3 && nameB.length >= 3 && (nameA === nameB || nameA.includes(nameB) || nameB.includes(nameA));
+                        const directDims = (pA && pA === pB ? 1 : 0) + (lA && lA === lB ? 1 : 0) + (tA && tA === tB ? 1 : 0);
+                        const swapDims = (pA && pA === lB ? 1 : 0) + (lA && lA === pB ? 1 : 0) + (tA && tA === tB ? 1 : 0);
+                        const bestDims = Math.max(directDims, swapDims);
+
+                        if (sameName || bestDims >= 2) {
+                            const reasons = [];
+                            if (sameName) reasons.push(nameA === nameB ? 'Nama Sama' : 'Nama Mirip');
+                            if (bestDims >= 3) reasons.push('Dimensi P×L×T Sama');
+                            else if (bestDims === 2) reasons.push('Dimensi 2/3 Sama');
+                            hits.push({
+                                rowNumber: oIdx + 1,
+                                rowKey: other._key,
+                                name: other.requested_name || '(Belum diisi)',
+                                dims: [other.length_mm, other.width_or_diameter_mm, other.thickness_or_height_mm].filter((v) => String(v || '').trim() !== '').join(' × ') || '-',
+                                reasons,
+                            });
+                        }
+                    });
+                    return hits;
+                },
+
+                getFilteredRadarMaster(row) {
+                    if (!row || !Array.isArray(row.similarMaster)) return [];
+                    if (this.radarFilter === 'dimension') {
+                        return row.similarMaster.filter((m) => m.dimension_level && m.dimension_level !== 'none');
+                    }
+                    if (this.radarFilter === 'name') {
+                        return row.similarMaster.filter((m) => !!m.name_matched);
+                    }
+                    return row.similarMaster;
+                },
+
+                getRowRadarStatus(row) {
+                    if (!row) return { level: 'idle', count: 0, label: 'Siap Cek' };
+                    if (row.similarLoading) return { level: 'loading', count: 0, label: 'Memeriksa...' };
+                    const masterList = Array.isArray(row.similarMaster) ? row.similarMaster : [];
+                    const pendingList = Array.isArray(row.similarPending) ? row.similarPending : [];
+                    const inFormList = this.getInFormDuplicates(row);
+                    const total = masterList.length + pendingList.length + inFormList.length;
+
+                    if (total === 0) {
+                        return row.similarChecked
+                            ? { level: 'safe', count: 0, label: 'Aman' }
+                            : { level: 'idle', count: 0, label: 'Siap Cek' };
+                    }
+
+                    const hasHigh = masterList.some((m) => m.severity === 'high')
+                        || pendingList.some((p) => p.severity === 'high')
+                        || inFormList.length > 0;
+
+                    return {
+                        level: hasHigh ? 'high' : 'medium',
+                        count: total,
+                        label: hasHigh ? `${total} Sangat Mirip` : `${total} Mirip`,
+                    };
                 },
 
                 clearRowSimilarityState(rowKey) {
@@ -660,6 +791,7 @@
 
                 scheduleSimilarityCheck(row) {
                     if (!row || !row._key || !this.checkSimilarUrl) return;
+                    this.setActiveRow(row);
                     const key = row._key;
 
                     if (this.similarTimers[key]) {
@@ -671,12 +803,14 @@
                     const p = (row.length_mm || '').trim();
                     const l = (row.width_or_diameter_mm || '').trim();
                     const t = (row.thickness_or_height_mm || '').trim();
+                    const filledDimCount = (p !== '' ? 1 : 0) + (l !== '' ? 1 : 0) + (t !== '' ? 1 : 0);
                     const hasName = cleanName.length >= 2;
-                    const hasFullDim = p !== '' && l !== '' && t !== '';
+                    const hasEnoughDims = filledDimCount >= 2;
 
-                    if (!hasName && !hasFullDim) {
+                    if (!hasName && !hasEnoughDims) {
                         this.clearRowSimilarityState(key);
                         row.similarLoading = false;
+                        row.similarChecked = false;
                         row.similarMaster = [];
                         row.similarPending = [];
                         return;
@@ -684,7 +818,7 @@
 
                     this.similarTimers[key] = setTimeout(() => {
                         this.runSimilarityCheck(row);
-                    }, 400);
+                    }, 350);
                 },
 
                 async runSimilarityCheck(row) {
@@ -705,6 +839,9 @@
                         const params = new URLSearchParams();
                         if ((row.requested_name || '').trim() !== '') {
                             params.set('name', row.requested_name.trim());
+                        }
+                        if ((row.material_type || '').trim() !== '') {
+                            params.set('material_type', row.material_type.trim());
                         }
                         if ((row.length_mm || '').trim() !== '') {
                             params.set('length_mm', row.length_mm.trim());
@@ -733,6 +870,7 @@
 
                         row.similarMaster = Array.isArray(data.master_matches) ? data.master_matches : [];
                         row.similarPending = Array.isArray(data.pending_matches) ? data.pending_matches : [];
+                        row.similarChecked = true;
                     } catch (err) {
                         if (err && err.name === 'AbortError') return;
                     } finally {
@@ -746,7 +884,10 @@
                 resetCreateForm() {
                     Object.keys(this.similarTimers).forEach((k) => this.clearRowSimilarityState(k));
                     Object.keys(this.similarControllers).forEach((k) => this.clearRowSimilarityState(k));
-                    this.createRows = [makeEmptyRow()];
+                    const freshRow = makeEmptyRow();
+                    this.createRows = [freshRow];
+                    this.activeRowKey = freshRow._key;
+                    this.radarFilter = 'all';
                     this.createErrors = [];
                     this.compressedInputFiles = new WeakMap();
                     if (this.$refs.createBatchForm) {

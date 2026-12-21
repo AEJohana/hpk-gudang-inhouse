@@ -6,6 +6,7 @@ use App\Models\Component;
 use App\Models\ComponentCategory;
 use App\Models\ComponentGeneratorBatch;
 use App\Models\ComponentGeneratorItem;
+use App\Models\GeneratorUnitType;
 use App\Models\Location;
 use App\Models\SubAssemblyType;
 use App\Services\ActivityLogger;
@@ -50,7 +51,8 @@ class ComponentGeneratorController extends Controller
                                 ->orWhere('final_code', 'like', "%{$s}%")
                                 ->orWhere('material_type', 'like', "%{$s}%")
                                 ->orWhere('category', 'like', "%{$s}%")
-                                ->orWhere('sub_assembly_type', 'like', "%{$s}%");
+                                ->orWhere('sub_assembly_type', 'like', "%{$s}%")
+                                ->orWhere('unit_type', 'like', "%{$s}%");
                   });
             });
         }
@@ -60,6 +62,7 @@ class ComponentGeneratorController extends Controller
         $materialSuggestions = ComponentCodeGeneratorService::materialSuggestions();
         $categories = $this->loadActiveCategories();
         $subAssemblyTypes = $this->loadActiveSubAssemblyTypes();
+        $unitTypes = $this->loadActiveUnitTypes();
 
         return view('component_generators.index', compact(
             'batches',
@@ -67,7 +70,8 @@ class ComponentGeneratorController extends Controller
             'statusFilter',
             'materialSuggestions',
             'categories',
-            'subAssemblyTypes'
+            'subAssemblyTypes',
+            'unitTypes'
         ))
             ->fragmentIf($request->boolean('_live'), 'results');
     }
@@ -80,13 +84,14 @@ class ComponentGeneratorController extends Controller
     }
 
     /**
-     * Endpoint AJAX real-time Tahap 1 untuk memeriksa kemiripan Nama & Dimensi gabungan (P×L×T)
-     * terhadap Master Komponen resmi (masterCatalog) dan antrean batch Generator aktif lain.
+     * Endpoint AJAX real-time Tahap 1 untuk memeriksa kemiripan Nama, Dimensi (P×L×T sama & mirip),
+     * serta Jenis Bahan terhadap Master Komponen resmi (masterCatalog) dan antrean batch Generator aktif lain.
      */
     public function checkSimilar(Request $request)
     {
         $validated = $request->validate([
             'name' => 'nullable|string|max:255',
+            'material_type' => 'nullable|string|max:120',
             'length_mm' => 'nullable|string|max:100',
             'width_or_diameter_mm' => 'nullable|string|max:100',
             'thickness_or_height_mm' => 'nullable|string|max:100',
@@ -98,8 +103,10 @@ class ComponentGeneratorController extends Controller
             widthMm: $validated['width_or_diameter_mm'] ?? null,
             thicknessMm: $validated['thickness_or_height_mm'] ?? null,
             code: '',
-            limit: 6,
-            includePending: true
+            limit: 8,
+            includePending: true,
+            excludeBatchId: null,
+            materialType: $validated['material_type'] ?? null
         );
 
         return response()->json([
@@ -124,6 +131,7 @@ class ComponentGeneratorController extends Controller
             'items.*.requested_name' => 'required|string|max:255',
             'items.*.category' => 'required|string|max:100',
             'items.*.sub_assembly_type' => 'required|string|max:120',
+            'items.*.unit_type' => 'required|string|max:120',
             'items.*.material_type' => 'required|string|max:120',
             'items.*.length_mm' => 'required|string|max:100',
             'items.*.width_or_diameter_mm' => 'required|string|max:100',
@@ -135,6 +143,7 @@ class ComponentGeneratorController extends Controller
             'items.*.requested_name.required' => 'Nama komponen pada setiap baris wajib diisi.',
             'items.*.category.required' => 'Kategori komponen pada setiap baris wajib dipilih.',
             'items.*.sub_assembly_type.required' => 'Tipe Sub Assembly pada setiap baris wajib dipilih.',
+            'items.*.unit_type.required' => 'Tipe Unit (Untuk Unit) pada setiap baris wajib dipilih.',
             'items.*.material_type.required' => 'Jenis bahan pada setiap baris wajib diisi.',
             'items.*.length_mm.required' => 'Dimensi Panjang (mm) pada setiap baris wajib diisi.',
             'items.*.width_or_diameter_mm.required' => 'Dimensi Diameter / Lebar (mm) pada setiap baris wajib diisi.',
@@ -176,6 +185,7 @@ class ComponentGeneratorController extends Controller
                                 'requested_name' => trim($itemData['requested_name']),
                                 'category' => trim($itemData['category']),
                                 'sub_assembly_type' => trim($itemData['sub_assembly_type']),
+                                'unit_type' => trim($itemData['unit_type']),
                                 'material_type' => trim($itemData['material_type']),
                                 'length_mm' => trim((string) $itemData['length_mm']),
                                 'width_or_diameter_mm' => trim((string) $itemData['width_or_diameter_mm']),
@@ -337,6 +347,7 @@ class ComponentGeneratorController extends Controller
             'final_name' => 'required|string|max:255',
             'category' => 'nullable|string|max:100',
             'sub_assembly_type' => 'nullable|string|max:120',
+            'unit_type' => 'nullable|string|max:120',
             'material_type' => 'required|string|max:120',
             'length_mm' => 'nullable|string|max:100',
             'width_or_diameter_mm' => 'nullable|string|max:100',
@@ -383,6 +394,7 @@ class ComponentGeneratorController extends Controller
                 'final_name' => trim($validated['final_name']),
                 'category' => !empty($validated['category']) ? trim((string) $validated['category']) : $item->category,
                 'sub_assembly_type' => !empty($validated['sub_assembly_type']) ? trim((string) $validated['sub_assembly_type']) : $item->sub_assembly_type,
+                'unit_type' => !empty($validated['unit_type']) ? trim((string) $validated['unit_type']) : $item->unit_type,
                 'material_type' => trim($validated['material_type']),
                 'length_mm' => !empty($validated['length_mm']) ? trim((string) $validated['length_mm']) : null,
                 'width_or_diameter_mm' => !empty($validated['width_or_diameter_mm']) ? trim((string) $validated['width_or_diameter_mm']) : null,
@@ -578,6 +590,7 @@ class ComponentGeneratorController extends Controller
         $validated = $request->validate([
             'category' => 'nullable|string|max:100',
             'sub_assembly_type' => 'nullable|string|max:120',
+            'unit_type' => 'nullable|string|max:120',
             'uom' => 'required|string|max:30',
             'minimum_stock' => 'nullable|integer|min:0',
             'default_location_id' => 'nullable|exists:locations,id',
@@ -613,16 +626,18 @@ class ComponentGeneratorController extends Controller
 
         $finalCategory = !empty($validated['category']) ? trim((string) $validated['category']) : ($item->category ?: null);
         $finalSubAssembly = !empty($validated['sub_assembly_type']) ? trim((string) $validated['sub_assembly_type']) : ($item->sub_assembly_type ?: null);
+        $finalUnitType = !empty($validated['unit_type']) ? trim((string) $validated['unit_type']) : ($item->unit_type ?: null);
         $resolvedCategoryId = $this->resolveCategoryId($finalCategory);
 
         $specParts = array_filter([
             'Bahan: ' . $item->material_type,
             $finalSubAssembly ? ('Sub Assembly: ' . $finalSubAssembly) : null,
+            $finalUnitType ? ('Unit: ' . $finalUnitType) : null,
             !empty($validated['warehouse_notes']) ? trim((string) $validated['warehouse_notes']) : null,
         ]);
 
         // 1. Transaksi DB terlebih dahulu (cepat, tanpa I/O NAS/Mirror) agar bebas orphan file saat rollback
-        $registeredComponent = DB::transaction(function () use ($batch, $item, $validated, $finalCode, $newLocationId, $shelfLevel, $slotNumber, $previousStagingPath, $specParts, $finalCategory, $finalSubAssembly, $resolvedCategoryId) {
+        $registeredComponent = DB::transaction(function () use ($batch, $item, $validated, $finalCode, $newLocationId, $shelfLevel, $slotNumber, $previousStagingPath, $specParts, $finalCategory, $finalSubAssembly, $finalUnitType, $resolvedCategoryId) {
             $componentPayload = [
                 'part_number' => $finalCode,
                 'name' => $item->effective_name,
@@ -644,6 +659,9 @@ class ComponentGeneratorController extends Controller
             if (Schema::hasColumn('components', 'sub_assembly_type')) {
                 $componentPayload['sub_assembly_type'] = $finalSubAssembly;
             }
+            if (Schema::hasColumn('components', 'unit_type')) {
+                $componentPayload['unit_type'] = $finalUnitType;
+            }
 
             $component = Component::create($componentPayload);
 
@@ -651,6 +669,7 @@ class ComponentGeneratorController extends Controller
                 'photo_path' => $previousStagingPath,
                 'category' => $finalCategory,
                 'sub_assembly_type' => $finalSubAssembly,
+                'unit_type' => $finalUnitType,
                 'uom' => trim($validated['uom']),
                 'minimum_stock' => (int) ($validated['minimum_stock'] ?? 0),
                 'default_location_id' => $newLocationId,
@@ -760,7 +779,8 @@ class ComponentGeneratorController extends Controller
                     5,
                     $item->length_mm,
                     $item->width_or_diameter_mm,
-                    $item->thickness_or_height_mm
+                    $item->thickness_or_height_mm,
+                    $item->material_type
                 );
             }
         }
@@ -768,6 +788,7 @@ class ComponentGeneratorController extends Controller
         $locations = collect();
         $categories = $this->loadActiveCategories();
         $subAssemblyTypes = $this->loadActiveSubAssemblyTypes();
+        $unitTypes = $this->loadActiveUnitTypes();
         $uoms = ['Pcs', 'Set', 'Batang (6m)', 'Lembar', 'Kg', 'Liter', 'Box', 'Meter'];
 
         if ($mode === 'finalize') {
@@ -798,6 +819,7 @@ class ComponentGeneratorController extends Controller
             'locations',
             'categories',
             'subAssemblyTypes',
+            'unitTypes',
             'uoms',
             'erpBulkCopyText',
             'availableAction',
@@ -852,6 +874,20 @@ class ComponentGeneratorController extends Controller
     {
         if (Schema::hasTable('sub_assembly_types')) {
             return SubAssemblyType::active()->pluck('name')->all();
+        }
+
+        return [];
+    }
+
+    /**
+     * Muat daftar Tipe Unit ("Untuk Unit") aktif yang dikelola dari Admin Panel -> Generator Komponen.
+     *
+     * @return array<int, string>
+     */
+    protected function loadActiveUnitTypes(): array
+    {
+        if (Schema::hasTable('generator_unit_types')) {
+            return GeneratorUnitType::active()->pluck('name')->all();
         }
 
         return [];
