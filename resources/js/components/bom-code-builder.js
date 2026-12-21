@@ -1,7 +1,7 @@
 /**
  * Configuration-Driven BoM ID Number Generator (15 Karakter — Standar PT Hydraxle Perkasa)
  * Digunakan bersama oleh:
- * 1) Admin Panel -> Pengaturan Generator Komponen (Tab 5: Simulator Live & Editor Struktur Segmen)
+ * 1) Admin Panel -> Pengaturan Generator Komponen (Tab 3: Simulator Live & Editor Struktur Segmen)
  * 2) Generator Komponen -> Tahap 2 Verifikasi Engineering (_modal_verify.blade.php)
  */
 
@@ -15,6 +15,30 @@ const SEGMENT_BADGE_COLORS = [
     'bg-amber-500 text-slate-950 border-amber-600',
     'bg-rose-600 text-white border-rose-700',
 ];
+
+function shortSegmentLabel(seg) {
+    if (!seg) return '';
+    const key = String(seg.key || '').toLowerCase();
+    const unit = seg.unit ? ` (${seg.unit})` : '';
+    const map = {
+        level: 'Level',
+        karoseri: 'Karoseri',
+        sub_assembly: 'Sub Assy',
+        body: 'Body',
+        material: 'Material',
+        hydraulic: 'Hidrolik',
+        extra_material: 'Mat. Tamb',
+        chassis: 'Chassis',
+        variant: 'Varian',
+        special_char: 'Spesial',
+        length: `P${unit}`,
+        width: `L${unit}`,
+        thickness: `T${unit}`,
+        fixed_zeros: 'Nol Tetap',
+        running: 'Run',
+    };
+    return map[key] || seg.label || seg.key || '';
+}
 
 function getCsrfToken() {
     const meta = document.querySelector('meta[name="csrf-token"]');
@@ -62,12 +86,19 @@ export function hpkBomCodeBuilder(options = {}) {
     const initialLevel = String(prefill.level_code || options.defaultLevel || 'C').toUpperCase();
     const initialSa = String(prefill.sub_assembly_code || options.defaultSubAssembly || '').toUpperCase();
 
+    const initialResult = prefill.initial_result && typeof prefill.initial_result === 'object' ? prefill.initial_result : null;
+    const stage1Keys = Array.isArray(prefill.stage1_prefilled_keys) ? prefill.stage1_prefilled_keys : [];
+    const stage1RawMm = prefill.stage1_raw_mm && typeof prefill.stage1_raw_mm === 'object' ? prefill.stage1_raw_mm : {};
+
     return {
         config: cfg,
         previewUrl: resolveSharedPreviewUrl(options.previewUrl),
         excludeItemId: options.excludeItemId || null,
         mode: options.mode || 'simulator', // 'simulator' | 'verify'
         prefill,
+        stage1PrefilledKeys: stage1Keys,
+        stage1RawMm,
+        showPrefilledEditor: false,
 
         levelCode: ['A', 'S', 'C'].includes(initialLevel) ? initialLevel : 'C',
         subAssemblyCode: initialSa,
@@ -76,10 +107,10 @@ export function hpkBomCodeBuilder(options = {}) {
 
         // Server validation & running number check state
         checkingServer: false,
-        serverResult: null,
+        serverResult: initialResult,
         serverError: '',
         serverFieldErrors: {},
-        runningInfo: null,
+        runningInfo: initialResult ? initialResult.running_info || null : null,
         appliedFeedback: '',
         checkDebounceTimer: null,
         checkAbortController: null,
@@ -93,6 +124,11 @@ export function hpkBomCodeBuilder(options = {}) {
                 }
             }
             this.syncStructureDefaults(false);
+
+            // Jika mode verify dan prefix 14 char sudah lengkap namun belum ada hasil dari backend, langsung cek otomatis
+            if (this.mode === 'verify' && !this.serverResult && this.isPrefix14Complete) {
+                this.checkServerPreview(true);
+            }
         },
 
         get levels() {
@@ -158,6 +194,78 @@ export function hpkBomCodeBuilder(options = {}) {
 
         get editableSegments() {
             return this.activeSegments.filter((seg) => seg.type !== 'fixed');
+        },
+
+        isStage1ProvidedSegment(seg) {
+            if (!seg || this.mode !== 'verify') return false;
+            if (seg.type === 'fixed' || seg.type === 'fixed_zero' || seg.type === 'running') return false;
+            return this.stage1PrefilledKeys.includes(seg.key);
+        },
+
+        /**
+         * Khusus mode verify: segmen yang BELUM tersedia di Langkah 1 (wajib dilengkapi Engineering)
+         * seperti Tipe Body, Hidrolik, Material Tambahan, Chassis, Varian, Karakter Spesial,
+         * atau segmen Langkah 1 yang tidak terpetakan otomatis (mis. bahan custom).
+         */
+        get engineeringRequiredSegments() {
+            if (this.mode !== 'verify') {
+                return this.editableSegments;
+            }
+            return this.editableSegments.filter((seg) => {
+                if (seg.type === 'fixed_zero' || seg.type === 'running') return false;
+                return !this.stage1PrefilledKeys.includes(seg.key);
+            });
+        },
+
+        /**
+         * Khusus mode verify: segmen yang sudah otomatis terisi dari Langkah 1 (ditampilkan ringkas sebagai chip hijau
+         * dan tetap dapat dibuka lewat tombol "Sesuaikan Segmen" jika Engineering ingin mengubah).
+         */
+        get stage1AutoSegments() {
+            if (this.mode !== 'verify') return [];
+            return this.editableSegments.filter((seg) => {
+                if (seg.type === 'fixed_zero' || seg.type === 'running') return false;
+                return this.stage1PrefilledKeys.includes(seg.key);
+            });
+        },
+
+        get fixedZeroSegments() {
+            return this.editableSegments.filter((seg) => seg.type === 'fixed_zero');
+        },
+
+        get runningSegment() {
+            return this.editableSegments.find((seg) => seg.type === 'running') || null;
+        },
+
+        getSegmentChipLabel(seg) {
+            if (!seg) return '';
+            const formatted = this.formatSegmentValue(seg);
+            if (!formatted.valid) return 'Belum diisi';
+            if (seg.type === 'master') {
+                const opts = this.getMasterOptions(seg);
+                const found = opts.find((o) => String(o.code).toUpperCase() === formatted.value);
+                return found ? `[${found.code}] ${found.name}` : formatted.value;
+            }
+            if (seg.type === 'number_padded') {
+                const rawMm = this.stage1RawMm[seg.key];
+                const unitStr = seg.unit ? ` ${seg.unit}` : '';
+                if (rawMm && seg.unit === 'cm') {
+                    return `${formatted.display}${unitStr} (${rawMm} mm)`;
+                }
+                return `${formatted.display}${unitStr}`;
+            }
+            return formatted.display;
+        },
+
+        getDimensionOriginHint(seg) {
+            if (!seg || seg.type !== 'number_padded') return '';
+            const rawMm = this.stage1RawMm[seg.key];
+            if (!rawMm) return '';
+            if (seg.unit === 'cm') {
+                const cur = this.values[seg.key];
+                return `Dari Langkah 1: ${rawMm} mm → ${cur !== '' && cur !== undefined ? cur : '0'} cm`;
+            }
+            return `Dari Langkah 1: ${rawMm} mm`;
         },
 
         selectLevel(code) {
@@ -290,8 +398,10 @@ export function hpkBomCodeBuilder(options = {}) {
             }
 
             this.resetServerStatus();
-            if (seg.type !== 'running') {
-                this.scheduleAutoCheck();
+            if (seg.type === 'running') {
+                this.scheduleAutoCheck(false);
+            } else {
+                this.scheduleAutoCheck(true);
             }
         },
 
@@ -333,11 +443,21 @@ export function hpkBomCodeBuilder(options = {}) {
         },
 
         get previewSegments() {
-            return this.activeSegments.map((seg, idx) => {
+            return this.activeSegments.map((seg) => {
                 const formatted = this.formatSegmentValue(seg);
+                let cellClass = 'bg-white text-slate-900';
+                if (!formatted.valid) {
+                    cellClass = 'bg-amber-50/90 text-amber-800';
+                } else if (seg.type === 'fixed_zero') {
+                    cellClass = 'bg-slate-50 text-slate-400';
+                } else if (seg.type === 'running') {
+                    cellClass = 'bg-indigo-50/60 text-indigo-800';
+                }
+
                 return {
                     key: seg.key,
                     label: seg.label,
+                    shortLabel: shortSegmentLabel(seg),
                     type: seg.type,
                     start: seg.start,
                     end: seg.end,
@@ -346,11 +466,13 @@ export function hpkBomCodeBuilder(options = {}) {
                     value: formatted.value,
                     display: formatted.display,
                     valid: formatted.valid,
-                    colorClass: formatted.valid
-                        ? SEGMENT_BADGE_COLORS[idx % SEGMENT_BADGE_COLORS.length]
-                        : 'bg-slate-100 text-slate-400 border-dashed border-slate-300',
+                    colorClass: cellClass,
                 };
             });
+        },
+
+        get missingSegmentCount() {
+            return this.previewSegments.filter((s) => !s.valid).length;
         },
 
         get assembledCode() {
@@ -385,15 +507,15 @@ export function hpkBomCodeBuilder(options = {}) {
             this.appliedFeedback = '';
         },
 
-        scheduleAutoCheck() {
+        scheduleAutoCheck(autoRunning = true) {
             clearTimeout(this.checkDebounceTimer);
             if (!this.previewUrl || !this.isPrefix14Complete) {
                 this.runningInfo = null;
                 return;
             }
             this.checkDebounceTimer = setTimeout(() => {
-                this.checkServerPreview(true);
-            }, 280);
+                this.checkServerPreview(autoRunning);
+            }, 250);
         },
 
         async checkServerPreview(autoRunning = false) {
@@ -460,6 +582,17 @@ export function hpkBomCodeBuilder(options = {}) {
                     if (autoRunning && result.values.running !== undefined) {
                         this.values.running = String(result.values.running);
                     }
+                }
+
+                // Auto-sync real-time ke Kode Komponen Final di Tahap 2 Verifikasi Engineering
+                if (this.mode === 'verify' && result && result.code) {
+                    this.$dispatch('bom-code-synced', {
+                        code: result.code,
+                        levelCode: result.level_code,
+                        subAssemblyCode: result.sub_assembly_code || '',
+                        segmentsPayloadJson: JSON.stringify(result.values || {}),
+                        structureName: result.structure_name || '',
+                    });
                 }
 
                 return result;

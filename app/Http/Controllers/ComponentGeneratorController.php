@@ -865,12 +865,18 @@ class ComponentGeneratorController extends Controller
         }
 
         $erpBulkCopyText = $batch->items
-            ->map(fn (ComponentGeneratorItem $i) => implode("\t", [
-                $i->effective_code,
-                $i->effective_name,
-                $i->material_type,
-                $i->dimensions_summary,
-            ]))
+            ->map(function (ComponentGeneratorItem $i) use ($bomPrefillByItem) {
+                $codeForCopy = ($i->item_status === 'pending_engineering' && !empty($bomPrefillByItem[$i->id]['auto_generated_code']))
+                    ? (string) $bomPrefillByItem[$i->id]['auto_generated_code']
+                    : $i->effective_code;
+
+                return implode("\t", [
+                    $codeForCopy,
+                    $i->effective_name,
+                    $i->material_type,
+                    $i->dimensions_summary,
+                ]);
+            })
             ->implode("\n");
 
         $availableAction = $batch->getAvailableActionForUser(auth()->user());

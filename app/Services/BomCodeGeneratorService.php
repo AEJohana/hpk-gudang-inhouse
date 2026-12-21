@@ -1087,6 +1087,7 @@ class BomCodeGeneratorService
     /**
      * Auto-prefill cerdas dari data Tahap 1 Gudang ke BoM Code Builder di Tahap 2 Verifikasi Engineering
      * tanpa pernah mengubah dimensi fisik asli di database.
+     * Sekaligus langsung mencoba auto-generate kode 15 karakter + cek Running Number (0–9) bila data Langkah 1 sudah cukup.
      *
      * @return array<string, mixed>
      */
@@ -1111,24 +1112,61 @@ class BomCodeGeneratorService
             'thickness' => $thkMm !== null ? (string) min(999, max(0, (int) round($thkMm))) : '',
         ];
 
+        $stage1RawMm = [
+            'length' => trim((string) ($item->length_mm ?? '')),
+            'width' => trim((string) ($item->width_or_diameter_mm ?? '')),
+            'thickness' => trim((string) ($item->thickness_or_height_mm ?? '')),
+        ];
+
+        $guessedSa = $this->guessSubAssemblyMasterCode((string) ($item->sub_assembly_type ?? ''));
+        $guessedKaroseri = $this->guessKaroseriMasterCode((string) ($item->unit_type ?? ''));
+        $guessedMaterial = $this->guessMaterialMasterCode((string) ($item->material_type ?? ''));
+
+        $stage1PrefilledKeys = [];
+        if ($guessedSa !== null) {
+            $stage1PrefilledKeys[] = 'sub_assembly';
+        }
+        if ($guessedKaroseri !== null) {
+            $stage1PrefilledKeys[] = 'karoseri';
+        }
+        if ($guessedMaterial !== null) {
+            $stage1PrefilledKeys[] = 'material';
+        }
+        if ($dimsCm['length'] !== '') {
+            $stage1PrefilledKeys[] = 'length';
+        }
+        if ($dimsCm['width'] !== '') {
+            $stage1PrefilledKeys[] = 'width';
+        }
+        if ($dimsMm['thickness'] !== '') {
+            $stage1PrefilledKeys[] = 'thickness';
+        }
+
         if ($item->bom_level && !empty($savedPayload)) {
+            $savedLevel = strtoupper((string) $item->bom_level);
+            $savedSa = $item->bom_sub_assembly_code ? strtoupper((string) $item->bom_sub_assembly_code) : null;
+            $initialResult = $this->tryAutoAssembleInitial($savedLevel, $savedSa, $savedPayload, false, $item->id);
+
             return [
-                'level_code' => strtoupper((string) $item->bom_level),
-                'sub_assembly_code' => $item->bom_sub_assembly_code ? strtoupper((string) $item->bom_sub_assembly_code) : '',
+                'level_code' => $savedLevel,
+                'sub_assembly_code' => $savedSa ?? '',
                 'values' => $savedPayload,
                 'dimensions_cm' => $dimsCm,
                 'dimensions_mm' => $dimsMm,
+                'stage1_raw_mm' => $stage1RawMm,
+                'stage1_prefilled_keys' => $stage1PrefilledKeys,
                 'from_saved' => true,
+                'initial_result' => $initialResult,
+                'auto_generated_code' => $initialResult['code'] ?? null,
+                'auto_generated_level' => $initialResult['level_code'] ?? $savedLevel,
+                'auto_generated_sa' => $initialResult['sub_assembly_code'] ?? ($savedSa ?? ''),
+                'auto_generated_values' => $initialResult['values'] ?? $savedPayload,
             ];
         }
 
         // Tebak Level awal secara ringan: Assy -> A, lainnya -> C (Engineering bebas ubah 1 klik)
         $catLower = strtolower(trim((string) ($item->category ?? '')));
         $defaultLevel = ($catLower === 'assy') ? 'A' : 'C';
-
-        $guessedSa = $this->guessSubAssemblyMasterCode((string) ($item->sub_assembly_type ?? ''));
-        $guessedKaroseri = $this->guessKaroseriMasterCode((string) ($item->unit_type ?? ''));
-        $guessedMaterial = $this->guessMaterialMasterCode((string) ($item->material_type ?? ''));
 
         $values = [
             'sub_assembly' => $guessedSa ?? '',
@@ -1140,14 +1178,53 @@ class BomCodeGeneratorService
             'running' => '0',
         ];
 
+        $initialResult = $this->tryAutoAssembleInitial(
+            $defaultLevel,
+            $defaultLevel === 'S' ? $guessedSa : null,
+            $values,
+            true,
+            $item->id
+        );
+
+        if ($initialResult !== null && isset($initialResult['values']['running'])) {
+            $values['running'] = (string) $initialResult['values']['running'];
+        }
+
         return [
             'level_code' => $defaultLevel,
             'sub_assembly_code' => $guessedSa ?? '',
             'values' => $values,
             'dimensions_cm' => $dimsCm,
             'dimensions_mm' => $dimsMm,
+            'stage1_raw_mm' => $stage1RawMm,
+            'stage1_prefilled_keys' => $stage1PrefilledKeys,
             'from_saved' => false,
+            'initial_result' => $initialResult,
+            'auto_generated_code' => $initialResult['code'] ?? null,
+            'auto_generated_level' => $initialResult['level_code'] ?? null,
+            'auto_generated_sa' => $initialResult['sub_assembly_code'] ?? '',
+            'auto_generated_values' => $initialResult['values'] ?? null,
         ];
+    }
+
+    /**
+     * Coba auto-assemble kode 15 karakter secara aman tanpa melempar exception bila masih ada segmen belum lengkap.
+     *
+     * @param  array<string, mixed>  $inputs
+     * @return array<string, mixed>|null
+     */
+    protected function tryAutoAssembleInitial(
+        string $levelCode,
+        ?string $subAssemblyCode,
+        array $inputs,
+        bool $autoRunning,
+        ?int $excludeItemId
+    ): ?array {
+        try {
+            return $this->validateAndAssemble($levelCode, $subAssemblyCode, $inputs, $autoRunning, $excludeItemId);
+        } catch (ValidationException) {
+            return null;
+        }
     }
 
     /**

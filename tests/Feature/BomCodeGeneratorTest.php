@@ -687,7 +687,7 @@ class BomCodeGeneratorTest extends TestCase
             'item_status' => 'pending_engineering',
         ]);
 
-        // Cek prefill service dari data Gudang Tahap 1 (22 material resmi + 11 Sub Assembly resmi + 3 Karoseri resmi)
+        // Cek prefill service + auto-generate langsung 15 karakter dari data Gudang Tahap 1 (termasuk cek Running Number)
         /** @var BomCodeGeneratorService $service */
         $service = app(BomCodeGeneratorService::class);
         $prefill = $service->buildPrefillFromItem($item1);
@@ -697,24 +697,40 @@ class BomCodeGeneratorTest extends TestCase
         $this->assertSame('P1', $prefill['values']['material']);
         $this->assertSame('30', $prefill['dimensions_cm']['length']); // 300 mm -> 30 cm
         $this->assertSame('100', $prefill['dimensions_mm']['thickness']); // 100 mm -> 100 mm
+        $this->assertSame('CSFP10307001000', $prefill['auto_generated_code']);
+        $this->assertSame('C', $prefill['auto_generated_level']);
+        $this->assertContains('sub_assembly', $prefill['stage1_prefilled_keys']);
+        $this->assertContains('material', $prefill['stage1_prefilled_keys']);
 
         $prefill2 = $service->buildPrefillFromItem($item2);
         $this->assertSame('SR', $prefill2['values']['sub_assembly']);
         $this->assertSame('SP', $prefill2['values']['karoseri']);
         $this->assertSame('P4', $prefill2['values']['material']);
+        $this->assertSame('CSRP40307001000', $prefill2['auto_generated_code']);
 
-        // Modal Verify memuat DOM config holder, panel Side-by-Side Foto/PDF Tahap 1, & Generator Kode BoM
+        // Modal Verify langsung terbuka Side-by-Side (tampilan bersih & proper): Level BoM menyatu di blok Konfirmasi Engineering,
+        // strip kode 15 karakter monokrom, langsung mengisi auto_generated_code, drawer Koreksi Data Langkah 1, & fix :selected + x-effect
         $verifyModalRes = $this->actingAs($this->engineer)
             ->getJson(route('component-generators.modal', [$batch, 'verify']))
             ->assertOk();
         $verifyHtml = (string) $verifyModalRes->json('html');
         $this->assertStringContainsString('cg-bom-shared-config', $verifyHtml);
-        $this->assertStringContainsString('Generator ID Number BoM (15 Karakter)', $verifyHtml);
         $this->assertStringContainsString('data-cg-verify-side-preview', $verifyHtml);
-        $this->assertStringContainsString('Gambar &amp; Data Tahap 1', $verifyHtml);
-        $this->assertStringContainsString('Ringkasan Data Gudang (Tahap 1)', $verifyHtml);
+        $this->assertStringContainsString('data-initial-code="CSFP10307001000"', $verifyHtml);
+        $this->assertStringContainsString('Konfirmasi &amp; Lengkapi Data Engineering', $verifyHtml);
+        $this->assertStringContainsString('Struktur Kode (15 Karakter)', $verifyHtml);
+        $this->assertStringContainsString('Lampiran Langkah 1', $verifyHtml);
+        $this->assertStringContainsString('Data Langkah 1 (Gudang)', $verifyHtml);
+        $this->assertStringContainsString('Koreksi Data Langkah 1', $verifyHtml);
+        $this->assertStringContainsString('Dari Langkah 1:', $verifyHtml);
+        $this->assertStringContainsString('Identitas Final &amp; Simpan', $verifyHtml);
         $this->assertStringContainsString('Dipasang di pangkal subframe', $verifyHtml);
         $this->assertStringContainsString('Buka PDF Penuh', $verifyHtml);
+        $this->assertStringContainsString('x-effect="const v = String(values[seg.key]', $verifyHtml);
+        $this->assertStringNotContainsString('Buka Generator Kode BoM', $verifyHtml);
+        $this->assertStringNotContainsString('Cek Running Otomatis', $verifyHtml);
+        $this->assertStringNotContainsString('PREVIEW ID NUMBER REAL-TIME', $verifyHtml);
+        $this->assertStringNotContainsString('activeStructure.description', $verifyHtml);
 
         // Engineering verifikasi item 1 memakai hasil generator 15 char + simpan metadata BoM
         $this->actingAs($this->engineer)
@@ -749,5 +765,31 @@ class BomCodeGeneratorTest extends TestCase
         $item2->refresh();
         $this->assertSame('CSFP10307001000R', $item2->final_code);
         $this->assertSame('verified_engineering', $item2->item_status);
+
+        // Uji auto-generate pada item pending baru saat digit 0 sudah dipakai Master Komponen -> otomatis loncat ke digit 1!
+        Component::create([
+            'part_number' => 'CMFP10020020410',
+            'name' => 'Existing Main Frame Part 0',
+            'source' => 'master',
+        ]);
+        $itemAutoSkip = ComponentGeneratorItem::create([
+            'batch_id' => $batch->id,
+            'requested_name' => 'mose baru',
+            'category' => 'potong_chassis',
+            'sub_assembly_type' => 'Main Frame',
+            'unit_type' => 'Dump Truck',
+            'material_type' => 'Plat Hitam',
+            'length_mm' => '22',
+            'width_or_diameter_mm' => '21',
+            'thickness_or_height_mm' => '41',
+            'generated_code' => 'GEN-202612-101',
+            'final_code' => 'GEN-202612-101',
+            'final_name' => 'mose baru',
+            'item_status' => 'pending_engineering',
+        ]);
+        $prefillAutoSkip = $service->buildPrefillFromItem($itemAutoSkip);
+        $this->assertSame('CMFP10020020411', $prefillAutoSkip['auto_generated_code']);
+        $this->assertSame('1', $prefillAutoSkip['values']['running']);
+        $this->assertSame(['0'], $prefillAutoSkip['initial_result']['running_info']['used_digits']);
     }
 }
