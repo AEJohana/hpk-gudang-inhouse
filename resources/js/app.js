@@ -8,6 +8,7 @@ import { initSilentFileDrops, cleanupSilentFileDrops } from './components/silent
 import { initSmartSelects, cleanupSmartSelects } from './components/smart-select';
 import { hpkBomCodeBuilder, hpkBomStructureEditor } from './components/bom-code-builder';
 import { downloadRackCodesPdf } from './utils/rack-code-pdf';
+import { HpkQrSheetPdf } from './utils/qr-label-sheet-pdf';
 import { HpkQrScanner } from './utils/qr-scanner';
 
 window.Alpine = Alpine;
@@ -15,6 +16,7 @@ window.Turbo = Turbo;
 window.hpkBomCodeBuilder = hpkBomCodeBuilder;
 window.hpkBomStructureEditor = hpkBomStructureEditor;
 window.downloadRackCodesPdf = downloadRackCodesPdf;
+window.HpkQrSheetPdf = HpkQrSheetPdf;
 window.HpkQrScanner = HpkQrScanner;
 
 // Inisialisasi komponen interaktif pada setiap navigasi Turbo

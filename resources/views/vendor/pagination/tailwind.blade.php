@@ -1,5 +1,7 @@
 @php
     $showPerPage = (bool) ($showPerPage ?? false);
+    $allowAll = (bool) ($allowAll ?? false);
+    $isAllSelected = (bool) ($isAllSelected ?? false);
     $isLengthAware = method_exists($paginator, 'total') && method_exists($paginator, 'lastPage');
     $total = $isLengthAware ? (int) $paginator->total() : $paginator->count();
     $current = (int) $paginator->currentPage();
@@ -7,7 +9,7 @@
     $activePerPage = (int) $paginator->perPage();
 
     $perPageChoices = collect([10, 15, 20, 50, 100])
-        ->when($activePerPage > 0 && ! in_array($activePerPage, [10, 15, 20, 50, 100], true), fn ($c) => $c->push($activePerPage))
+        ->when(!$isAllSelected && $activePerPage > 0 && ! in_array($activePerPage, [10, 15, 20, 50, 100], true), fn ($c) => $c->push($activePerPage))
         ->sort()
         ->values();
 
@@ -101,8 +103,11 @@
                             onchange="if (this.closest('[data-live-pagination=&quot;true&quot;]')) return; const u = new URL(window.location.href); u.searchParams.set('per_page', this.value); u.searchParams.delete('page'); window.location.href = u.toString();"
                             class="{{ $perPageSelectClass }}">
                         @foreach ($perPageChoices as $choice)
-                            <option value="{{ $choice }}" @selected($activePerPage === $choice)>{{ $choice }} / halaman</option>
+                            <option value="{{ $choice }}" @selected(!$isAllSelected && $activePerPage === $choice)>{{ $choice }} / halaman</option>
                         @endforeach
+                        @if ($allowAll && $total > 0)
+                            <option value="all" @selected($isAllSelected)>Semua Data ({{ number_format($total, 0, ',', '.') }})</option>
+                        @endif
                     </select>
                 </div>
             @endif
@@ -119,8 +124,11 @@
                             onchange="if (this.closest('[data-live-pagination=&quot;true&quot;]')) return; const u = new URL(window.location.href); u.searchParams.set('per_page', this.value); u.searchParams.delete('page'); window.location.href = u.toString();"
                             class="{{ $perPageSelectClass }}">
                         @foreach ($perPageChoices as $choice)
-                            <option value="{{ $choice }}" @selected($activePerPage === $choice)>{{ $choice }} / halaman</option>
+                            <option value="{{ $choice }}" @selected(!$isAllSelected && $activePerPage === $choice)>{{ $choice }} / halaman</option>
                         @endforeach
+                        @if ($allowAll && $total > 0)
+                            <option value="all" @selected($isAllSelected)>Semua Data ({{ number_format($total, 0, ',', '.') }})</option>
+                        @endif
                     </select>
                 </div>
             @endif

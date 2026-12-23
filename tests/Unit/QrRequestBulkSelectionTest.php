@@ -243,6 +243,9 @@ class QrRequestBulkSelectionTest extends TestCase
 
         $this->assertCount(5, $data['components']);
         $this->assertEquals(2, $data['unassignedCount']);
+        $this->assertEquals(2000, $data['maxStoreTickets']);
+        $this->assertEquals(200, $data['maxStickersPerPdf']);
+        $this->assertSame(5, collect($data['categoryGroups'])->sum('count'));
 
         $jsonByPart = collect($data['componentsJson'])->keyBy('part_number');
         $this->assertFalse($jsonByPart->has('ADHOC-WR-001'));
@@ -365,12 +368,12 @@ class QrRequestBulkSelectionTest extends TestCase
         $this->actingAs($user);
         $controller = new QrRequestController();
 
-        // Filter unassigned -> NULL + HOLDING = 2 (render full view + live fragment)
+        // Filter unassigned -> NULL + HOLDING = 2 (render full view + live fragment + opsi Semua Data)
         $unassignedHtml = (string) $controller->index(new Request(['status' => 'pending', 'location_filter' => 'unassigned']));
         $this->assertStringContainsString('P-NULL', $unassignedHtml);
         $this->assertStringContainsString('P-HOLD', $unassignedHtml);
         $this->assertStringNotContainsString('P-R1-L1', $unassignedHtml);
-        $this->assertStringContainsString('Cetak Semua 2 Tiket Terfilter (A4)', $unassignedHtml);
+        $this->assertStringContainsString('Semua Data (2)', $unassignedHtml);
 
         // Empty filter result renders framed table header + centered x-empty-state with dynamic colspan=7
         $emptyHtml = (string) $controller->index(new Request(['status' => 'pending', 'q' => 'TIDAK-ADA-PART-XYZ']));
@@ -383,13 +386,13 @@ class QrRequestBulkSelectionTest extends TestCase
         $this->assertStringContainsString('P-R1-L1', $r1FragmentHtml);
         $this->assertStringContainsString('P-R1-L2', $r1FragmentHtml);
         $this->assertStringNotContainsString('P-R2', $r1FragmentHtml);
-        $this->assertStringContainsString('Cetak Semua 2 Tiket Terfilter (A4)', $r1FragmentHtml);
+        $this->assertStringContainsString('Semua Data (2)', $r1FragmentHtml);
 
-        // Bulk Print Filtered (all pending) -> marks 5 as printed and sorts R1-L1-05 -> R1-L2-01 -> R2-L1-02 -> unassigned
+        // Bulk Print via ids_json (all 5 pending, default sort_by=rack) -> sorts R1-L1-05 -> R1-L2-01 -> R2-L1-02 -> unassigned
+        $pendingIds = QrRequest::where('status', 'pending')->pluck('id')->all();
         $printView = $controller->bulkPrint(new Request([
-            'print_filtered' => '1',
-            'status' => 'pending',
-            'location_filter' => 'all',
+            'ids_json' => json_encode($pendingIds),
+            'sort_by' => 'rack',
         ]));
 
         $printedTickets = $printView->getData()['qrRequests'];
@@ -479,21 +482,34 @@ class QrRequestBulkSelectionTest extends TestCase
         $createHtml = (string) file_get_contents(resource_path('views/qr_requests/create.blade.php'));
         foreach ([
             "switchMode('single')",
+            "switchMode('all')",
             "switchMode('rack')",
             "switchMode('unassigned')",
             "switchMode('paste')",
             "switchMode('recent')",
+            'allCategoryFilter',
+            'allRackStatusFilter',
+            'cartLookup',
+            'paginatedCartEntries',
+            'maxStoreTickets',
             'availableShelfLevels',
             'filterNeverQr',
             'filterStockOnly',
             'matchPastedCodes()',
             'selectAllFiltered()',
+            'toggleSelectAllFiltered()',
+            'isAllFilteredSelected',
+            'isSomeFilteredSelected',
+            '$el.indeterminate = isSomeFilteredSelected',
             'addSelectedBulkToCart()',
             'sanitizeCartQty(idx)',
             'data-smart-search="false"',
         ] as $needle) {
             $this->assertStringContainsString($needle, $createHtml);
         }
+
+        // Pastikan sticky thead solid (tidak transparan /95 yang membuat teks tembus saat scroll)
+        $this->assertStringNotContainsString('bg-slate-100/95', $createHtml);
 
         // Warning lama terkait "Gudang HPK" pada QR sudah dihapus karena QR bebas rak
         $this->assertStringNotContainsString('hasUnassignedInBulkSelection', $createHtml);
@@ -502,11 +518,18 @@ class QrRequestBulkSelectionTest extends TestCase
         $indexHtml = (string) file_get_contents(resource_path('views/qr_requests/index.blade.php'));
         foreach ([
             'name="location_filter"',
-            'name="print_filtered" value="1"',
-            'Cetak Semua',
+            'name="label_type_filter"',
+            'name="ids_json"',
+            'name="sort_by"',
+            ':allowAll="$canShowAllPerPage"',
+            'Cetak / Download PDF (A4)',
         ] as $needle) {
             $this->assertStringContainsString($needle, $indexHtml);
         }
+
+        // Pastikan banner kloter lama sudah bersih dihapus (Guardrail #8)
+        $this->assertStringNotContainsString('name="print_filtered"', $indexHtml);
+        $this->assertStringNotContainsString('name="batch"', $indexHtml);
     }
 
     public function test_create_detects_recent_rack_moves_and_checkbox_bulk_print_supports_reprint(): void
@@ -574,5 +597,165 @@ class QrRequestBulkSelectionTest extends TestCase
         $this->assertEquals('qr_requests.print_sheet', $reprintView->name());
         $this->assertCount(1, $reprintView->getData()['qrRequests']);
         $this->assertEquals('printed', $printedReq->fresh()->status);
+    }
+
+    public function test_store_supports_over_500_bulk_tickets_via_chunked_insert_and_enforces_2000_limit(): void
+    {
+        $user = User::create([
+            'name' => 'Admin Bulk 550',
+            'username' => 'admin_bulk_550',
+            'password' => bcrypt('password'),
+        ]);
+
+        $bulkItems = [];
+        for ($i = 1; $i <= 275; $i++) {
+            $comp = Component::create([
+                'part_number' => sprintf('ALL-MST-%04d', $i),
+                'name' => "Komponen Katalog {$i}",
+                'source' => 'master',
+            ]);
+            $bulkItems[] = ['component_id' => $comp->id, 'label_type' => 'rack', 'print_qty' => 1, 'notes' => 'Semua komponen'];
+            $bulkItems[] = ['component_id' => $comp->id, 'label_type' => 'card', 'print_qty' => 2, 'notes' => 'Semua komponen'];
+        }
+
+        $this->actingAs($user);
+        $controller = new QrRequestController();
+
+        // 550 tiket (> batas lama 500) harus sukses tersimpan via chunked insert
+        $response = $controller->store(new Request(['cart_data' => json_encode($bulkItems)]));
+        $this->assertTrue($response->isRedirection());
+        $this->assertEquals(route('qr-requests.index'), $response->headers->get('Location'));
+        $this->assertEquals(550, QrRequest::count());
+        $this->assertEquals(550, QrRequest::distinct('request_number')->count('request_number'));
+        $this->assertEquals(550, QrRequest::where('status', 'pending')->count());
+
+        // > 2000 tiket tetap ditolak validasi
+        $firstCompId = Component::first()->id;
+        $oversized = array_fill(0, 2001, [
+            'component_id' => $firstCompId,
+            'label_type' => 'card',
+            'print_qty' => 1,
+        ]);
+
+        $this->expectException(\Illuminate\Validation\ValidationException::class);
+        $controller->store(new Request(['cart_data' => json_encode($oversized)]));
+    }
+
+    public function test_index_all_per_page_label_type_filter_and_separated_200_sticker_pdf_packages(): void
+    {
+        $user = User::create([
+            'name' => 'Operator Split PDF',
+            'username' => 'operator_split_pdf',
+            'password' => bcrypt('password'),
+        ]);
+        $user->givePermissionTo(['label-qr.view', 'label-qr.create', 'label-qr.print']);
+
+        $compIds = [];
+        // Buat 225 komponen dalam urutan terbalik untuk menguji sorting & split per 200 stiker (10 halaman)
+        for ($i = 225; $i >= 1; $i--) {
+            $comp = Component::create([
+                'part_number' => sprintf('PART-%03d', $i),
+                'name' => sprintf('Nama Komponen %03d', 226 - $i),
+                'source' => 'master',
+            ]);
+            $compIds[$i] = $comp->id;
+        }
+
+        $now = now();
+        $rows = [];
+        // 225 tiket Label QR Kartu @1 stiker = 225 stiker -> harus pecah jadi 2 file Kartu (200 + 25)
+        for ($i = 225; $i >= 1; $i--) {
+            $rows[] = [
+                'request_number' => sprintf('QR-REQ-202612-C%04d', $i),
+                'component_id' => $compIds[$i],
+                'label_type' => 'card',
+                'print_qty' => 1,
+                'status' => 'pending',
+                'requested_by' => $user->id,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ];
+        }
+        // 25 tiket Label QR Rak @1 Set (= 10 stiker/tiket = 250 stiker) -> harus pecah jadi 2 file Rak terpisah (200 + 50)
+        for ($i = 1; $i <= 25; $i++) {
+            $rows[] = [
+                'request_number' => sprintf('QR-REQ-202612-R%04d', $i),
+                'component_id' => $compIds[$i],
+                'label_type' => 'rack',
+                'print_qty' => 1,
+                'status' => 'pending',
+                'requested_by' => $user->id,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ];
+        }
+        QrRequest::insert($rows);
+
+        $this->actingAs($user);
+        $controller = new QrRequestController();
+
+        // 1. Index menampilkan opsi Semua Data (250) & filter jenis label di Control Dock
+        $indexAllHtml = (string) $controller->index(new Request(['status' => 'pending', 'per_page' => 'all']));
+        $this->assertStringContainsString('Semua Data (250)', $indexAllHtml);
+        $this->assertStringContainsString('Label QR Rak (25)', $indexAllHtml);
+        $this->assertStringContainsString('Label QR Kartu (225)', $indexAllHtml);
+        $this->assertStringContainsString('PART-001', $indexAllHtml);
+        $this->assertStringContainsString('PART-225', $indexAllHtml);
+
+        // 2. Filter label_type_filter=rack pada _live=1 hanya mengembalikan 25 tiket Rak
+        $rackOnlyHtml = (string) $controller->index(new Request(['status' => 'pending', 'label_type_filter' => 'rack', 'per_page' => 'all', '_live' => '1']));
+        $this->assertStringContainsString('Semua Data (25)', $rackOnlyHtml);
+        $this->assertStringContainsString('QR-REQ-202612-R0001', $rackOnlyHtml);
+        $this->assertStringNotContainsString('QR-REQ-202612-C0225', $rackOnlyHtml);
+
+        // 3. Bulk Print campuran 250 tiket via ids_json (urut part_number A-Z)
+        $allIds = QrRequest::where('status', 'pending')->pluck('id')->all();
+        $printView = $controller->bulkPrint(new Request([
+            'ids_json' => json_encode($allIds),
+            'sort_by' => 'part_number',
+        ]));
+
+        $printedTickets = $printView->getData()['qrRequests'];
+        $packages = $printView->getData()['sheetPackages'];
+
+        $this->assertCount(250, $printedTickets);
+        $this->assertEquals('PART-001', $printedTickets->first()->component->part_number);
+        $this->assertEquals('PART-225', $printedTickets->last()->component->part_number);
+        $this->assertEquals(0, QrRequest::where('status', 'pending')->count());
+
+        // Harus menghasilkan 4 paket terpisah mutlak: 2 Rak (200 + 50 stiker) & 2 Kartu (200 + 25 stiker)
+        $this->assertCount(4, $packages);
+
+        $rackPkgs = array_values(array_filter($packages, fn ($p) => $p['group'] === 'rack'));
+        $cardPkgs = array_values(array_filter($packages, fn ($p) => $p['group'] === 'card'));
+        $this->assertCount(2, $rackPkgs);
+        $this->assertCount(2, $cardPkgs);
+
+        $this->assertEquals(200, $rackPkgs[0]['sticker_count']);
+        $this->assertEquals(10, $rackPkgs[0]['page_count']);
+        $this->assertEquals('QR_Rak_Bagian-1_Hal-1-10.pdf', $rackPkgs[0]['filename']);
+
+        $this->assertEquals(50, $rackPkgs[1]['sticker_count']);
+        $this->assertEquals(3, $rackPkgs[1]['page_count']);
+        $this->assertEquals('QR_Rak_Bagian-2_Hal-11-13.pdf', $rackPkgs[1]['filename']);
+
+        $this->assertEquals(200, $cardPkgs[0]['sticker_count']);
+        $this->assertEquals(10, $cardPkgs[0]['page_count']);
+        $this->assertEquals('QR_Kartu_Bagian-1_Hal-1-10.pdf', $cardPkgs[0]['filename']);
+
+        $this->assertEquals(25, $cardPkgs[1]['sticker_count']);
+        $this->assertEquals(2, $cardPkgs[1]['page_count']);
+        $this->assertEquals('QR_Kartu_Bagian-2_Hal-11-12.pdf', $cardPkgs[1]['filename']);
+
+        // 4. Render print_sheet menampilkan panel 4 file terpisah, tombol ZIP, & hanya SSR 10 halaman paket pertama (ringan!)
+        $renderedHtml = $printView->render();
+        $this->assertStringContainsString('4 File PDF Terpisah', $renderedHtml);
+        $this->assertStringContainsString('Download Semua (.ZIP', $renderedHtml);
+        $this->assertStringContainsString('QR_Rak_Bagian-1_Hal-1-10.pdf', $renderedHtml);
+        $this->assertStringContainsString('QR_Rak_Bagian-2_Hal-11-13.pdf', $renderedHtml);
+        $this->assertStringContainsString('QR_Kartu_Bagian-1_Hal-1-10.pdf', $renderedHtml);
+        $this->assertStringContainsString('QR_Kartu_Bagian-2_Hal-11-12.pdf', $renderedHtml);
+        $this->assertSame(10, substr_count($renderedHtml, 'class="page-sheet"'));
+        $this->assertStringNotContainsString('Kode Rak', $renderedHtml);
     }
 }

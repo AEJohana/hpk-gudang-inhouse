@@ -15,8 +15,14 @@
         </div>
     </x-slot>
 
+    @php
+        $categoryGroups = $categoryGroups ?? collect();
+        $maxStoreTickets = $maxStoreTickets ?? 2000;
+        $maxStickersPerPdf = $maxStickersPerPdf ?? 200;
+    @endphp
+
     <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-8" 
-         x-data="qrRequestCreateForm(@js($componentsJson), @js($rackGroups), '{{ $selectedComponentId }}')">
+         x-data="qrRequestCreateForm(@js($componentsJson), @js($rackGroups), '{{ $selectedComponentId }}', @js($categoryGroups), {{ (int) $maxStoreTickets }}, {{ (int) $maxStickersPerPdf }})">
 
         @if (isset($errors) && $errors->any())
             <div class="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs space-y-1 shadow-2xs">
@@ -42,7 +48,7 @@
                             <span class="w-6 h-6 rounded-full bg-cyan-100 text-cyan-800 font-black text-xs flex items-center justify-center">1</span>
                             <h3 class="font-extrabold text-base text-slate-900">Pilih Komponen & Tentukan Format Label</h3>
                         </div>
-                        <p class="text-xs text-slate-500 mt-1">Pilih satuan atau tarik massal berdasarkan rak, belum punya rak, daftar kode part, maupun part baru / pindah rak.</p>
+                        <p class="text-xs text-slate-500 mt-1">Pilih satuan, tarik semua komponen master (bebas rak), berdasarkan rak, belum punya rak, tempel kode part, maupun part baru / pindah rak.</p>
                     </div>
                     <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 text-[11px] font-bold self-start sm:self-center">
                         <i class="fa-solid fa-database text-[10px] text-cyan-700"></i>
@@ -58,6 +64,18 @@
                             :class="selectionMode === 'single' ? 'bg-[#0a2342] text-white border-[#0a2342] shadow-xs' : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-900'">
                         <i class="fa-solid fa-magnifying-glass text-[11px]" :class="selectionMode === 'single' ? 'text-cyan-300' : 'text-slate-400'"></i>
                         <span>Satuan</span>
+                    </button>
+
+                    <button type="button"
+                            @click="switchMode('all')"
+                            class="px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer border"
+                            :class="selectionMode === 'all' ? 'bg-[#0a2342] text-white border-[#0a2342] shadow-xs' : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-900'">
+                        <i class="fa-solid fa-boxes-stacked text-[11px]" :class="selectionMode === 'all' ? 'text-cyan-300' : 'text-cyan-600'"></i>
+                        <span>Semua Komponen</span>
+                        <span class="px-1.5 py-0.2 rounded-full text-[10px] font-black"
+                              :class="selectionMode === 'all' ? 'bg-cyan-400 text-slate-950' : 'bg-cyan-100 text-cyan-800'">
+                            {{ number_format(count($components)) }}
+                        </span>
                     </button>
 
                     <button type="button"
@@ -226,9 +244,66 @@
             </div>
 
             <!-- ========================================================= -->
-            <!-- MODE 2-5: PANEL SELEKSI MASSAL + PREVIEW CHECKLIST        -->
+            <!-- MODE 2-6: PANEL SELEKSI MASSAL + PREVIEW CHECKLIST        -->
             <!-- ========================================================= -->
             <div x-show="selectionMode !== 'single'" x-cloak class="space-y-4">
+
+                <!-- 2.0 KONTROL MODE: SEMUA KOMPONEN MASTER (BEBAS RAK) -->
+                <div x-show="selectionMode === 'all'" class="p-4 rounded-2xl bg-cyan-50/60 border border-cyan-200/90 space-y-3">
+                    <div class="flex items-start gap-3">
+                        <div class="w-9 h-9 rounded-xl bg-cyan-100 text-cyan-800 flex items-center justify-center shrink-0 mt-0.5">
+                            <i class="fa-solid fa-boxes-stacked text-sm"></i>
+                        </div>
+                        <div class="text-xs text-cyan-950 space-y-1 flex-1 min-w-0">
+                            <div class="font-extrabold">Semua Master Komponen Aktif (Tidak Bergantung Lokasi Rak)</div>
+                            <p class="text-[11px] text-cyan-900/80 leading-relaxed">
+                                Menampilkan seluruh <strong>{{ number_format(count($components)) }}</strong> komponen master aktif (baik yang sudah memiliki rak maupun belum).
+                                Karena QR komponen hanya memuat <em>Nama &amp; Kode Komponen</em> (bebas kode rak), seluruh katalog dapat langsung diajukan dan dicetak massal.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div class="pt-2.5 border-t border-cyan-200/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                        <!-- Filter Kategori Dinamis -->
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <label class="text-[11px] font-bold text-slate-700 whitespace-nowrap">
+                                <i class="fa-solid fa-tags text-cyan-700 me-1"></i> Kategori:
+                            </label>
+                            <select x-model="allCategoryFilter"
+                                    @change="bulkPage = 1"
+                                    data-smart-search="false"
+                                    class="px-3 py-1.5 text-xs font-semibold bg-white border border-cyan-300/90 rounded-xl text-slate-700 focus:ring-2 focus:ring-cyan-500 focus:outline-none cursor-pointer">
+                                <option value="all">Semua Kategori ({{ number_format(count($components)) }})</option>
+                                <template x-for="cat in categoryGroups" :key="cat.name">
+                                    <option :value="cat.name" x-text="cat.name + ' (' + cat.count + ')'"></option>
+                                </template>
+                            </select>
+                        </div>
+
+                        <!-- Filter Status Alamat Rak Opsional -->
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <span class="text-[11px] font-bold text-slate-600 me-0.5">Status Rak:</span>
+                            <button type="button"
+                                    @click="allRackStatusFilter = 'all'; bulkPage = 1;"
+                                    class="px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer"
+                                    :class="allRackStatusFilter === 'all' ? 'bg-cyan-700 text-white border-cyan-700 shadow-2xs' : 'bg-white text-slate-700 border-slate-200 hover:bg-cyan-100/60'">
+                                Semua
+                            </button>
+                            <button type="button"
+                                    @click="allRackStatusFilter = 'assigned'; bulkPage = 1;"
+                                    class="px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer"
+                                    :class="allRackStatusFilter === 'assigned' ? 'bg-emerald-700 text-white border-emerald-700 shadow-2xs' : 'bg-white text-slate-700 border-slate-200 hover:bg-emerald-50'">
+                                Punya Rak
+                            </button>
+                            <button type="button"
+                                    @click="allRackStatusFilter = 'unassigned'; bulkPage = 1;"
+                                    class="px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer"
+                                    :class="allRackStatusFilter === 'unassigned' ? 'bg-amber-600 text-white border-amber-600 shadow-2xs' : 'bg-white text-slate-700 border-slate-200 hover:bg-amber-50'">
+                                Tanpa Rak
+                            </button>
+                        </div>
+                    </div>
+                </div>
 
                 <!-- 2A. KONTROL MODE: BERDASARKAN RAK / FLOOR -->
                 <div x-show="selectionMode === 'rack'" class="p-4 rounded-2xl bg-slate-50/80 border border-slate-200 space-y-3">
@@ -382,7 +457,7 @@
                                 <i class="fa-solid fa-clock-rotate-left text-sky-600"></i>
                                 <span>Komponen Baru Ditambahkan atau Baru Pindah Rak</span>
                             </div>
-                            <p class="text-[11px] text-sky-800/80 mt-0.5">Menarik komponen baru atau yang baru mengalami relokasi rak agar label QR selalu sesuai posisi aktual.</p>
+                            <p class="text-[11px] text-sky-800/80 mt-0.5">Menarik komponen yang baru ditambahkan ke Master atau baru mengalami relokasi rak untuk kebutuhan pengecekan &amp; pelabelan ulang fisik (QR komponen bebas kode rak).</p>
                         </div>
                     </div>
 
@@ -477,11 +552,14 @@
                         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1.5 border-t border-slate-200/70">
                             <div class="flex flex-wrap items-center gap-1.5">
                                 <button type="button"
-                                        @click="selectAllFiltered()"
+                                        @click="toggleSelectAllFiltered()"
                                         :disabled="filteredBulkComponents.length === 0"
-                                        class="px-2.5 py-1 bg-cyan-50 hover:bg-cyan-100 text-cyan-800 border border-cyan-200 rounded-lg text-[11px] font-bold transition cursor-pointer disabled:opacity-40">
-                                    <i class="fa-solid fa-check-double me-1 text-[10px]"></i>
-                                    <span x-text="'Pilih Semua Hasil (' + filteredBulkComponents.length + ')'"></span>
+                                        class="px-3 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer disabled:opacity-40 shadow-2xs inline-flex items-center gap-1.5"
+                                        :class="isAllFilteredSelected
+                                            ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600'
+                                            : 'bg-cyan-700 hover:bg-cyan-800 text-white border-cyan-700'">
+                                    <i class="fa-solid text-[10px]" :class="isAllFilteredSelected ? 'fa-circle-check' : 'fa-check-double'"></i>
+                                    <span x-text="isAllFilteredSelected ? ('Semua ' + filteredBulkComponents.length + ' Terpilih') : ('Pilih Semua Hasil (' + filteredBulkComponents.length + ')')"></span>
                                 </button>
 
                                 <button type="button"
@@ -515,12 +593,42 @@
                     </div>
 
                     <!-- PERINGATAN KONTEKSTUAL (SOFT WARNINGS) -->
-                    <div x-show="estimatedBulkTicketCount > 100"
+                    <div x-show="estimatedBulkA4Sheets > 10 || estimatedBulkTicketCount > maxStickersPerPdf"
                          class="px-4 py-2.5 bg-orange-50 border-b border-orange-200 text-[11px] text-orange-900 flex items-start gap-2">
                         <i class="fa-solid fa-circle-info text-orange-600 mt-0.5 shrink-0"></i>
                         <span>
-                            <strong>Pengajuan Berjumlah Besar:</strong> Anda memilih <strong x-text="bulkSelectedIds.length"></strong> part (<strong x-text="estimatedBulkTicketCount + ' tiket'"></strong>, estimasi <strong x-text="'≈ ' + estimatedBulkA4Sheets + ' lembar A4'"></strong>). Maksimal 500 tiket per sekali kirim.
+                            <strong>Pengajuan Berjumlah Besar:</strong> Anda memilih <strong x-text="bulkSelectedIds.length"></strong> part (<strong x-text="estimatedBulkTicketCount + ' tiket'"></strong>, estimasi <strong x-text="'≈ ' + estimatedBulkA4Sheets + ' lembar A4'"></strong>).
+                            Batas sekali kirim maksimal <strong x-text="maxStoreTickets.toLocaleString('id-ID')"></strong> tiket, dan saat dicetak di halaman antrean program akan otomatis memecahnya menjadi file PDF terpisah per <strong>10 halaman (200 stiker)</strong> serta memisahkan file <strong>QR Rak</strong> dan <strong>QR Kartu</strong>.
                         </span>
+                    </div>
+
+                    <!-- STRIP KONFIRMASI SELEKSI LINTAS HALAMAN -->
+                    <div x-show="totalBulkPages > 1 && isAllFilteredSelected"
+                         x-cloak
+                         class="px-4 py-2 bg-emerald-50 border-b border-emerald-200 text-[11px] text-emerald-900 flex flex-wrap items-center justify-between gap-2">
+                        <span class="flex items-center gap-1.5">
+                            <i class="fa-solid fa-circle-check text-emerald-600"></i>
+                            <span>Seluruh <strong x-text="filteredBulkComponents.length"></strong> komponen hasil filter telah terpilih lintas <strong x-text="totalBulkPages"></strong> halaman.</span>
+                        </span>
+                        <button type="button"
+                                @click="toggleSelectAllFiltered()"
+                                class="font-extrabold text-emerald-800 hover:text-rose-700 underline cursor-pointer">
+                            Batal Pilih Semua
+                        </button>
+                    </div>
+
+                    <div x-show="totalBulkPages > 1 && isSomeFilteredSelected"
+                         x-cloak
+                         class="px-4 py-2 bg-cyan-50/90 border-b border-cyan-200 text-[11px] text-cyan-950 flex flex-wrap items-center justify-between gap-2">
+                        <span class="flex items-center gap-1.5">
+                            <i class="fa-solid fa-list-check text-cyan-700"></i>
+                            <span>Terpilih <strong x-text="filteredSelectedCount"></strong> dari <strong x-text="filteredBulkComponents.length"></strong> komponen hasil filter.</span>
+                        </span>
+                        <button type="button"
+                                @click="selectAllFiltered()"
+                                class="px-2.5 py-0.5 bg-cyan-700 hover:bg-cyan-800 text-white rounded-md font-extrabold text-[11px] transition cursor-pointer">
+                            <span x-text="'Pilih Semua ' + filteredBulkComponents.length + ' Komponen →'"></span>
+                        </button>
                     </div>
 
                     <!-- TABEL PREVIEW CHECKLIST (PAGINASI CLIENT-SIDE, ZERO IMAGE STORM) -->
@@ -531,14 +639,15 @@
 
                     <div x-show="filteredBulkComponents.length > 0" class="overflow-x-auto max-h-[360px] overflow-y-auto">
                         <table class="w-full text-left border-collapse text-xs">
-                            <thead class="sticky top-0 z-10 bg-slate-100/95 backdrop-blur-xs border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                            <thead class="sticky top-0 z-10 bg-slate-100 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-500 shadow-2xs">
                                 <tr>
                                     <th class="py-2.5 px-3 w-10 text-center">
                                         <input type="checkbox"
-                                               :checked="isCurrentPageAllSelected"
-                                               @change="toggleSelectCurrentPage()"
+                                               :checked="isAllFilteredSelected"
+                                               x-effect="$el.indeterminate = isSomeFilteredSelected"
+                                               @change="toggleSelectAllFiltered()"
                                                class="rounded text-cyan-600 focus:ring-cyan-500 h-4 w-4 border-slate-300 cursor-pointer"
-                                               title="Pilih Semua di Halaman Ini">
+                                               :title="isAllFilteredSelected ? ('Batal Pilih Semua (' + filteredBulkComponents.length + ')') : ('Pilih Semua Hasil Filter (' + filteredBulkComponents.length + ' Komponen)')">
                                     </th>
                                     <th class="py-2.5 px-3">Kode & Nama Komponen</th>
                                     <th class="py-2.5 px-3 whitespace-nowrap">Lokasi Rak</th>
@@ -603,7 +712,7 @@
                     <div x-show="filteredBulkComponents.length > 0"
                          class="px-3.5 py-2.5 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] text-slate-600">
                         <div class="flex items-center gap-2">
-                            <span x-text="'Menampilkan ' + bulkRangeStart + '–' + bulkRangeEnd + ' dari ' + filteredBulkComponents.length + ' komponen'"></span>
+                            <span x-text="'Tampil ' + bulkRangeStart + '–' + bulkRangeEnd + ' per halaman (total ' + filteredBulkComponents.length + ' komponen)'"></span>
                             <select x-model.number="bulkPerPage"
                                     @change="bulkPage = 1"
                                     data-smart-search="false"
@@ -788,11 +897,11 @@
                 </div>
             </div>
 
-            <!-- PERINGATAN JIKA KERANJANG MELEBIHI BATAS AMAN 500 TIKET -->
-            <div x-show="cartItems.length > 500"
+            <!-- PERINGATAN JIKA KERANJANG MELEBIHI BATAS AMAN TIKET -->
+            <div x-show="cartItems.length > maxStoreTickets"
                  class="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 font-bold flex items-center gap-2">
                 <i class="fa-solid fa-circle-exclamation text-rose-600"></i>
-                <span>Keranjang melebihi batas 500 tiket per sekali pengajuan. Kurangi sebagian item sebelum mengirim.</span>
+                <span>Keranjang melebihi batas <span x-text="maxStoreTickets.toLocaleString('id-ID')"></span> tiket per sekali pengajuan. Kurangi sebagian item sebelum mengirim.</span>
             </div>
 
             <!-- EMPTY STATE: KERANJANG KOSONG -->
@@ -803,12 +912,32 @@
                 <div>
                     <h4 class="font-bold text-sm text-slate-700">Keranjang Masih Kosong</h4>
                     <p class="text-xs text-slate-400 mt-0.5 max-w-md mx-auto">
-                        Pilih komponen secara satuan atau gunakan tab <strong>Berdasarkan Rak / Belum Punya Rak / Tempel Kode Part</strong> di atas, lalu masukkan ke keranjang pengajuan.
+                        Pilih komponen secara satuan atau gunakan tab <strong>Semua Komponen / Berdasarkan Rak / Belum Punya Rak / Tempel Kode Part</strong> di atas, lalu masukkan ke keranjang pengajuan.
                     </p>
                 </div>
             </div>
 
-            <!-- TABEL ITEM KERANJANG (EDIT QTY INLINE + SCROLLABLE) -->
+            <!-- BILAH CARI MINI KERANJANG (TAMPIL OTOMATIS SAAT > 25 TIKET) -->
+            <div x-show="cartItems.length > 25" class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div class="relative w-full sm:w-80">
+                    <i class="fa-solid fa-magnifying-glass text-[11px] text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+                    <input type="text"
+                           x-model="cartSearch"
+                           @input="cartPage = 1"
+                           placeholder="Cari di keranjang (kode part, nama, jenis)..."
+                           class="w-full pl-8 pr-8 py-1.5 text-xs bg-slate-50 focus:bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-cyan-500 focus:outline-none">
+                    <button type="button"
+                            x-show="cartSearch.length > 0"
+                            @click="cartSearch = ''; cartPage = 1;"
+                            class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-rose-600 cursor-pointer">
+                        <i class="fa-solid fa-xmark text-xs"></i>
+                    </button>
+                </div>
+                <span class="text-[11px] text-slate-500 font-semibold"
+                      x-text="'Menampilkan ' + cartRangeStart + '–' + cartRangeEnd + ' dari ' + filteredCartEntries.length + ' tiket'"></span>
+            </div>
+
+            <!-- TABEL ITEM KERANJANG (EDIT QTY INLINE + PAGINASI RINGAN) -->
             <div x-show="cartItems.length > 0" class="overflow-x-auto max-h-[480px] overflow-y-auto rounded-xl border border-slate-200/80">
                 <table class="w-full text-left border-collapse text-xs">
                     <thead class="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-slate-500 text-[10px] font-bold uppercase tracking-wider">
@@ -822,27 +951,34 @@
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-slate-100">
-                        <template x-for="(item, idx) in cartItems" :key="item.component_id + ':' + item.label_type">
+                        <template x-if="paginatedCartEntries.length === 0">
+                            <tr>
+                                <td colspan="6" class="py-8 text-center text-xs text-slate-400">
+                                    Tidak ada tiket di keranjang yang cocok dengan pencarian "<span x-text="cartSearch"></span>".
+                                </td>
+                            </tr>
+                        </template>
+                        <template x-for="entry in paginatedCartEntries" :key="entry.item.component_id + ':' + entry.item.label_type">
                             <tr class="hover:bg-slate-50/60 transition">
-                                <td class="py-3 px-3 text-center font-bold text-slate-400" x-text="idx + 1"></td>
+                                <td class="py-3 px-3 text-center font-bold text-slate-400" x-text="entry.idx + 1"></td>
                                 
                                 <td class="py-3 px-3">
                                     <div class="flex items-center space-x-2.5">
                                         <div class="w-9 h-9 rounded-lg overflow-hidden bg-slate-100 border border-slate-200 shrink-0">
-                                            <img :src="item.image_url" loading="lazy" class="w-full h-full object-cover" x-on:error="$el.src = '{{ asset('images/placeholder_part.svg') }}'">
+                                            <img :src="entry.item.image_url" loading="lazy" class="w-full h-full object-cover" x-on:error="$el.src = '{{ asset('images/placeholder_part.svg') }}'">
                                         </div>
                                         <div class="min-w-0">
-                                            <span class="font-mono font-bold text-slate-900 block truncate" x-text="item.part_number"></span>
-                                            <span class="text-slate-600 block text-[11px] truncate max-w-xs" x-text="item.name"></span>
-                                            <span class="text-[10px] text-slate-400 block" x-text="'Rak: ' + item.location"></span>
+                                            <span class="font-mono font-bold text-slate-900 block truncate" x-text="entry.item.part_number"></span>
+                                            <span class="text-slate-600 block text-[11px] truncate max-w-xs" x-text="entry.item.name"></span>
+                                            <span class="text-[10px] text-slate-400 block" x-text="'Rak: ' + entry.item.location"></span>
                                         </div>
                                     </div>
                                 </td>
 
                                 <td class="py-3 px-3 whitespace-nowrap">
                                     <span class="inline-flex items-center px-2.5 py-1 rounded-lg text-[10px] font-bold border whitespace-nowrap shadow-2xs" 
-                                          :class="item.badge_class" 
-                                          x-text="item.label_name"></span>
+                                          :class="entry.item.badge_class" 
+                                          x-text="entry.item.label_name"></span>
                                 </td>
 
                                 <td class="py-3 px-3 text-center whitespace-nowrap">
@@ -850,24 +986,24 @@
                                         <div class="flex items-center gap-1.5">
                                             <input type="number"
                                                    min="1"
-                                                   :max="item.label_type === 'rack' ? 50 : 500"
-                                                   x-model.number="item.print_qty"
-                                                   @change="sanitizeCartQty(idx)"
+                                                   :max="entry.item.label_type === 'rack' ? 50 : 500"
+                                                   x-model.number="entry.item.print_qty"
+                                                   @change="sanitizeCartQty(entry.idx)"
                                                    class="w-16 px-2 py-1 text-xs font-black text-center border border-slate-300 rounded-lg focus:ring-2 focus:ring-cyan-500 focus:outline-none">
-                                            <span class="text-[10px] font-bold text-slate-500" x-text="item.label_type === 'rack' ? 'Set' : 'Pcs'"></span>
+                                            <span class="text-[10px] font-bold text-slate-500" x-text="entry.item.label_type === 'rack' ? 'Set' : 'Pcs'"></span>
                                         </div>
                                         <span class="text-[10px] text-slate-400"
-                                              x-text="item.label_type === 'rack' ? ('= ' + ((parseInt(item.print_qty) || 1) * 10) + ' stiker') : ((parseInt(item.print_qty) || 1) + ' stiker')"></span>
+                                              x-text="entry.item.label_type === 'rack' ? ('= ' + ((parseInt(entry.item.print_qty) || 1) * 10) + ' stiker') : ((parseInt(entry.item.print_qty) || 1) + ' stiker')"></span>
                                     </div>
                                 </td>
 
                                 <td class="py-3 px-3">
-                                    <span class="text-slate-600 line-clamp-1 italic text-[11px]" x-text="item.notes || '-'"></span>
+                                    <span class="text-slate-600 line-clamp-1 italic text-[11px]" x-text="entry.item.notes || '-'"></span>
                                 </td>
 
                                 <td class="py-3 px-3 text-center">
                                     <button type="button" 
-                                            @click="removeFromCart(idx)" 
+                                            @click="removeFromCart(entry.idx)" 
                                             class="w-7 h-7 rounded-lg text-rose-500 hover:bg-rose-50 hover:text-rose-700 transition flex items-center justify-center cursor-pointer mx-auto" 
                                             title="Hapus dari Keranjang">
                                         <i class="fa-solid fa-trash-can text-xs"></i>
@@ -877,6 +1013,37 @@
                         </template>
                     </tbody>
                 </table>
+            </div>
+
+            <!-- FOOTER PAGINASI KERANJANG (MUNCUL SAAT > 25 TIKET) -->
+            <div x-show="cartItems.length > 25 && filteredCartEntries.length > 0"
+                 class="px-3.5 py-2.5 bg-slate-50 rounded-xl border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] text-slate-600">
+                <div class="flex items-center gap-2">
+                    <span x-text="'Menampilkan ' + cartRangeStart + '–' + cartRangeEnd + ' dari ' + filteredCartEntries.length + ' tiket di keranjang'"></span>
+                    <select x-model.number="cartPerPage"
+                            @change="cartPage = 1"
+                            data-smart-search="false"
+                            class="px-2 py-1 text-[11px] font-bold bg-white border border-slate-300 rounded-lg">
+                        <option value="25">25 / hal</option>
+                        <option value="50">50 / hal</option>
+                        <option value="100">100 / hal</option>
+                    </select>
+                </div>
+                <div class="flex items-center gap-1.5">
+                    <button type="button"
+                            @click="if (cartPage > 1) cartPage--"
+                            :disabled="cartPage <= 1"
+                            class="px-2.5 py-1 bg-white border border-slate-300 rounded-lg font-bold hover:bg-slate-100 disabled:opacity-40 cursor-pointer">
+                        &laquo; Prev
+                    </button>
+                    <span class="px-2 font-bold text-slate-700" x-text="'Hal ' + cartPage + ' / ' + totalCartPages"></span>
+                    <button type="button"
+                            @click="if (cartPage < totalCartPages) cartPage++"
+                            :disabled="cartPage >= totalCartPages"
+                            class="px-2.5 py-1 bg-white border border-slate-300 rounded-lg font-bold hover:bg-slate-100 disabled:opacity-40 cursor-pointer">
+                        Next &raquo;
+                    </button>
+                </div>
             </div>
 
             <!-- FORM SUBMIT MASSAL KERANJANG -->
@@ -889,7 +1056,7 @@
                             cancelText: 'Batal',
                             type: 'warning',
                             icon: 'fa-solid fa-rotate-left',
-                            onConfirm: () => { cartItems = []; }
+                            onConfirm: () => { cartItems = []; cartSearch = ''; cartPage = 1; }
                         })" 
                         class="text-xs font-bold text-slate-500 hover:text-rose-600 transition flex items-center space-x-1 cursor-pointer">
                     <i class="fa-solid fa-rotate-left text-xs"></i>
@@ -899,7 +1066,7 @@
                 <form method="POST"
                       action="{{ route('qr-requests.store') }}"
                       data-turbo="false"
-                      @submit="if (isSubmitting || cartItems.length === 0 || cartItems.length > 500) { $event.preventDefault(); return; } isSubmitting = true;"
+                      @submit="if (isSubmitting || cartItems.length === 0 || cartItems.length > maxStoreTickets) { $event.preventDefault(); return; } isSubmitting = true;"
                       class="flex items-center space-x-3 w-full sm:w-auto">
                     @csrf
                     <input type="hidden" name="cart_data" :value="JSON.stringify(serializedCartPayload)">
@@ -909,7 +1076,7 @@
                     </a>
 
                     <button type="submit" 
-                            :disabled="isSubmitting || cartItems.length === 0 || cartItems.length > 500"
+                            :disabled="isSubmitting || cartItems.length === 0 || cartItems.length > maxStoreTickets"
                             class="w-full sm:w-auto px-6 py-2.5 bg-cyan-700 hover:bg-cyan-800 disabled:opacity-50 text-white text-xs font-black rounded-xl shadow-md transition flex items-center justify-center space-x-2 cursor-pointer"
                             style="background-color: #0e7490; color: #ffffff;">
                         <i class="fa-solid text-amber-300" :class="isSubmitting ? 'fa-spinner fa-spin' : 'fa-paper-plane'"></i>
@@ -923,14 +1090,28 @@
     </div>
 
     <script>
-        window.qrRequestCreateForm = function(componentsList, rackGroupsList, initialSelectedId) {
+        window.qrRequestCreateForm = function(
+            componentsList,
+            rackGroupsList,
+            initialSelectedId,
+            categoryGroupsList = [],
+            maxStoreTickets = 2000,
+            maxStickersPerPdf = 200
+        ) {
             return {
                 components: componentsList || [],
                 rackGroups: rackGroupsList || [],
+                categoryGroups: categoryGroupsList || [],
+                maxStoreTickets: parseInt(maxStoreTickets) || 2000,
+                maxStickersPerPdf: parseInt(maxStickersPerPdf) || 200,
                 selectionMode: 'single',
 
                 // State Mode Satuan
                 selectedId: initialSelectedId ? String(initialSelectedId) : '',
+
+                // State Mode Semua Komponen
+                allCategoryFilter: 'all',
+                allRackStatusFilter: 'all',
 
                 // State Mode Berdasarkan Rak
                 selectedRackIds: [],
@@ -956,13 +1137,16 @@
                 bulkPage: 1,
                 bulkPerPage: 50,
 
-                // State Format Label & Keranjang
+                // State Format Label & Keranjang (Berpaginasi)
                 selectedTypeRack: false,
                 selectedTypeCard: true, // Default aktif label kartu
                 qtyRack: 1,
                 qtyCard: 2, // Default 2 label stiker kartu (1 baris pada HVS)
                 itemNotes: '',
                 cartItems: [],
+                cartSearch: '',
+                cartPage: 1,
+                cartPerPage: 50,
                 showToast: false,
                 toastMessage: 'Berhasil dimasukkan ke keranjang pengajuan!',
                 toastTimer: null,
@@ -1090,6 +1274,7 @@
                 },
 
                 get shouldShowBulkChecklist() {
+                    if (this.selectionMode === 'all') return true;
                     if (this.selectionMode === 'rack') return this.selectedRackIds.length > 0;
                     if (this.selectionMode === 'unassigned') return true;
                     if (this.selectionMode === 'paste') return this.pasteEvaluated;
@@ -1098,6 +1283,20 @@
                 },
 
                 get baseBulkComponents() {
+                    if (this.selectionMode === 'all') {
+                        return this.components.filter(c => {
+                            if (this.allCategoryFilter !== 'all' && (c.category || 'Belum Dikategorikan') !== this.allCategoryFilter) {
+                                return false;
+                            }
+                            if (this.allRackStatusFilter === 'assigned' && c.is_unassigned) {
+                                return false;
+                            }
+                            if (this.allRackStatusFilter === 'unassigned' && !c.is_unassigned) {
+                                return false;
+                            }
+                            return true;
+                        });
+                    }
                     if (this.selectionMode === 'rack') {
                         if (this.selectedRackIds.length === 0) return [];
                         const rackSet = new Set(this.selectedRackIds);
@@ -1130,12 +1329,22 @@
 
                 get filteredBulkComponents() {
                     const q = (this.bulkSearch || '').trim().toLowerCase();
+                    const { byCompId, byKey } = this.cartLookup;
+                    const needRack = this.selectedTypeRack;
+                    const needCard = this.selectedTypeCard;
+
                     return this.baseBulkComponents.filter(c => {
                         if (this.filterNeverQr && c.has_qr_history) return false;
                         if (this.filterStockOnly && !(c.total_stock > 0)) return false;
-                        if (this.filterNotInCart && this.isComponentFullyInCartForSelectedTypes(c.id)) return false;
+                        if (this.filterNotInCart) {
+                            const cid = String(c.id);
+                            const fullyInCart = (!needRack && !needCard)
+                                ? !!byCompId[cid]
+                                : ((!needRack || !!byKey[`${cid}:rack`]) && (!needCard || !!byKey[`${cid}:card`]));
+                            if (fullyInCart) return false;
+                        }
                         if (q) {
-                            const hay = ((c.part_number || '') + ' ' + (c.name || '') + ' ' + (c.location || '')).toLowerCase();
+                            const hay = ((c.part_number || '') + ' ' + (c.name || '') + ' ' + (c.category || '') + ' ' + (c.location || '')).toLowerCase();
                             if (!hay.includes(q)) return false;
                         }
                         return true;
@@ -1163,8 +1372,12 @@
                     return Math.min(safePage * this.bulkPerPage, this.filteredBulkComponents.length);
                 },
 
+                get bulkSelectedSet() {
+                    return new Set(this.bulkSelectedIds);
+                },
+
                 isBulkSelected(id) {
-                    return this.bulkSelectedIds.includes(String(id));
+                    return this.bulkSelectedSet.has(String(id));
                 },
 
                 toggleBulkItem(id) {
@@ -1180,8 +1393,35 @@
                 get isCurrentPageAllSelected() {
                     const pageItems = this.paginatedBulkComponents;
                     if (pageItems.length === 0) return false;
-                    const selectedSet = new Set(this.bulkSelectedIds);
+                    const selectedSet = this.bulkSelectedSet;
                     return pageItems.every(c => selectedSet.has(c.id));
+                },
+
+                get filteredSelectedCount() {
+                    const selectedSet = this.bulkSelectedSet;
+                    let count = 0;
+                    for (const comp of this.filteredBulkComponents) {
+                        if (selectedSet.has(comp.id)) count++;
+                    }
+                    return count;
+                },
+
+                get isAllFilteredSelected() {
+                    return this.filteredBulkComponents.length > 0
+                        && this.filteredSelectedCount === this.filteredBulkComponents.length;
+                },
+
+                get isSomeFilteredSelected() {
+                    return this.filteredSelectedCount > 0 && !this.isAllFilteredSelected;
+                },
+
+                toggleSelectAllFiltered() {
+                    if (this.isAllFilteredSelected) {
+                        const filteredSet = new Set(this.filteredBulkComponents.map(c => c.id));
+                        this.bulkSelectedIds = this.bulkSelectedIds.filter(id => !filteredSet.has(id));
+                    } else {
+                        this.selectAllFiltered();
+                    }
                 },
 
                 toggleSelectCurrentPage() {
@@ -1230,19 +1470,69 @@
                     return this.bulkSelectedIds.length > 0;
                 },
 
+                get cartLookup() {
+                    const byCompId = {};
+                    const byKey = {};
+                    for (let i = 0; i < this.cartItems.length; i++) {
+                        const item = this.cartItems[i];
+                        const cid = String(item.component_id);
+                        byCompId[cid] = true;
+                        byKey[`${cid}:${item.label_type}`] = true;
+                    }
+                    return { byCompId, byKey };
+                },
+
                 isComponentInCart(compId) {
-                    const strId = String(compId);
-                    return this.cartItems.some(item => String(item.component_id) === strId);
+                    return !!this.cartLookup.byCompId[String(compId)];
                 },
 
                 isComponentFullyInCartForSelectedTypes(compId) {
                     const strId = String(compId);
+                    const { byCompId, byKey } = this.cartLookup;
                     if (!this.selectedTypeRack && !this.selectedTypeCard) {
-                        return this.isComponentInCart(strId);
+                        return !!byCompId[strId];
                     }
-                    const hasRack = !this.selectedTypeRack || this.cartItems.some(i => String(i.component_id) === strId && i.label_type === 'rack');
-                    const hasCard = !this.selectedTypeCard || this.cartItems.some(i => String(i.component_id) === strId && i.label_type === 'card');
+                    const hasRack = !this.selectedTypeRack || !!byKey[`${strId}:rack`];
+                    const hasCard = !this.selectedTypeCard || !!byKey[`${strId}:card`];
                     return hasRack && hasCard;
+                },
+
+                get filteredCartEntries() {
+                    const q = (this.cartSearch || '').trim().toLowerCase();
+                    const entries = [];
+                    for (let i = 0; i < this.cartItems.length; i++) {
+                        const item = this.cartItems[i];
+                        if (q) {
+                            const hay = ((item.part_number || '') + ' ' + (item.name || '') + ' ' + (item.location || '') + ' ' + (item.label_name || '') + ' ' + (item.notes || '')).toLowerCase();
+                            if (!hay.includes(q)) continue;
+                        }
+                        entries.push({ item, idx: i });
+                    }
+                    return entries;
+                },
+
+                get totalCartPages() {
+                    return Math.max(1, Math.ceil(this.filteredCartEntries.length / this.cartPerPage));
+                },
+
+                get paginatedCartEntries() {
+                    if (this.cartItems.length <= 25 && !this.cartSearch) {
+                        return this.filteredCartEntries;
+                    }
+                    const safePage = Math.min(this.cartPage, this.totalCartPages);
+                    const start = (safePage - 1) * this.cartPerPage;
+                    return this.filteredCartEntries.slice(start, start + this.cartPerPage);
+                },
+
+                get cartRangeStart() {
+                    if (this.filteredCartEntries.length === 0) return 0;
+                    const safePage = Math.min(this.cartPage, this.totalCartPages);
+                    return ((safePage - 1) * this.cartPerPage) + 1;
+                },
+
+                get cartRangeEnd() {
+                    const safePage = Math.min(this.cartPage, this.totalCartPages);
+                    return Math.min(safePage * this.cartPerPage, this.filteredCartEntries.length);
                 },
 
                 get totalPhysicalStickers() {
@@ -1422,6 +1712,9 @@
 
                 removeFromCart(idx) {
                     this.cartItems.splice(idx, 1);
+                    if (this.cartPage > this.totalCartPages) {
+                        this.cartPage = this.totalCartPages;
+                    }
                 }
             };
         };

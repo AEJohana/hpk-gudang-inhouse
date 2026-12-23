@@ -30,23 +30,46 @@
 
     @php
         $locationFilter = $locationFilter ?? 'all';
+        $labelTypeFilter = $labelTypeFilter ?? 'all';
+        $labelTypeSummary = $labelTypeSummary ?? ['all' => $filteredTotal ?? $qrRequests->total(), 'rack' => 0, 'card' => 0];
         $locationOptions = $locationOptions ?? collect();
         $unassignedTicketCount = $unassignedTicketCount ?? 0;
         $activeLocationLabel = $activeLocationLabel ?? null;
         $filteredTotal = $filteredTotal ?? $qrRequests->total();
+        $canShowAllPerPage = $canShowAllPerPage ?? false;
+        $isAllPerPage = $isAllPerPage ?? false;
+        $defaultBulkSortBy = ctype_digit((string) $locationFilter) ? 'rack' : 'part_number';
         $baseQuery = array_filter([
             'q' => request('q'),
             'location_filter' => $locationFilter !== 'all' ? $locationFilter : null,
+            'label_type_filter' => $labelTypeFilter !== 'all' ? $labelTypeFilter : null,
+            'per_page' => request('per_page'),
         ], fn ($v) => $v !== null && $v !== '');
     @endphp
 
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6"
-         @live-filter-updated="if ($event.detail.ids) { allIds = $event.detail.ids; selectedIds = selectedIds.filter(id => allIds.includes(id)); }"
+         @live-filter-updated="if ($event.detail.ids) { allIds = $event.detail.ids; const allowed = new Set(allIds); selectedIds = selectedIds.filter(id => allowed.has(id)); }"
          x-data="{
             selectedIds: [],
             allIds: {{ json_encode($qrRequests->pluck('id')->values()->all()) }},
+            sortBy: '{{ $defaultBulkSortBy }}',
+            justPrinted: false,
+            get selectedSet() {
+                return new Set(this.selectedIds);
+            },
+            isSelected(id) {
+                return this.selectedSet.has(id);
+            },
+            toggleOne(id) {
+                const idx = this.selectedIds.indexOf(id);
+                if (idx >= 0) {
+                    this.selectedIds.splice(idx, 1);
+                } else {
+                    this.selectedIds.push(id);
+                }
+            },
             toggleAll() {
-                if (this.selectedIds.length === this.allIds.length) {
+                if (this.isAllSelected) {
                     this.selectedIds = [];
                 } else {
                     this.selectedIds = [...this.allIds];
@@ -54,6 +77,9 @@
             },
             get isAllSelected() {
                 return this.allIds.length > 0 && this.selectedIds.length === this.allIds.length;
+            },
+            get isSomeSelected() {
+                return this.selectedIds.length > 0 && !this.isAllSelected;
             }
          }">
 
@@ -154,14 +180,14 @@
                 <!-- 2. Subtle Divider (Desktop Only) -->
                 <div class="hidden md:block w-px h-6 bg-slate-200/90 mx-1"></div>
 
-                <!-- 3. Integrated Live Location Filter & Search Capsule -->
+                <!-- 3. Integrated Live Location Filter, Label Type Filter & Search Capsule -->
                 <form method="GET" action="{{ route('qr-requests.index') }}" data-live-filter data-live-target="#qr-requests-results" class="w-full lg:w-auto flex flex-col sm:flex-row items-center gap-1.5">
                     <input type="hidden" name="status" value="{{ $currentStatus }}" data-default-value="{{ $currentStatus }}">
 
                     <select name="location_filter"
                             data-default-value="all"
                             data-smart-placeholder="Cari rak / lokasi..."
-                            class="w-full sm:w-48 py-1.5 px-3 text-xs rounded-xl md:rounded-full border border-slate-200 bg-slate-50/80 hover:bg-slate-100/60 focus:bg-white focus:outline-hidden focus:border-[#0a2342] focus:ring-1 focus:ring-[#0a2342] text-slate-700 font-semibold transition cursor-pointer">
+                            class="w-full sm:w-44 py-1.5 px-3 text-xs rounded-xl md:rounded-full border border-slate-200 bg-slate-50/80 hover:bg-slate-100/60 focus:bg-white focus:outline-hidden focus:border-[#0a2342] focus:ring-1 focus:ring-[#0a2342] text-slate-700 font-semibold transition cursor-pointer">
                         <option value="all" {{ $locationFilter === 'all' ? 'selected' : '' }}>Semua Lokasi Rak</option>
                         <option value="unassigned" {{ $locationFilter === 'unassigned' ? 'selected' : '' }}>Belum Punya Rak ({{ $unassignedTicketCount }})</option>
                         @foreach ($locationOptions as $locOpt)
@@ -171,7 +197,17 @@
                         @endforeach
                     </select>
 
-                    <div class="relative w-full sm:w-64">
+                    <select name="label_type_filter"
+                            data-default-value="all"
+                            data-smart-search="false"
+                            title="Filter Jenis Label QR"
+                            class="w-full sm:w-40 py-1.5 px-3 text-xs rounded-xl md:rounded-full border border-slate-200 bg-slate-50/80 hover:bg-slate-100/60 focus:bg-white focus:outline-hidden focus:border-[#0a2342] focus:ring-1 focus:ring-[#0a2342] text-slate-700 font-semibold transition cursor-pointer">
+                        <option value="all" {{ $labelTypeFilter === 'all' ? 'selected' : '' }}>Semua Jenis ({{ number_format($labelTypeSummary['all'] ?? 0) }})</option>
+                        <option value="rack" {{ $labelTypeFilter === 'rack' ? 'selected' : '' }}>Label QR Rak ({{ number_format($labelTypeSummary['rack'] ?? 0) }})</option>
+                        <option value="card" {{ $labelTypeFilter === 'card' ? 'selected' : '' }}>Label QR Kartu ({{ number_format($labelTypeSummary['card'] ?? 0) }})</option>
+                    </select>
+
+                    <div class="relative w-full sm:w-56">
                         <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
                             <i class="fa-solid fa-magnifying-glass text-xs"></i>
                         </div>
@@ -197,54 +233,24 @@
 
         <div id="qr-requests-results">
         @fragment('results')
+        @php
+            $locationFilter = $locationFilter ?? 'all';
+            $labelTypeFilter = $labelTypeFilter ?? 'all';
+            $filteredTotal = $filteredTotal ?? $qrRequests->total();
+            $canShowAllPerPage = $canShowAllPerPage ?? ($filteredTotal > 0 && $filteredTotal <= 2000);
+            $isAllPerPage = $isAllPerPage ?? false;
+            $isCompactAllView = $qrRequests->count() > 100;
+        @endphp
         <div data-live-meta data-page-ids='@json($qrRequests->pluck("id")->values())'>
 
-        @can('label-qr.print')
-        @if ($filteredTotal > 0 && ($locationFilter !== 'all' || request()->filled('q') || $filteredTotal > $qrRequests->count()))
-            <div class="mb-3 px-4 py-3 rounded-2xl bg-cyan-50/80 border border-cyan-200/90 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-2xs">
-                <div class="flex items-center gap-2.5 text-xs text-cyan-950">
-                    <span class="w-8 h-8 rounded-xl bg-cyan-700 text-white flex items-center justify-center shrink-0 shadow-xs">
-                        <i class="fa-solid fa-print text-xs"></i>
-                    </span>
-                    <div>
-                        <div class="font-extrabold">
-                            Menampilkan {{ $qrRequests->count() }} dari {{ number_format($filteredTotal) }} tiket cocok filter
-                            @if ($activeLocationLabel)
-                                <span class="inline-flex items-center px-2 py-0.5 ms-1 rounded-md bg-white border border-cyan-200 text-cyan-800 font-mono text-[10px]">
-                                    {{ $activeLocationLabel }}
-                                </span>
-                            @endif
-                        </div>
-                        <p class="text-[11px] text-cyan-800/80">
-                            Cetak semua tiket sesuai filter sekaligus (urut rapi berdasarkan alamat rak fisik{{ $filteredTotal > 300 ? ', maks. 300 tiket per cetak' : '' }}).
-                        </p>
-                    </div>
-                </div>
-
-                <form method="POST" action="{{ route('qr-requests.bulk-print') }}" target="_blank" class="shrink-0">
-                    @csrf
-                    <input type="hidden" name="print_filtered" value="1">
-                    <input type="hidden" name="status" value="{{ $currentStatus }}">
-                    <input type="hidden" name="location_filter" value="{{ $locationFilter }}">
-                    <input type="hidden" name="q" value="{{ request('q') }}">
-                    <button type="submit"
-                            class="w-full sm:w-auto px-4 py-2 bg-[#0a2342] hover:bg-slate-800 text-white text-xs font-extrabold rounded-xl shadow-xs transition inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap">
-                        <i class="fa-solid fa-file-pdf text-amber-300"></i>
-                        <span>Cetak Semua {{ number_format(min($filteredTotal, 300)) }} Tiket Terfilter (A4)</span>
-                    </button>
-                </form>
-            </div>
-        @endif
-        @endcan
-
-        <x-pagination-bar :paginator="$qrRequests" position="top" />
+        <x-pagination-bar :paginator="$qrRequests" position="top" :allowAll="$canShowAllPerPage" :isAllSelected="$isAllPerPage" />
 
         @php
             $activeSearchQuery = $searchQuery ?? trim((string) request('q', ''));
-            $hasActiveFilter = $activeSearchQuery !== '' || $locationFilter !== 'all';
+            $hasActiveFilter = $activeSearchQuery !== '' || $locationFilter !== 'all' || $labelTypeFilter !== 'all';
             if ($hasActiveFilter) {
                 $emptyTitle = 'Tidak ada antrean yang cocok';
-                $emptyDescription = 'Tidak ditemukan permintaan label QR yang sesuai dengan filter lokasi atau kata kunci pencarian saat ini.';
+                $emptyDescription = 'Tidak ditemukan permintaan label QR yang sesuai dengan filter lokasi, jenis label, atau kata kunci pencarian saat ini.';
             } elseif ($currentStatus === 'pending') {
                 $emptyTitle = 'Tidak ada antrean label menunggu dicetak';
                 $emptyDescription = 'Semua permintaan label QR sudah diproses. Ajukan permintaan baru untuk mencetak Label QR Rak maupun Kartu.';
@@ -261,13 +267,13 @@
         <!-- Mobile Card View (< md) -->
         <div class="block md:hidden space-y-3">
             @forelse ($qrRequests as $qr)
-                <div class="mobile-data-card" :class="selectedIds.includes({{ $qr->id }}) ? 'ring-2 ring-cyan-500 bg-cyan-50/30' : ''">
+                <div class="mobile-data-card" :class="isSelected({{ $qr->id }}) ? 'ring-2 ring-cyan-500 bg-cyan-50/30' : ''">
                     <div class="flex items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
                         <div class="flex items-center space-x-2.5">
                             @can('label-qr.print')
                             <input type="checkbox" 
-                                   value="{{ $qr->id }}" 
-                                   x-model.number="selectedIds" 
+                                   :checked="isSelected({{ $qr->id }})"
+                                   @change="toggleOne({{ $qr->id }})"
                                    class="rounded text-cyan-600 focus:ring-cyan-500 h-4 w-4 border-slate-300 cursor-pointer">
                             @endcan
                             <div>
@@ -286,7 +292,13 @@
                             : null;
                     @endphp
                     <div class="flex items-center space-x-3 py-1">
-                        <img src="{{ $qr->component?->image_url ?? asset('images/logo_hpk.webp') }}" loading="lazy" class="w-12 h-12 rounded-xl object-cover border border-slate-200 bg-white shadow-xs flex-shrink-0">
+                        @if ($isCompactAllView)
+                            <div class="w-10 h-10 rounded-xl border border-slate-200 bg-slate-50 text-cyan-700 flex items-center justify-center shrink-0">
+                                <i class="fa-solid fa-qrcode text-sm"></i>
+                            </div>
+                        @else
+                            <img src="{{ $qr->component?->image_url ?? asset('images/logo_hpk.webp') }}" loading="lazy" class="w-12 h-12 rounded-xl object-cover border border-slate-200 bg-white shadow-xs flex-shrink-0">
+                        @endif
                         <div class="min-w-0 flex-1">
                             <div class="flex items-center gap-1.5 flex-wrap">
                                 <span class="font-mono font-bold text-slate-900 text-xs truncate">{{ $qr->component?->part_number ?? '-' }}</span>
@@ -353,8 +365,9 @@
                                 <input type="checkbox" 
                                        @change="toggleAll()" 
                                        :checked="isAllSelected" 
+                                       x-effect="$el.indeterminate = isSomeSelected"
                                        class="rounded text-cyan-600 focus:ring-cyan-500 h-4 w-4 border-slate-300 cursor-pointer"
-                                       title="Pilih Semua Tiket di Halaman Ini">
+                                       title="Pilih Semua Tiket yang Ditampilkan">
                             </th>
                             @endcan
                             <th class="py-2.5 px-3 whitespace-nowrap">No. Request &amp; Tanggal</th>
@@ -367,12 +380,12 @@
                     </thead>
                     <tbody class="divide-y divide-slate-100 text-xs">
                         @forelse ($qrRequests as $qr)
-                            <tr class="hover:bg-slate-50/70 transition" :class="selectedIds.includes({{ $qr->id }}) ? 'bg-cyan-50/50' : ''">
+                            <tr class="hover:bg-slate-50/70 transition" :class="isSelected({{ $qr->id }}) ? 'bg-cyan-50/50' : ''">
                                 @can('label-qr.print')
                                 <td class="py-3 px-3 text-center">
                                     <input type="checkbox" 
-                                           value="{{ $qr->id }}" 
-                                           x-model.number="selectedIds" 
+                                           :checked="isSelected({{ $qr->id }})"
+                                           @change="toggleOne({{ $qr->id }})"
                                            class="rounded text-cyan-600 focus:ring-cyan-500 h-4 w-4 border-slate-300 cursor-pointer">
                                 </td>
                                 @endcan
@@ -389,7 +402,13 @@
                                 @endphp
                                 <td class="py-3 px-3">
                                     <div class="flex items-center space-x-2.5">
-                                        <img src="{{ $qr->component?->image_url ?? asset('images/logo_hpk.webp') }}" loading="lazy" class="w-9 h-9 rounded-xl object-cover border border-slate-200 bg-white shadow-xs shrink-0">
+                                        @if ($isCompactAllView)
+                                            <div class="w-8 h-8 rounded-lg border border-slate-200 bg-slate-50 text-cyan-700 flex items-center justify-center shrink-0">
+                                                <i class="fa-solid fa-qrcode text-xs"></i>
+                                            </div>
+                                        @else
+                                            <img src="{{ $qr->component?->image_url ?? asset('images/logo_hpk.webp') }}" loading="lazy" class="w-9 h-9 rounded-xl object-cover border border-slate-200 bg-white shadow-xs shrink-0">
+                                        @endif
                                         <div class="min-w-0">
                                             <div class="flex items-center gap-1.5">
                                                 <span class="font-mono font-bold text-slate-900 text-xs truncate max-w-[190px]">{{ $qr->component?->part_number ?? '-' }}</span>
@@ -469,7 +488,7 @@
         </div>
 
         @can('label-qr.print')
-        <!-- Floating Action Bar Cetak Bersamaan Massal -->
+        <!-- Floating Action Bar Cetak & Download PDF Massal -->
         <div x-show="selectedIds.length > 0"
              x-transition:enter="transition ease-out duration-300"
              x-transition:enter-start="opacity-0 translate-y-8"
@@ -477,31 +496,58 @@
              x-transition:leave="transition ease-in duration-200"
              x-transition:leave-start="opacity-100 translate-y-0"
              x-transition:leave-end="opacity-0 translate-y-8"
-             class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white px-5 py-3.5 rounded-2xl shadow-2xl border border-slate-700/80 flex items-center gap-4 max-w-xl w-[92%] sm:w-auto"
+             class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white px-4 sm:px-5 py-3 rounded-2xl shadow-2xl border border-slate-700/80 flex flex-wrap items-center justify-center sm:justify-between gap-2.5 sm:gap-3.5 max-w-3xl w-[94%] sm:w-auto"
              style="display: none;">
-            <div class="flex items-center space-x-2.5">
-                <span class="w-7 h-7 rounded-lg bg-cyan-400 text-slate-950 font-black text-xs flex items-center justify-center shadow-xs"
-                      x-text="selectedIds.length"></span>
-                <span class="text-xs font-bold text-slate-200">Tiket Terpilih</span>
+            <div class="flex items-center space-x-2">
+                <span class="min-w-[28px] h-7 px-2 rounded-lg bg-cyan-400 text-slate-950 font-black text-xs flex items-center justify-center shadow-xs"
+                      x-text="selectedIds.length.toLocaleString('id-ID')"></span>
+                <div class="leading-tight">
+                    <span class="text-xs font-bold text-white block">Tiket Terpilih</span>
+                    <span class="text-[10px] text-slate-400 block">Otomatis pisah Rak/Kartu &amp; @10 hal PDF</span>
+                </div>
             </div>
 
-            <form method="POST" action="{{ route('qr-requests.bulk-print') }}" target="_blank" class="flex items-center gap-2">
+            <form method="POST"
+                  action="{{ route('qr-requests.bulk-print') }}"
+                  target="_blank"
+                  @submit="justPrinted = true"
+                  class="flex flex-wrap items-center justify-center gap-2">
                 @csrf
-                <template x-for="id in selectedIds" :key="id">
-                    <input type="hidden" name="ids[]" :value="id">
-                </template>
+                <input type="hidden" name="ids_json" :value="JSON.stringify(selectedIds)">
+
+                <select name="sort_by"
+                        x-model="sortBy"
+                        data-smart-search="false"
+                        title="Urutan Stiker di Lembar A4"
+                        class="px-2.5 py-2 bg-slate-800 border border-slate-600 text-slate-100 text-[11px] font-bold rounded-xl focus:outline-none focus:border-cyan-400 cursor-pointer">
+                    <option value="part_number">Urut: Kode Part (A–Z)</option>
+                    <option value="name">Urut: Nama Komponen (A–Z)</option>
+                    <option value="rack">Urut: Alamat Rak Fisik</option>
+                </select>
+
                 <button type="submit" 
-                        class="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-white font-extrabold text-xs rounded-xl shadow-md transition flex items-center gap-1.5 cursor-pointer">
-                    <i class="fa-solid fa-print text-amber-300"></i>
-                    <span>Cetak Bersamaan (A4)</span>
+                        class="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-white font-extrabold text-xs rounded-xl shadow-md transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap">
+                    <i class="fa-solid fa-file-pdf text-amber-300"></i>
+                    <span>Cetak / Download PDF (A4)</span>
                 </button>
             </form>
 
-            <button type="button" 
-                    @click="selectedIds = []" 
-                    class="text-xs text-slate-400 hover:text-white transition px-2 py-1 font-semibold cursor-pointer">
-                Batal
-            </button>
+            <div class="flex items-center gap-1.5">
+                <button type="button"
+                        x-show="justPrinted"
+                        @click="window.location.reload()"
+                        class="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold rounded-lg transition flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                        title="Muat ulang daftar antrean untuk melihat status terbaru">
+                    <i class="fa-solid fa-rotate-right text-[10px]"></i>
+                    <span>Muat Ulang</span>
+                </button>
+
+                <button type="button" 
+                        @click="selectedIds = []; justPrinted = false;" 
+                        class="text-xs text-slate-400 hover:text-white transition px-2 py-1 font-semibold cursor-pointer">
+                    Batal
+                </button>
+            </div>
         </div>
         @endcan
 

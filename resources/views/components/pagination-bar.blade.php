@@ -3,6 +3,8 @@
     'position' => 'bottom',
     'wrapperClass' => null,
     'showPerPage' => null,
+    'allowAll' => false,
+    'isAllSelected' => false,
 ])
 
 @php
@@ -18,6 +20,10 @@
 
 @if ($shouldRender)
     <div {{ $attributes->merge(['class' => $resolvedClass]) }}>
-        {{ $paginator->links('vendor.pagination.tailwind', ['showPerPage' => $resolveShowPerPage]) }}
+        {{ $paginator->links('vendor.pagination.tailwind', [
+            'showPerPage' => $resolveShowPerPage,
+            'allowAll' => (bool) $allowAll,
+            'isAllSelected' => (bool) $isAllSelected,
+        ]) }}
     </div>
 @endif

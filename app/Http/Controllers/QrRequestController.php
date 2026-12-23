@@ -15,6 +15,10 @@ use Spatie\Activitylog\Models\Activity;
 
 class QrRequestController extends Controller
 {
+    public const MAX_STORE_TICKETS = 2000;
+    public const MAX_ALL_PER_PAGE = 2000;
+    public const MAX_STICKERS_PER_PDF = 200; // 10 halaman A4 (20 stiker/halaman)
+
     public function index(Request $request)
     {
         $status = $request->get('status');
@@ -23,6 +27,11 @@ class QrRequestController extends Controller
         $rawLocationFilter = trim((string) $request->get('location_filter', 'all'));
         $locationFilter = ($rawLocationFilter === 'unassigned' || ctype_digit($rawLocationFilter))
             ? $rawLocationFilter
+            : 'all';
+
+        $rawLabelTypeFilter = trim((string) $request->get('label_type_filter', 'all'));
+        $labelTypeFilter = in_array($rawLabelTypeFilter, ['all', 'rack', 'card'], true)
+            ? $rawLabelTypeFilter
             : 'all';
 
         $holdingLocationIds = $this->resolveHoldingLocationIds();
@@ -40,21 +49,51 @@ class QrRequestController extends Controller
         );
 
         $query = QrRequest::with(['component.defaultLocation', 'requestedBy']);
-        $this->applyIndexFilters($query, $request, $currentStatus, $locationFilter, $holdingLocationIds);
+        $this->applyIndexFilters($query, $request, $currentStatus, $locationFilter, $holdingLocationIds, 'all');
 
-        $qrRequests = $query->latest()->paginate($this->resolvePerPage($request, 15))->withQueryString();
-        $filteredTotal = (int) $qrRequests->total();
+        $labelTypeCounts = (clone $query)
+            ->selectRaw("
+                COUNT(*) as all_count,
+                COUNT(CASE WHEN qr_requests.label_type = 'rack' THEN 1 END) as rack_count,
+                COUNT(CASE WHEN qr_requests.label_type != 'rack' THEN 1 END) as card_count
+            ")
+            ->first();
+        $labelTypeSummary = [
+            'all' => (int) ($labelTypeCounts->all_count ?? 0),
+            'rack' => (int) ($labelTypeCounts->rack_count ?? 0),
+            'card' => (int) ($labelTypeCounts->card_count ?? 0),
+        ];
+
+        if ($labelTypeFilter === 'rack') {
+            $query->where('qr_requests.label_type', 'rack');
+        } elseif ($labelTypeFilter === 'card') {
+            $query->whereIn('qr_requests.label_type', ['card', 'item', 'box']);
+        }
+
+        $filteredTotal = (int) (clone $query)->count();
+        $canShowAllPerPage = $filteredTotal > 0 && $filteredTotal <= self::MAX_ALL_PER_PAGE;
+        $rawPerPage = strtolower(trim((string) $request->query('per_page', '')));
+        $isAllPerPage = $rawPerPage === 'all' && $canShowAllPerPage;
+        $perPage = $isAllPerPage ? max(1, $filteredTotal) : $this->resolvePerPage($request, 15);
+
+        $qrRequests = $query->latest()->paginate($perPage)->withQueryString();
         $searchQuery = trim((string) $request->input('q', ''));
+        $maxStickersPerPdf = self::MAX_STICKERS_PER_PDF;
 
         return view('qr_requests.index', compact(
             'qrRequests',
             'currentStatus',
             'counts',
             'locationFilter',
+            'labelTypeFilter',
+            'labelTypeSummary',
             'locationOptions',
             'unassignedTicketCount',
             'activeLocationLabel',
             'filteredTotal',
+            'canShowAllPerPage',
+            'isAllPerPage',
+            'maxStickersPerPdf',
             'searchQuery'
         ))->fragmentIf($request->boolean('_live'), 'results');
     }
@@ -125,6 +164,7 @@ class QrRequestController extends Controller
         }
 
         $rackGroupsMap = [];
+        $categoryCountsMap = [];
         $unassignedCount = 0;
 
         $componentsJson = $components->map(function (Component $comp) use (
@@ -133,8 +173,15 @@ class QrRequestController extends Controller
             $pendingQrMap,
             $recentRackMovedDaysMap,
             &$rackGroupsMap,
+            &$categoryCountsMap,
             &$unassignedCount
         ) {
+            $categoryLabel = trim((string) $comp->category_label);
+            if ($categoryLabel === '') {
+                $categoryLabel = 'Belum Dikategorikan';
+            }
+            $categoryCountsMap[$categoryLabel] = ($categoryCountsMap[$categoryLabel] ?? 0) + 1;
+
             $loc = $comp->relationLoaded('defaultLocation') ? $comp->defaultLocation : null;
             $locId = $comp->default_location_id ? (int) $comp->default_location_id : null;
             $isUnassigned = !$locId
@@ -190,7 +237,7 @@ class QrRequestController extends Controller
                 'id' => (string) $comp->id,
                 'part_number' => $comp->part_number,
                 'name' => $comp->name,
-                'category' => $comp->category_label,
+                'category' => $categoryLabel,
                 'uom' => $comp->uom ?: 'Pcs',
                 'location_id' => $isUnassigned ? null : ($locId ? (string) $locId : null),
                 'rack_code' => $rackCode,
@@ -233,12 +280,30 @@ class QrRequestController extends Controller
             })
             ->values();
 
+        $categoryGroups = collect($categoryCountsMap)
+            ->map(fn ($cnt, $name) => ['name' => (string) $name, 'count' => (int) $cnt])
+            ->sort(function (array $a, array $b) {
+                $aUncat = strcasecmp($a['name'], 'Belum Dikategorikan') === 0 ? 1 : 0;
+                $bUncat = strcasecmp($b['name'], 'Belum Dikategorikan') === 0 ? 1 : 0;
+                if ($aUncat !== $bUncat) {
+                    return $aUncat <=> $bUncat;
+                }
+                return strnatcasecmp($a['name'], $b['name']);
+            })
+            ->values();
+
+        $maxStoreTickets = self::MAX_STORE_TICKETS;
+        $maxStickersPerPdf = self::MAX_STICKERS_PER_PDF;
+
         return view('qr_requests.create', compact(
             'components',
             'selectedComponentId',
             'componentsJson',
             'rackGroups',
-            'unassignedCount'
+            'categoryGroups',
+            'unassignedCount',
+            'maxStoreTickets',
+            'maxStickersPerPdf'
         ));
     }
 
@@ -268,13 +333,13 @@ class QrRequestController extends Controller
         }
 
         $validatedData = validator(['items' => $items], [
-            'items' => 'required|array|min:1|max:500',
+            'items' => 'required|array|min:1|max:' . self::MAX_STORE_TICKETS,
             'items.*.component_id' => 'required|exists:components,id',
             'items.*.label_type' => 'required|in:rack,card,item,box',
             'items.*.print_qty' => 'required|integer|min:1|max:5000',
             'items.*.notes' => 'nullable|string|max:255',
         ], [
-            'items.max' => 'Maksimal 500 tiket per sekali pengajuan agar sistem tetap optimal.',
+            'items.max' => 'Maksimal ' . number_format(self::MAX_STORE_TICKETS) . ' tiket per sekali pengajuan agar sistem tetap optimal.',
         ])->validate();
 
         $componentIds = collect($validatedData['items'])
@@ -296,9 +361,10 @@ class QrRequestController extends Controller
         }
 
         $monthPrefix = 'QR-REQ-' . date('Ym') . '-';
-        $createdRequests = [];
+        $createdCount = 0;
+        $firstRequestNumber = null;
 
-        DB::transaction(function () use ($validatedData, $componentsById, $monthPrefix, &$createdRequests) {
+        DB::transaction(function () use ($validatedData, $componentsById, $monthPrefix, &$createdCount, &$firstRequestNumber) {
             $usedNumbers = array_flip(
                 QrRequest::where('request_number', 'like', $monthPrefix . '%')
                     ->pluck('request_number')
@@ -306,26 +372,30 @@ class QrRequestController extends Controller
             );
 
             $userId = auth()->id();
+            $totalItems = count($validatedData['items']);
 
-            foreach ($validatedData['items'] as $item) {
-                $requestNumber = $this->generateUniqueRequestNumber($monthPrefix, $usedNumbers);
-                $normalizedType = in_array($item['label_type'], ['card', 'item'], true) ? 'card' : $item['label_type'];
+            if ($totalItems <= 10) {
+                $createdRequests = [];
+                foreach ($validatedData['items'] as $item) {
+                    $requestNumber = $this->generateUniqueRequestNumber($monthPrefix, $usedNumbers);
+                    $normalizedType = in_array($item['label_type'], ['card', 'item'], true) ? 'card' : $item['label_type'];
 
-                $qrRequest = QrRequest::create([
-                    'request_number' => $requestNumber,
-                    'component_id' => $item['component_id'],
-                    'label_type' => $normalizedType,
-                    'print_qty' => $item['print_qty'],
-                    'notes' => $item['notes'] ?? null,
-                    'status' => 'pending',
-                    'requested_by' => $userId,
-                ]);
+                    $qrRequest = QrRequest::create([
+                        'request_number' => $requestNumber,
+                        'component_id' => $item['component_id'],
+                        'label_type' => $normalizedType,
+                        'print_qty' => $item['print_qty'],
+                        'notes' => $item['notes'] ?? null,
+                        'status' => 'pending',
+                        'requested_by' => $userId,
+                    ]);
 
-                $createdRequests[] = $qrRequest;
-            }
+                    $createdRequests[] = $qrRequest;
+                }
 
-            $totalCreated = count($createdRequests);
-            if ($totalCreated <= 10) {
+                $createdCount = count($createdRequests);
+                $firstRequestNumber = $createdRequests[0]->request_number ?? null;
+
                 foreach ($createdRequests as $qrRequest) {
                     $partNumber = $componentsById->get((int) $qrRequest->component_id)?->part_number ?? '-';
                     ActivityLogger::qr(
@@ -336,26 +406,65 @@ class QrRequestController extends Controller
                     );
                 }
             } else {
-                $rackCount = collect($createdRequests)->where('label_type', 'rack')->count();
-                $cardCount = $totalCreated - $rackCount;
+                $now = now();
+                $rowsToInsert = [];
+                $sampleNumbers = [];
+                $rackCount = 0;
+                $cardCount = 0;
+
+                foreach ($validatedData['items'] as $item) {
+                    $requestNumber = $this->generateUniqueRequestNumber($monthPrefix, $usedNumbers);
+                    $normalizedType = in_array($item['label_type'], ['card', 'item'], true) ? 'card' : $item['label_type'];
+
+                    if ($firstRequestNumber === null) {
+                        $firstRequestNumber = $requestNumber;
+                    }
+                    if (count($sampleNumbers) < 50) {
+                        $sampleNumbers[] = $requestNumber;
+                    }
+
+                    if ($normalizedType === 'rack') {
+                        $rackCount++;
+                    } else {
+                        $cardCount++;
+                    }
+
+                    $rowsToInsert[] = [
+                        'request_number' => $requestNumber,
+                        'component_id' => (int) $item['component_id'],
+                        'label_type' => $normalizedType,
+                        'print_qty' => (int) $item['print_qty'],
+                        'notes' => $item['notes'] ?? null,
+                        'status' => 'pending',
+                        'requested_by' => $userId,
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ];
+                }
+
+                foreach (array_chunk($rowsToInsert, 200) as $chunk) {
+                    QrRequest::insert($chunk);
+                }
+
+                $createdCount = count($rowsToInsert);
+
                 ActivityLogger::qr(
                     'created',
-                    "Mengajukan massal {$totalCreated} tiket permintaan label QR (Rak: {$rackCount}, Kartu: {$cardCount}).",
+                    "Mengajukan massal {$createdCount} tiket permintaan label QR (Rak: {$rackCount}, Kartu: {$cardCount}).",
                     null,
                     [
-                        'count' => $totalCreated,
+                        'count' => $createdCount,
                         'rack_count' => $rackCount,
                         'card_count' => $cardCount,
-                        'request_numbers' => collect($createdRequests)->pluck('request_number')->take(50)->all(),
+                        'request_numbers' => $sampleNumbers,
                     ]
                 );
             }
         });
 
-        $count = count($createdRequests);
-        $message = $count > 1
-            ? "Berhasil mengajukan {$count} permintaan cetak label QR ke dalam antrean!"
-            : "Permintaan label QR {$createdRequests[0]->request_number} berhasil dibuat!";
+        $message = $createdCount > 1
+            ? "Berhasil mengajukan {$createdCount} permintaan cetak label QR ke dalam antrean!"
+            : "Permintaan label QR {$firstRequestNumber} berhasil dibuat!";
 
         return redirect()->route('qr-requests.index')->with('success', $message);
     }
@@ -396,49 +505,231 @@ class QrRequestController extends Controller
             $qrRequest
         );
 
+        $requests = collect([$qrRequest]);
+
         return view('qr_requests.print_sheet', [
-            'qrRequests' => collect([$qrRequest]),
+            'qrRequests' => $requests,
             'qrRequest' => $qrRequest,
             'isBulk' => false,
+            'sheetPackages' => $this->buildSeparatedSheetPackages($requests),
+            'sortBy' => null,
         ]);
     }
 
     public function bulkPrint(Request $request)
     {
-        $isFilteredMode = $request->boolean('print_filtered');
+        $rawSortBy = trim((string) $request->input('sort_by', ''));
+        $sortBy = in_array($rawSortBy, ['rack', 'part_number', 'name'], true) ? $rawSortBy : 'rack';
 
-        if ($isFilteredMode) {
-            $status = $request->input('status');
-            $currentStatus = in_array($status, ['pending', 'printed', 'all'], true) ? $status : 'pending';
-            $rawLocationFilter = trim((string) $request->input('location_filter', 'all'));
-            $locationFilter = ($rawLocationFilter === 'unassigned' || ctype_digit($rawLocationFilter))
-                ? $rawLocationFilter
-                : 'all';
-            $holdingLocationIds = $this->resolveHoldingLocationIds();
+        // Mendukung input JSON tunggal (ids_json, kebal PHP max_input_vars=1000) maupun array ids[]
+        $rawIds = $request->input('ids', []);
+        if ($request->filled('ids_json')) {
+            $decoded = json_decode((string) $request->input('ids_json'), true);
+            if (is_array($decoded)) {
+                $rawIds = $decoded;
+            }
+        }
 
-            $query = QrRequest::with(['component.defaultLocation', 'requestedBy']);
-            $this->applyIndexFilters($query, $request, $currentStatus, $locationFilter, $holdingLocationIds);
+        $validated = validator(['ids' => $rawIds], [
+            'ids' => 'required|array|min:1|max:' . self::MAX_STORE_TICKETS,
+            'ids.*' => 'integer|min:1',
+        ], [
+            'ids.required' => 'Silakan pilih minimal 1 tiket label QR untuk dicetak.',
+            'ids.max' => 'Maksimal ' . number_format(self::MAX_STORE_TICKETS) . ' tiket per sekali cetak.',
+        ])->validate();
 
-            $qrRequests = $query->latest()->limit(300)->get();
-        } else {
-            $validated = $request->validate([
-                'ids' => 'required|array|min:1',
-                'ids.*' => 'integer|exists:qr_requests,id',
-            ]);
+        $uniqueIds = array_values(array_unique(array_map('intval', $validated['ids'])));
 
-            $qrRequests = QrRequest::with(['component.defaultLocation', 'requestedBy'])
-                ->whereIn('id', $validated['ids'])
-                ->get();
+        $hasLocationsTable = Schema::hasTable('locations') && Schema::hasColumn('components', 'default_location_id');
+        $withRelations = $hasLocationsTable ? ['component.defaultLocation', 'requestedBy'] : ['component', 'requestedBy'];
+
+        $qrRequests = collect();
+        foreach (array_chunk($uniqueIds, 500) as $idChunk) {
+            $qrRequests = $qrRequests->concat(
+                QrRequest::with($withRelations)->whereIn('id', $idChunk)->get()
+            );
         }
 
         if ($qrRequests->isEmpty()) {
             return redirect()->back()->with('error', 'Tidak ada tiket label yang valid untuk dicetak.');
         }
 
-        // Urutkan hasil cetak A4 sesuai alamat fisik rak (Rak -> Lantai -> Slot -> Part Number; tanpa rak di akhir)
-        $qrRequests = $qrRequests->sort(function (QrRequest $a, QrRequest $b) {
+        $qrRequests = $this->sortQrRequestModels($qrRequests, $sortBy);
+
+        $now = now();
+        foreach (array_chunk($qrRequests->pluck('id')->all(), 500) as $idChunk) {
+            QrRequest::whereIn('id', $idChunk)
+                ->where('status', 'pending')
+                ->update([
+                    'status' => 'printed',
+                    'printed_at' => $now,
+                ]);
+        }
+
+        foreach ($qrRequests as $qr) {
+            if ($qr->status === 'pending') {
+                $qr->status = 'printed';
+                $qr->printed_at = $now;
+            }
+        }
+
+        $sheetPackages = $this->buildSeparatedSheetPackages($qrRequests);
+        $rackPackagesCount = count(array_filter($sheetPackages, fn (array $p) => $p['group'] === 'rack'));
+        $cardPackagesCount = count(array_filter($sheetPackages, fn (array $p) => $p['group'] === 'card'));
+
+        ActivityLogger::qr(
+            'printed',
+            "Mencetak massal " . $qrRequests->count() . " dokumen label QR terpilih (" . count($sheetPackages) . " file paket A4).",
+            null,
+            [
+                'count' => $qrRequests->count(),
+                'sort_by' => $sortBy,
+                'packages_total' => count($sheetPackages),
+                'rack_packages' => $rackPackagesCount,
+                'card_packages' => $cardPackagesCount,
+                'request_numbers' => $qrRequests->pluck('request_number')->take(50)->all(),
+            ]
+        );
+
+        return view('qr_requests.print_sheet', [
+            'qrRequests' => $qrRequests,
+            'isBulk' => true,
+            'sheetPackages' => $sheetPackages,
+            'sortBy' => $sortBy,
+        ]);
+    }
+
+    /**
+     * Pisahkan mutlak tiket Label QR Rak vs Label QR Kartu dan pecah otomatis per 200 stiker (= 10 halaman A4).
+     */
+    protected function buildSeparatedSheetPackages($qrRequests): array
+    {
+        $maxPerPdf = self::MAX_STICKERS_PER_PDF;
+        $stickersPerPage = 20;
+        $packages = [];
+
+        $groups = [
+            [
+                'key' => 'rack',
+                'label' => 'Label QR Rak',
+                'prefix' => 'QR_Rak',
+                'multiplier' => 10,
+                'tickets' => $qrRequests->filter(fn (QrRequest $q) => $q->label_type === 'rack'),
+            ],
+            [
+                'key' => 'card',
+                'label' => 'Label QR Kartu',
+                'prefix' => 'QR_Kartu',
+                'multiplier' => 1,
+                'tickets' => $qrRequests->filter(fn (QrRequest $q) => in_array($q->label_type, ['card', 'item', 'box'], true)),
+            ],
+        ];
+
+        foreach ($groups as $group) {
+            $groupParts = [];
+            $currentItems = [];
+            $currentCount = 0;
+
+            foreach ($group['tickets'] as $ticket) {
+                $comp = $ticket->component;
+                if (!$comp) {
+                    continue;
+                }
+
+                $remaining = max(1, (int) $ticket->print_qty) * $group['multiplier'];
+                $partNumber = (string) ($comp->part_number ?? '-');
+                $compName = (string) ($comp->name ?? 'Komponen');
+
+                while ($remaining > 0) {
+                    $spaceLeft = $maxPerPdf - $currentCount;
+                    $take = min($remaining, $spaceLeft);
+
+                    $currentItems[] = [
+                        'part_number' => $partNumber,
+                        'name' => $compName,
+                        'count' => $take,
+                    ];
+                    $currentCount += $take;
+                    $remaining -= $take;
+
+                    if ($currentCount >= $maxPerPdf) {
+                        $groupParts[] = [
+                            'items' => $currentItems,
+                            'sticker_count' => $currentCount,
+                        ];
+                        $currentItems = [];
+                        $currentCount = 0;
+                    }
+                }
+            }
+
+            if ($currentCount > 0) {
+                $groupParts[] = [
+                    'items' => $currentItems,
+                    'sticker_count' => $currentCount,
+                ];
+            }
+
+            $totalPartsInGroup = count($groupParts);
+            $runningPageStart = 1;
+
+            foreach ($groupParts as $idx => $part) {
+                $partIndex = $idx + 1;
+                $pageCount = (int) ceil($part['sticker_count'] / $stickersPerPage);
+                $pageStart = $runningPageStart;
+                $pageEnd = $runningPageStart + $pageCount - 1;
+                $runningPageStart = $pageEnd + 1;
+
+                $pageRangeTag = $pageStart === $pageEnd
+                    ? "Hal-{$pageStart}"
+                    : "Hal-{$pageStart}-{$pageEnd}";
+
+                $filename = $totalPartsInGroup > 1
+                    ? "{$group['prefix']}_Bagian-{$partIndex}_{$pageRangeTag}.pdf"
+                    : "{$group['prefix']}_{$pageRangeTag}.pdf";
+
+                $packages[] = [
+                    'id' => "{$group['key']}-{$partIndex}",
+                    'group' => $group['key'],
+                    'group_label' => $group['label'],
+                    'part_index' => $partIndex,
+                    'total_parts_in_group' => $totalPartsInGroup,
+                    'page_start' => $pageStart,
+                    'page_end' => $pageEnd,
+                    'page_count' => $pageCount,
+                    'sticker_count' => $part['sticker_count'],
+                    'filename' => $filename,
+                    'items' => $part['items'],
+                ];
+            }
+        }
+
+        return $packages;
+    }
+
+    /**
+     * Urutkan koleksi model QrRequest sesuai preferensi urutan cetak.
+     */
+    protected function sortQrRequestModels($qrRequests, string $sortBy)
+    {
+        return $qrRequests->sort(function (QrRequest $a, QrRequest $b) use ($sortBy) {
             $compA = $a->component;
             $compB = $b->component;
+
+            if ($sortBy === 'part_number') {
+                $partCmp = strnatcasecmp((string) ($compA?->part_number ?? ''), (string) ($compB?->part_number ?? ''));
+                return $partCmp !== 0 ? $partCmp : ($a->id <=> $b->id);
+            }
+
+            if ($sortBy === 'name') {
+                $nameCmp = strnatcasecmp((string) ($compA?->name ?? ''), (string) ($compB?->name ?? ''));
+                if ($nameCmp !== 0) {
+                    return $nameCmp;
+                }
+                $partCmp = strnatcasecmp((string) ($compA?->part_number ?? ''), (string) ($compB?->part_number ?? ''));
+                return $partCmp !== 0 ? $partCmp : ($a->id <=> $b->id);
+            }
+
             $locA = $compA?->default_full_location_code ?? '-';
             $locB = $compB?->default_full_location_code ?? '-';
             $unassignedA = ($locA === '-' || strtoupper($locA) === 'HOLDING') ? 1 : 0;
@@ -453,39 +744,9 @@ class QrRequestController extends Controller
                 return $locCmp;
             }
 
-            return strnatcasecmp((string) ($compA?->part_number ?? ''), (string) ($compB?->part_number ?? ''));
+            $partCmp = strnatcasecmp((string) ($compA?->part_number ?? ''), (string) ($compB?->part_number ?? ''));
+            return $partCmp !== 0 ? $partCmp : ($a->id <=> $b->id);
         })->values();
-
-        $now = now();
-        QrRequest::whereIn('id', $qrRequests->pluck('id'))
-            ->where('status', 'pending')
-            ->update([
-                'status' => 'printed',
-                'printed_at' => $now,
-            ]);
-
-        foreach ($qrRequests as $qr) {
-            if ($qr->status === 'pending') {
-                $qr->status = 'printed';
-                $qr->printed_at = $now;
-            }
-        }
-
-        ActivityLogger::qr(
-            'printed',
-            "Mencetak massal (bulk print" . ($isFilteredMode ? ' hasil filter' : '') . ") " . $qrRequests->count() . " dokumen label QR terpilih.",
-            null,
-            [
-                'count' => $qrRequests->count(),
-                'mode' => $isFilteredMode ? 'filtered' : 'selected',
-                'request_numbers' => $qrRequests->pluck('request_number')->take(50)->all(),
-            ]
-        );
-
-        return view('qr_requests.print_sheet', [
-            'qrRequests' => $qrRequests,
-            'isBulk' => true,
-        ]);
     }
 
     /**
@@ -497,20 +758,43 @@ class QrRequestController extends Controller
             return [];
         }
 
-        return Location::whereRaw("UPPER(COALESCE(rack_code, '')) = 'HOLDING'")
-            ->orWhere('rack_number', 'Belum Ditempatkan ke Rak')
+        $hasRackCode = Schema::hasColumn('locations', 'rack_code');
+        $hasRackNumber = Schema::hasColumn('locations', 'rack_number');
+
+        if (!$hasRackCode && !$hasRackNumber) {
+            return [];
+        }
+
+        return Location::where(function ($q) use ($hasRackCode, $hasRackNumber) {
+            if ($hasRackCode) {
+                $q->whereRaw("UPPER(COALESCE(rack_code, '')) = 'HOLDING'");
+            }
+            if ($hasRackNumber) {
+                if ($hasRackCode) {
+                    $q->orWhere('rack_number', 'Belum Ditempatkan ke Rak');
+                } else {
+                    $q->where('rack_number', 'Belum Ditempatkan ke Rak');
+                }
+            }
+        })
             ->pluck('id')
             ->map(fn ($id) => (int) $id)
             ->all();
     }
 
     /**
-     * Terapkan filter antrean (status, lokasi rak/tanpa rak, dan pencarian q) secara konsisten untuk index & bulk print.
+     * Terapkan filter antrean (status, lokasi rak/tanpa rak, jenis label, dan pencarian q).
      */
-    protected function applyIndexFilters($query, Request $request, string $currentStatus, string $locationFilter, array $holdingLocationIds): void
+    protected function applyIndexFilters($query, Request $request, string $currentStatus, string $locationFilter, array $holdingLocationIds, string $labelTypeFilter = 'all'): void
     {
         if ($currentStatus !== 'all') {
-            $query->where('status', $currentStatus);
+            $query->where('qr_requests.status', $currentStatus);
+        }
+
+        if ($labelTypeFilter === 'rack') {
+            $query->where('qr_requests.label_type', 'rack');
+        } elseif ($labelTypeFilter === 'card') {
+            $query->whereIn('qr_requests.label_type', ['card', 'item', 'box']);
         }
 
         $hasLocationCol = Schema::hasColumn('components', 'default_location_id');
